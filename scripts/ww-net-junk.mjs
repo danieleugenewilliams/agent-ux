@@ -48,7 +48,7 @@ const INJECT = `(() => {
   window.__toPage = (id, op, s) => setTimeout(() => { const w = socks.get(id); if (!w) return; if (op === 'open') { w.readyState = 1; w.onopen?.({}); } else if (w.readyState === 1) w.onmessage?.({ data: s }); });
 })();`;
 
-let S = null;
+let S = null, page = null;
 function launch() {
   const prof = fs.mkdtempSync(path.join(os.tmpdir(), 'ww-net-junk-'));
   const chrome = spawn(findChrome(), ['--headless=new', '--mute-audio', '--remote-debugging-port=0', '--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--no-first-run', '--no-default-browser-check',
@@ -62,6 +62,8 @@ function killSync() { if (!S || S.cleaned) return; S.cleaned = true; try { S.ws?
 async function kill() { if (!S || S.cleaned) return; try { S.chrome.kill('SIGKILL'); } catch {} for (let i = 0; i < 50 && !S.exited; i++) await sleep(20); killSync(); }
 process.on('exit', killSync);
 for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(sig, () => { kill().finally(() => process.exit(code)); });
+// anything thrown outside main()'s own chain (a CDP handler, a stray promise) is also 'could not finish': exit 2, Chrome closed (#265)
+for (const ev of ['uncaughtException', 'unhandledRejection']) process.on(ev, (e) => { console.error('check could not finish: ' + (e?.stack || e?.message || e)); kill().finally(() => process.exit(2)); });
 setTimeout(() => { console.error('hard timeout: over 5 min; closing Chrome'); kill().finally(() => process.exit(2)); }, 5 * 60 * 1000).unref();
 
 async function connect() {
@@ -87,7 +89,7 @@ async function connect() {
     else if (m.method === 'Fetch.requestPaused') {
       const rid = m.params.requestId;
       if (new URL(m.params.request.url).href !== url) { send('Fetch.fulfillRequest', { requestId: rid, responseCode: 404, body: '' }); return; }
-      const s = fs.readFileSync(target, 'utf8'), i = s.indexOf('<head>');
+      const s = page, i = s.indexOf('<head>');
       const body = Buffer.from(s.slice(0, i + 6) + '\n<script>window.WW_RELAY={v:1}</script>' + s.slice(i + 6));
       send('Fetch.fulfillRequest', { requestId: rid, responseCode: 200, responseHeaders: [{ name: 'content-type', value: 'text/html; charset=utf-8' }], body: body.toString('base64') });
     }
@@ -109,6 +111,7 @@ async function connect() {
 
 async function main() {
   const out = [], ok = (name, pass, got) => { out.push({ name, pass: !!pass, got: pass ? undefined : got }); };
+  page = fs.readFileSync(target, 'utf8');   // read here, not in the CDP handler, so a missing file is 'could not finish' (#265)
   launch(); const C = await connect();
   await C.ev(`(() => { const W = window.__ww; try { localStorage.clear(); } catch (e) {} const r = W.addProfile('Tester', 'star', '#ffd23f', 1); W.profile(r.id); W.start(); W.manual(true); return 1; })()`);
   let n = await C.ev('window.__ww.net()');
