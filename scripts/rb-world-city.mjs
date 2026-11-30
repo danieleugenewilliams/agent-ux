@@ -47,6 +47,8 @@
 //            * #244: a downed Bouncer at a door is never pushed or shoved in, and after it reboots it stays out; a Bouncer
 //              whose hops at player 1 inside stop at the wall over Chargers doesn't bounce on their heads in place (5 at
 //              most in a chain); and the 10 s door check puts the Bouncer back at the door (keepOut) itself, not by chance;
+//            * #259: player 1 driving straight in at a 12, 16 or 20 m tower's door on held keys gets in within 6 s with a
+//              Bouncer (downed, up and held still, or up) dead centre on the doorstep, or 0.3 m off it; the Bouncer never inside;
 //            * #222: the Copier's saucer never passes through a tower, coming in over one to a player behind it or to a
 //              player inside it (in, scan, print and out); dropSpot's fallback, every spot round the player blocked and a
 //              tower right ahead, is outside every tower;
@@ -447,6 +449,44 @@ async function runLogic(C) {
       b.air = null; b.pos.x += 5000; return res;
     } finally { Math.random = rnd; } })()`);
   ok(`#244: a downed Bouncer at a tower's door, player 1 inside, is never pushed in by a Charger (${r.pushed} of 30 ticks inside) or shoved in (${r.shoved} of 30), and after it reboots it stays out (${r.upIn} of 600 ticks inside, ${r.stomps} stomps)`, !r.none && r.loaded && r.wasDown && r.downAll && r.rebooted && r.inside === 0 && r.stomps === 0 && r.minB >= r.w / 2, r);
+
+  // ---- #259: a robot dead centre on a tower's doorstep doesn't block player 1 driving straight in. keepOut put a Bouncer
+  // the mech pushed in back where it was, every tick, and dead centre the push had nothing sideways in it, so the mech never
+  // slid past: still outside after 10 s on held keys (a downed Bouncer since #244; a live one on main before that). Player 1
+  // 12 m straight out on the door's middle line, facing in, the drive key held; a Bouncer 0.6 m out on the same line, downed,
+  // up and held still (landing), or up and left to itself (on main it hops out of the way, so that row is coverage only), and
+  // a downed and a held one 0.3 m off the line: player 1 inside within 6 s, the Bouncer never inside, on a 12, 16 and 20 m tower
+  for (const W0 of [12, 16, 20]) {
+    r = await C.ev(String.raw`(() => { ${H} let P = null;
+      for (let k = 0; k < 30 && !P; k++) { if (!goCity(k)) break; const t = R.worldTowers().find((q) => q.w === ${W0}); if (t) P = { k, key: t.key }; }
+      if (!P) return { none: true };
+      const rnd = Math.random; let sd = 259; Math.random = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
+      try { const rows = [];
+        for (const [kind, a0] of [['downed', 0], ['landing', 0], ['live', 0], ['downed', 0.3], ['landing', 0.3]]) {
+          goCity(P.k); calm(); R.step(2); const t = tw(P.key), h = t.w / 2, nx = t.door.nx, nz = t.door.nz, at = (a, b) => ({ x: t.x - nz * a + nx * b, z: t.z + nx * a + nz * b }), m = m0();
+          const me = at(0, h + 12); ready(); pose(me.x, me.z, -nx, -nz); R.step(2);
+          const p = at(a0, h + 0.6), s = R.spawn('bouncer', p.x + 30, p.z + 30), q = G.robots.find((o) => o.id === s.id);
+          q.pos.x = p.x; q.pos.z = p.z; q.pos.y = W.h(p.x, p.z); q.speed = 0; q.legHeading = q.torsoYaw = Math.atan2(-nx, -nz); q.ai.alert = 0;
+          if (kind === 'downed') { R.damage(q.id, 1e6); q.downT = 60; }
+          if (kind === 'landing') { q.ai.mode = 'land'; q.ai.t = 30; }   // (up and glitched, held still on the doorstep: a hop's landing outlasting the drive)
+          const wasDown = q.state === 'down';
+          let inAt = null, qIn = 0, minQ = Infinity;
+          R.hold('KeyW', true);
+          for (let i = 0; i < 600 && inAt == null; i++) {
+            R.step(1); for (const o of G.robots) if (o !== q && o.wkey && o.state === 'glitched') o.pos.x += 5000; m.health = m.maxHealth;
+            if (W.inTower(q.pos.x, q.pos.z, 0)?.key === t.key) qIn++; minQ = Math.min(minQ, loc(t, q.pos.x, q.pos.z).b);
+            const pm = loc(t, m.pos.x, m.pos.z); if (W.inTower(m.pos.x, m.pos.z, 0)?.key === t.key && pm.b < h - 4) inAt = +((i + 1) / 60).toFixed(2);
+          }
+          R.hold('KeyW', false);
+          const pm = loc(t, m.pos.x, m.pos.z);
+          rows.push({ kind, a0, wasDown, state: q.state, inAt, qIn, minQ: +minQ.toFixed(2), end: [pm.a.toFixed(1), pm.b.toFixed(1)].join(','), loaded: !!real(P.key) });
+          q.air = null; q.pos.x += 5000;
+        }
+        return { key: P.key, w: ${W0}, rows };
+      } finally { Math.random = rnd; R.hold('KeyW', false); } })()`);
+    ok(`#259: player 1 driving straight in at a ${W0} m tower's door, a Bouncer dead centre on the doorstep, gets in within 6 s (${(r.rows || []).map((q) => q.kind + (q.a0 ? ' ' + q.a0 + ' m off' : '') + ': ' + (q.inAt == null ? 'still out after 10 s, at ' + q.end : 'in at ' + q.inAt + ' s')).join('; ')}), the Bouncer never inside`,
+      !r.none && r.rows.length === 5 && r.rows.every((q) => q.loaded && q.inAt != null && q.inAt <= 6 && q.qIn === 0 && q.minQ >= r.w / 2) && r.rows.every((q) => q.kind === 'downed' ? q.wasDown : q.state === 'glitched'), r);
+  }
 
   // ---- #244: a Bouncer stopped at a tower's wall doesn't bounce on robots' heads in place. Seen: Chargers under the spot a
   // hop at player 1 inside stops (World.hopStop), and it sprang off their heads at player 1 again and again, stopped at the

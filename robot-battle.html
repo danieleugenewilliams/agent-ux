@@ -12541,7 +12541,22 @@ function separate() {
     A.pos.x -= dx / d * o * sa; A.pos.z -= dz / d * o * sa; B.pos.x += dx / d * o * sb; B.pos.z += dz / d * o * sb;
     A.pos.y = groundH(A.pos.x, A.pos.z) + (A.lift || 0); B.pos.y = groundH(B.pos.x, B.pos.z) + (B.lift || 0);
   }
-  if (was) bodies.forEach(([B], i) => { if (B.type && World.keepOut(B, was[i][0], was[i][1])) B.pos.y += B.lift || 0; });
+  if (was) bodies.forEach(([B], i) => {
+    if (!B.type) return;
+    const px = B.pos.x, pz = B.pos.z, t = World.inTower(px, pz, 0);
+    if (!World.keepOut(B, was[i][0], was[i][1])) return;
+    // #259: put back, it gives way sideways along the doorstep instead (its push in turned along the door face), so a mech
+    // driving straight in at a robot dead centre on the doorstep slides past it: the push there had nothing sideways in it,
+    // the robot was put back every tick and the mech never got in. Away from whatever pushed it, else away from the
+    // doorway's middle; still outside, or it stays put back. (Not a two-player peer's robot: its host moves it)
+    const ux = -t.nz, uz = t.nx, dx = px - B.pos.x, dz = pz - B.pos.z, inw = -(dx * t.nx + dz * t.nz), side = dx * ux + dz * uz;
+    if (!B.net && inw > 1e-6) {
+      const s = Math.sign(side) || Math.sign((B.pos.x - t.x) * ux + (B.pos.z - t.z) * uz) || 1, k = side + s * inw;
+      const x = B.pos.x + ux * k, z = B.pos.z + uz * k;
+      if (!World.inTower(x, z, 0)) { B.pos.x = x; B.pos.z = z; B.pos.y = groundH(x, z); }
+    }
+    B.pos.y += B.lift || 0;
+  });
 }
 
 // ===========================================================================
