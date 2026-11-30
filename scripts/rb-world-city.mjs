@@ -1036,12 +1036,14 @@ async function runLogic(C) {
           calm(); q.ai.slot = slot; pose(p0.x, p0.z, -nx, -nz);
           const sl = slotAt(); q.pos.x = sl.x; q.pos.z = sl.z; q.speed = 0; q.legHeading = m.legHeading; q.input.throttle = 0; q.ai.mode = 'idle';
           for (let k = 0; k < 60; k++) { R.step(1); calm(); m.health = m.maxHealth || 100; }
-          // the walk: along the door's line to its stop (or to the middle, then on to a back corner)
-          const path = end === 'door' ? [at(0, h - 3)] : end === 'middle' ? [at(0, 0)] : [at(0, 0), at((end === 'corner L' ? 1 : -1) * (h - 3), -(h - 3))];
+          // the walk: along the door's line to its stop (or to the middle, then on to a back corner, 4.5 m in from both walls:
+          // at 5 m the walls held player 1 back short of it); it must get there
+          const path = end === 'door' ? [at(0, h - 3)] : end === 'middle' ? [at(0, 0)] : [at(0, 0), at((end === 'corner L' ? 1 : -1) * (h - 3.5), -(h - 3.5))];
           let wi = 0, walk = 0; const v = 5.5 / 60;
           while (wi < path.length && walk++ < 60 * 20) { const w = path[wi], dx = w.x - m.pos.x, dz = w.z - m.pos.z, d = Math.hypot(dx, dz);
             if (d > v) pose(m.pos.x + dx / d * v, m.pos.z + dz / d * v, dx / d, dz / d); else { pose(w.x, w.z, dx / (d || 1), dz / (d || 1)); wi++; }
             R.step(1); calm(); m.health = m.maxHealth || 100; if (!G.squad.includes(q)) break; }
+          const reached = wi >= path.length, PL = loc(t, m.pos.x, m.pos.z), p1 = { a: +PL.a.toFixed(1), b: +PL.b.toFixed(1) };
           let idleAt = null, tflips = 0, tlast = 0, flips = 0, last = 0;
           for (let k = 0; k < 60 * 25; k++) {
             R.step(1); calm(); m.health = m.maxHealth || 100;
@@ -1052,14 +1054,14 @@ async function runLogic(C) {
           }
           const L = loc(t, q.pos.x, q.pos.z), inside = W.inTower(q.pos.x, q.pos.z, 0) === real(t.key) || (Math.abs(L.a) < h && Math.abs(L.b) < h);
           const byDoor = !inside && L.b >= h - 0.5 && Math.abs(L.a) <= h, s2 = slotAt();
-          res.push({ end, slot, lost: !G.squad.includes(q), idleAt, tflips, flips, inside, byDoor, at: { a: +L.a.toFixed(1), b: +L.b.toFixed(1) },
+          res.push({ end, slot, reached, p1, lost: !G.squad.includes(q), idleAt, tflips, flips, inside, byDoor, at: { a: +L.a.toFixed(1), b: +L.b.toFixed(1) },
             lead: +Math.hypot(q.pos.x - m.pos.x, q.pos.z - m.pos.z).toFixed(1), offSlot: +Math.hypot(q.pos.x - s2.x, q.pos.z - s2.z).toFixed(1), mode: q.ai.mode });
         }
         return { key: P.key, solved, res };
       } finally { Math.random = rnd; } })()`);
     for (const end of ['door', 'middle', 'corner L', 'corner R']) {
       const rs = (r.res || []).filter((x) => x.end === end);
-      const good = (x) => !x.lost && x.idleAt != null && x.idleAt <= 15 && (x.inside || x.byDoor) && x.lead <= 14 && x.tflips <= 6 && x.flips <= 4;
+      const good = (x) => x.reached && !x.lost && x.idleAt != null && x.idleAt <= 15 && (x.inside || x.byDoor) && x.lead <= 14 && x.tflips <= 6 && x.flips <= 4;
       ok(`#262: a fixed ${type} (slots 0/1/2) following player 1 into a 16 m tower through its door, player 1 stopping ${end === 'door' ? 'just inside the door' : end === 'middle' ? 'in the middle' : 'in a back corner (' + end.slice(-1) + ')'}, settles inside or by the door within 15 s (${rs.map((x) => x.idleAt ?? 'never').join('/')}; ${rs.map((x) => x.inside ? 'in' : x.byDoor ? 'door' : 'OUT').join('/')}; ${rs.map((x) => x.lead).join('/')} m from player 1), turning back and forth at most 6 times (${rs.map((x) => x.tflips).join('/')})`,
         !r.none && !r.notMate && rs.length === 3 && rs.every(good), { none: r.none, notMate: r.notMate, key: r.key, rs });
     }
