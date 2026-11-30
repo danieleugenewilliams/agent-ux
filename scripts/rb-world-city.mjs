@@ -48,7 +48,9 @@
 //              whose hops at player 1 inside stop at the wall over Chargers doesn't bounce on their heads in place (5 at
 //              most in a chain); and the 10 s door check puts the Bouncer back at the door (keepOut) itself, not by chance;
 //            * #259: player 1 driving straight in at a 12, 16 or 20 m tower's door on held keys gets in within 6 s with a
-//              Bouncer (downed, up and held still, or up) dead centre on the doorstep, or 0.3 m off it; the Bouncer never inside;
+//              Bouncer (downed, up and held still, or up) dead centre on the doorstep, or 0.3 m off it; the Bouncer never inside
+//              and never into the doorway's wall circles; and three downed Bouncers across the doorstep (2.2 or 3 m apart):
+//              none inside or into a wall circle, the middle one sliding aside without buzzing back and forth (3 reversals at most);
 //            * #222: the Copier's saucer never passes through a tower, coming in over one to a player behind it or to a
 //              player inside it (in, scan, print and out); dropSpot's fallback, every spot round the player blocked and a
 //              tower right ahead, is outside every tower;
@@ -219,6 +221,9 @@ const H = String.raw`
   // where p is in tower t's frame: a across its door, b out towards it
   const loc = (t, x, z) => ({ a: (x - t.x) * -t.door.nz + (z - t.z) * t.door.nx, b: (x - t.x) * t.door.nx + (z - t.z) * t.door.nz });
 `;
+
+// #259: how far body q is clear of tower t's wall circles (negative: into one)
+const WALLGAP = String.raw`const wallGap = (t, q) => { let g = Infinity; for (const o of R.obstacles) if (o.wall && Math.abs(o.x - t.x) <= t.w / 2 + 3 && Math.abs(o.z - t.z) <= t.w / 2 + 3) g = Math.min(g, Math.hypot(o.x - q.pos.x, o.z - q.pos.z) - o.r - q.spec.radius); return g; };`;
 
 async function runLogic(C) {
   const out = [], ok = (name, pass, got) => { out.push({ name: 'logic: ' + name, pass: !!pass, got: pass && !json ? undefined : got }); return !!pass; };
@@ -457,7 +462,7 @@ async function runLogic(C) {
   // up and held still (landing), or up and left to itself (on main it hops out of the way, so that row is coverage only), and
   // a downed and a held one 0.3 m off the line: player 1 inside within 6 s, the Bouncer never inside, on a 12, 16 and 20 m tower
   for (const W0 of [12, 16, 20]) {
-    r = await C.ev(String.raw`(() => { ${H} let P = null;
+    r = await C.ev(String.raw`(() => { ${H} ${WALLGAP} let P = null;
       for (let k = 0; k < 30 && !P; k++) { if (!goCity(k)) break; const t = R.worldTowers().find((q) => q.w === ${W0}); if (t) P = { k, key: t.key }; }
       if (!P) return { none: true };
       const rnd = Math.random; let sd = 259; Math.random = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
@@ -470,22 +475,61 @@ async function runLogic(C) {
           if (kind === 'downed') { R.damage(q.id, 1e6); q.downT = 60; }
           if (kind === 'landing') { q.ai.mode = 'land'; q.ai.t = 30; }   // (up and glitched, held still on the doorstep: a hop's landing outlasting the drive)
           const wasDown = q.state === 'down';
-          let inAt = null, qIn = 0, minQ = Infinity;
+          let inAt = null, qIn = 0, minQ = Infinity, wallQ = Infinity;
           R.hold('KeyW', true);
           for (let i = 0; i < 600 && inAt == null; i++) {
             R.step(1); for (const o of G.robots) if (o !== q && o.wkey && o.state === 'glitched') o.pos.x += 5000; m.health = m.maxHealth;
-            if (W.inTower(q.pos.x, q.pos.z, 0)?.key === t.key) qIn++; minQ = Math.min(minQ, loc(t, q.pos.x, q.pos.z).b);
+            if (W.inTower(q.pos.x, q.pos.z, 0)?.key === t.key) qIn++; minQ = Math.min(minQ, loc(t, q.pos.x, q.pos.z).b); wallQ = Math.min(wallQ, wallGap(t, q));
             const pm = loc(t, m.pos.x, m.pos.z); if (W.inTower(m.pos.x, m.pos.z, 0)?.key === t.key && pm.b < h - 4) inAt = +((i + 1) / 60).toFixed(2);
           }
           R.hold('KeyW', false);
           const pm = loc(t, m.pos.x, m.pos.z);
-          rows.push({ kind, a0, wasDown, state: q.state, inAt, qIn, minQ: +minQ.toFixed(2), end: [pm.a.toFixed(1), pm.b.toFixed(1)].join(','), loaded: !!real(P.key) });
+          rows.push({ kind, a0, wasDown, state: q.state, inAt, qIn, minQ: +minQ.toFixed(2), wallQ: +wallQ.toFixed(2), end: [pm.a.toFixed(1), pm.b.toFixed(1)].join(','), loaded: !!real(P.key) });
           q.air = null; q.pos.x += 5000;
         }
         return { key: P.key, w: ${W0}, rows };
       } finally { Math.random = rnd; R.hold('KeyW', false); } })()`);
-    ok(`#259: player 1 driving straight in at a ${W0} m tower's door, a Bouncer dead centre on the doorstep, gets in within 6 s (${(r.rows || []).map((q) => q.kind + (q.a0 ? ' ' + q.a0 + ' m off' : '') + ': ' + (q.inAt == null ? 'still out after 10 s, at ' + q.end : 'in at ' + q.inAt + ' s')).join('; ')}), the Bouncer never inside`,
-      !r.none && r.rows.length === 5 && r.rows.every((q) => q.loaded && q.inAt != null && q.inAt <= 6 && q.qIn === 0 && q.minQ >= r.w / 2) && r.rows.every((q) => q.kind === 'downed' ? q.wasDown : q.state === 'glitched'), r);
+    ok(`#259: player 1 driving straight in at a ${W0} m tower's door, a Bouncer dead centre on the doorstep, gets in within 6 s (${(r.rows || []).map((q) => q.kind + (q.a0 ? ' ' + q.a0 + ' m off' : '') + ': ' + (q.inAt == null ? 'still out after 10 s, at ' + q.end : 'in at ' + q.inAt + ' s')).join('; ')}), the Bouncer never inside nor into a wall circle (closest ${Math.min(...(r.rows || []).map((q) => q.wallQ))} m)`,
+      !r.none && r.rows.length === 5 && r.rows.every((q) => q.loaded && q.inAt != null && q.inAt <= 6 && q.qIn === 0 && q.minQ >= r.w / 2 && q.wallQ >= -0.01) && r.rows.every((q) => q.kind === 'downed' ? q.wasDown : q.state === 'glitched'), r);
+  }
+
+  // ---- #259 (#278's review): three robots across a doorstep. A Bouncer that gives way is moved only to a spot clear of the
+  // doorway's wall circles and no further into another body: the middle one of three gave way into its neighbour each tick,
+  // was pushed back off it, and buzzed sideways 40 to 48 times; on a 12 m tower one slid 0.18 to 0.27 m into a corner wall
+  // circle. Three downed Bouncers 0.6 m out, at 0 and either side (2.2 or 3 m apart), player 1 12 m straight out on the
+  // door's middle line on held keys for up to 10 s: none inside, none into a wall circle (0.01 m slack), and the middle one's
+  // way across the door turns back 3 times at most (a step of 0.02 m or more counts). Whether player 1 gets in is reported
+  for (const W0 of [12, 16, 20]) {
+    r = await C.ev(String.raw`(() => { ${H} ${WALLGAP} let P = null;
+      for (let k = 0; k < 30 && !P; k++) { if (!goCity(k)) break; const t = R.worldTowers().find((q) => q.w === ${W0}); if (t) P = { k, key: t.key }; }
+      if (!P) return { none: true };
+      const rnd = Math.random; let sd = 278; Math.random = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
+      try { const rows = [];
+        for (const gap of [2.2, 3]) {
+          goCity(P.k); calm(); R.step(2); const t = tw(P.key), h = t.w / 2, nx = t.door.nx, nz = t.door.nz, at = (a, b) => ({ x: t.x - nz * a + nx * b, z: t.z + nx * a + nz * b }), m = m0();
+          const me = at(0, h + 12); ready(); pose(me.x, me.z, -nx, -nz); R.step(2);
+          const qs = [-gap, 0, gap].map((a) => { const p = at(a, h + 0.6), s = R.spawn('bouncer', p.x + 30, p.z + 30), q = G.robots.find((o) => o.id === s.id);
+            q.pos.x = p.x; q.pos.z = p.z; q.pos.y = W.h(p.x, p.z); q.speed = 0; q.legHeading = q.torsoYaw = Math.atan2(-nx, -nz); q.ai.alert = 0;
+            R.damage(q.id, 1e6); q.downT = 60; return q; });
+          const mid = qs[1], allDown = qs.every((q) => q.state === 'down');
+          let inAt = null, qIn = 0, wallQ = Infinity, flips = 0, dir = 0, lastA = loc(t, mid.pos.x, mid.pos.z).a, path = [];
+          R.hold('KeyW', true);
+          for (let i = 0; i < 600; i++) {
+            R.step(1); for (const o of G.robots) if (!qs.includes(o) && o.wkey && o.state === 'glitched') o.pos.x += 5000; m.health = m.maxHealth;
+            for (const q of qs) { if (W.inTower(q.pos.x, q.pos.z, 0)?.key === t.key) qIn++; wallQ = Math.min(wallQ, wallGap(t, q)); }
+            const a = loc(t, mid.pos.x, mid.pos.z).a, da = a - lastA;
+            if (Math.abs(da) >= 0.02) { const d = Math.sign(da); if (dir && d !== dir) flips++; dir = d; lastA = a; }
+            if (i % 30 === 0) path.push(+a.toFixed(2));
+            const pm = loc(t, m.pos.x, m.pos.z); if (inAt == null && W.inTower(m.pos.x, m.pos.z, 0)?.key === t.key && pm.b < h - 4) { inAt = +((i + 1) / 60).toFixed(2); break; }
+          }
+          R.hold('KeyW', false);
+          rows.push({ gap, allDown, inAt, qIn, flips, wallQ: +wallQ.toFixed(2), path, loaded: !!real(P.key) });
+          for (const q of qs) { q.air = null; q.pos.x += 5000; }
+        }
+        return { key: P.key, w: ${W0}, rows };
+      } finally { Math.random = rnd; R.hold('KeyW', false); } })()`);
+    ok(`#259: three downed Bouncers across a ${W0} m tower's doorstep, player 1 driving straight in: none inside, none into a wall circle, the middle one doesn't buzz (${(r.rows || []).map((q) => q.gap + ' m apart: ' + q.flips + ' reversals, closest to a wall circle ' + q.wallQ + ' m, ' + (q.inAt == null ? 'player 1 still out after 10 s' : 'player 1 in at ' + q.inAt + ' s')).join('; ')})`,
+      !r.none && r.rows.length === 2 && r.rows.every((q) => q.loaded && q.allDown && q.qIn === 0 && q.wallQ >= -0.01 && q.flips <= 3), r);
   }
 
   // ---- #244: a Bouncer stopped at a tower's wall doesn't bounce on robots' heads in place. Seen: Chargers under the spot a

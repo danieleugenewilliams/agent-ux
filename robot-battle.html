@@ -12541,22 +12541,47 @@ function separate() {
     A.pos.x -= dx / d * o * sa; A.pos.z -= dz / d * o * sa; B.pos.x += dx / d * o * sb; B.pos.z += dz / d * o * sb;
     A.pos.y = groundH(A.pos.x, A.pos.z) + (A.lift || 0); B.pos.y = groundH(B.pos.x, B.pos.z) + (B.lift || 0);
   }
-  if (was) bodies.forEach(([B], i) => {
+  if (was) bodies.forEach(([B, rb], i) => {
     if (!B.type) return;
     const px = B.pos.x, pz = B.pos.z, t = World.inTower(px, pz, 0);
-    if (!World.keepOut(B, was[i][0], was[i][1])) return;
+    if (!World.keepOut(B, was[i][0], was[i][1])) { offWalls(B, rb); return; }
     // #259: put back, it gives way sideways along the doorstep instead (its push in turned along the door face), so a mech
     // driving straight in at a robot dead centre on the doorstep slides past it: the push there had nothing sideways in it,
     // the robot was put back every tick and the mech never got in. Away from whatever pushed it, else away from the
-    // doorway's middle; still outside, or it stays put back. (Not a two-player peer's robot: its host moves it)
+    // doorway's middle. The spot must be outside every tower, clear of the wall circles (a 12 m tower's doorway corners)
+    // and no further into any other body than where it was put back (#278's review: three robots in a row on a doorstep,
+    // the middle one gave way into its neighbour, was pushed back off it, and buzzed sideways every tick; one slid into a
+    // corner circle); else a half or a quarter of the way, else it stays put back. (Not a two-player peer's robot: its host moves it)
     const ux = -t.nz, uz = t.nx, dx = px - B.pos.x, dz = pz - B.pos.z, inw = -(dx * t.nx + dz * t.nz), side = dx * ux + dz * uz;
     if (!B.net && inw > 1e-6) {
-      const s = Math.sign(side) || Math.sign((B.pos.x - t.x) * ux + (B.pos.z - t.z) * uz) || 1, k = side + s * inw;
-      const x = B.pos.x + ux * k, z = B.pos.z + uz * k;
-      if (!World.inTower(x, z, 0)) { B.pos.x = x; B.pos.z = z; B.pos.y = groundH(x, z); }
+      const s = Math.sign(side) || Math.sign((B.pos.x - t.x) * ux + (B.pos.z - t.z) * uz) || 1, k = side + s * inw, x0 = B.pos.x, z0 = B.pos.z;
+      const near = [...obstacles.filter((o) => o.wall && Math.hypot(o.x - x0, o.z - z0) < o.r + rb + Math.abs(k) + 1).map((o) => [o, o.r]),
+        ...bodies.filter((_, j) => j !== i).map(([o, r]) => [o.pos || o, r])];
+      const over = (x, z) => near.map(([o, r]) => Math.max(0, r + rb - Math.hypot(o.x - x, o.z - z)));
+      const o0 = over(x0, z0);
+      for (const f of [1, 0.5, 0.25]) {
+        const x = x0 + ux * k * f, z = z0 + uz * k * f;
+        if (!World.inTower(x, z, 0) && over(x, z).every((v, j) => v <= o0[j] + 1e-6)) { B.pos.x = x; B.pos.z = z; B.pos.y = groundH(x, z); break; }
+      }
     }
     B.pos.y += B.lift || 0;
   });
+}
+// #259 (#278's review): a world robot the pushing apart left in a tower's wall circle is moved straight out of it, unless
+// that puts it in a tower. A mech sliding past robots on a doorstep shoved a downed one aside into the doorway's corner circle
+// (0.13 to 0.16 m in), and a downed robot has no walk to take it back out. (Not a two-player peer's robot: its host moves
+// it; nor a flier)
+function offWalls(B, rb) {
+  if (B.net || ROBOT_TYPES[B.type].flies || !World.inTower(B.pos.x, B.pos.z, -(WORLD.inside.wallR + rb))) return;   // (near a tower's walls only)
+  const x0 = B.pos.x, z0 = B.pos.z;
+  for (let pass = 0; pass < 2; pass++) for (const o of obstacles) {
+    if (!o.wall) continue;
+    const dx = B.pos.x - o.x, dz = B.pos.z - o.z, d = Math.hypot(dx, dz), min = o.r + rb;
+    if (d < min && d > 1e-6) { B.pos.x = o.x + dx / d * min; B.pos.z = o.z + dz / d * min; }
+  }
+  if (B.pos.x === x0 && B.pos.z === z0) return;
+  if (World.inTower(B.pos.x, B.pos.z, 0)) { B.pos.x = x0; B.pos.z = z0; return; }
+  B.pos.y = groundH(B.pos.x, B.pos.z) + (B.lift || 0);
 }
 
 // ===========================================================================
