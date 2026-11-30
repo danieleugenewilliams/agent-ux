@@ -9,7 +9,8 @@
 //
 //   rules   - no relay (the plain file): the entry is only in the world's pause menu, HOST / JOIN say one calm line, no
 //             socket is opened; host, a wrong code, a full room, a busy server, a friend in another world, join, leave
-//   play    - each sees the other move, turn, jump, go down; climb a summit, go into a cave and a tower together
+//   play    - each sees the other move, turn, jump, go down; climb a summit, go into a cave and a tower together; a joiner
+//             placed beside a host in a cave starts in that cave, though the cave cache clears partway through (#263)
 //   robots  - every robot type drawn on both, hit and beaten from either, handed over, fixed or taken apart: one keeps it
 //   things  - ground parts, kits, smashed props, a summit's flag, a ring: the same on both; each record has only its own
 //   lines   - a pause, a dropped line (and one with a fix open: the robot stays the fixer's), a silent line, a reload: each plays on with nothing lost; a join again
@@ -322,6 +323,19 @@ const RUNS = {
       const inn = await Promise.all([A, B].map((C) => C.js(`return !!W.inTower(m0().pos.x, m0().pos.z);`)));
       ok('a tower: both inside it together', near(sa.peer.m, b) && near(sb.peer.m, a) && inn[0] && inn[1], { a, b, inn, tw, sa: sa.peer.m, sb: sb.peer.m });
     }
+    // #263: the joiner's spot beside a host in a cave, with the cave cache cleared partway through its lookups (World.caves
+    // clears itself past 8192 entries and makes each cave anew). The host stands where the first spot tried, 5 m along +x,
+    // is outside the cave, so the joiner has to be placed by the search: it must still end up in the host's cave.
+    r = await A.js(`const cv = W.inCave(${(place.cv.x + place.cv.bx) / 2}, ${(place.cv.z + place.cv.bz) / 2}); if (!cv) return null;
+      const K = R.WORLD.cave; let host = null; for (let lz = -3; lz > -K.back + 2 && !host; lz -= 1) for (let lx = -K.hw + 1.5; lx <= K.hw - 1.5 && !host; lx += 0.5) { const [x, z] = W.toWorld(cv, lx, lz); if (W.inCave(x, z, 1) && !W.inCave(x + 5, z)) host = [x, z]; }
+      if (!host) return { host };
+      const same = () => { const p = m0().pos, k = W.inCave(p.x, p.z); return { at: [p.x, p.z], ok: !!k && k.cx === cv.cx && k.cz === cv.cz }; };
+      T.beside(host[0], host[1]); const plain = same();
+      const o = W.inCave; let n = 0, cleared = false;
+      W.inCave = function (...a) { if (++n === 2) { this.caves.clear(); cleared = true; } return o.apply(this, a); };
+      try { T.beside(host[0], host[1]); } finally { W.inCave = o; }
+      return { host, plain, cleared, n, after: same() };`);
+    ok('a host in a cave, the cave cache cleared partway through placing the joiner: the joiner still starts in the same cave', !!r?.host && r.plain.ok && r.cleared && r.after.ok, r);
   },
   async robots(ok) {
     await meet(); await quiet();
