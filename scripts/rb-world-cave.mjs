@@ -20,9 +20,9 @@
 //
 //   camera - at 1280 x 800, 820 x 1180 (upright) and 844 x 390, aim level and down: driven in and out, and turned round inside,
 //            the camera never jumps from one frame to the next; well inside the roof is solid.
-//   roof   - (#247) at 1280 x 800, aim down and level, the footfalls' shake on: driving into 8 caves the roof changes once
-//            inside at most, not back and forth; stood inside with the shake held at its top it never changes; and after the
-//            cave cache clears itself, the cave the mech is in looks as it did.
+//   roof   - (#247) at 1280 x 800, aim steeply down (#263), down and level, the footfalls' shake on: driving into 8 caves
+//            the roof changes once inside at most, not back and forth; stood inside with the shake held at its top it
+//            never changes; and after the cave cache clears itself, the cave the mech is in looks as it did.
 //
 // Usage:
 //   node scripts/rb-world-cave.mjs                     # ./robot-battle.html: logic, camera, roof, then touch
@@ -283,7 +283,7 @@ async function runCam(C) {
 
 // #247: the roof's two leftovers from #246. (1) World.caves, the cave cache, clears itself past 8192 entries; a cave the
 // mech is standing in must still look solid afterwards. (2) Driving in with the footfalls' shake on, the roof changes
-// between solid and see-through once, not back and forth as the shake moves the camera. At 1280 x 800, aim down and level.
+// between solid and see-through once, not back and forth as the shake moves the camera. At 1280 x 800, aim steeply down (-0.6, #263), down and level.
 async function runRoof(C) {
   const out = [], ok = (name, pass, got) => { out.push({ name: 'roof: ' + name, pass: !!pass, got: pass && !json ? undefined : got }); return !!pass; };
   await C.ev(`localStorage.clear()`).catch(() => {});
@@ -291,12 +291,14 @@ async function runRoof(C) {
   await C.ev(String.raw`(() => { ${H} R.player('tester'); R.world(true); R.start(0); R.manual(true); R.step(2); })()`);
   // (2), run first (the cache clear below would leave this page's caves cleared too). The game's own camera each frame with
   // its footfall shake, then World.sync, as render does them (not drawn: thousands of frames would take minutes here).
-  // Driven in with the drive key held from 20 m out to the back wall, in each of the 8 nearest caves, aim down and level:
+  // Driven in with the drive key held from 20 m out to the back wall, in each of the 8 nearest caves, aim steeply down, down and level:
   // the roof may change twice at the door (see-through as the mech comes close outside, solid again a step in) and at
   // most once more inside (more than half a metre in), and is solid at the back. Then stood at four depths with the shake
   // held at its top (as a run of stomps): the roof doesn't change at all, and from 60% of the way in it's solid.
   const roofRun = (pitch) => C.ev(String.raw`(() => { ${H} const m = m0(), rig = G.humans[0].rig, pitch = ${pitch}, res = [];
-    const frame = () => { rig.pitch = pitch; R.step(1); calm(); rig.update(1 / 60, m); W.sync(); };
+    // (#263: the mech's aim is held at the pitch after each step too. The step eases it back towards the aim limit, -0.35,
+    // so before, a run asked for -0.6 really drove in at about -0.35 and missed the flicker that showed at -0.6)
+    const frame = () => { rig.pitch = pitch; R.step(1); calm(); m.aimPitch = pitch; rig.update(1 / 60, m); W.sync(); };
     for (const [ci, c] of R.worldCaves(2500).sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z)).slice(0, 8).entries()) {
       const cv = () => [...W.chunks.values()].flatMap((ch) => ch.caves).find((q) => Math.hypot(q.c.x - c.x, q.c.z - c.z) < 1), roof = () => cv().parts[3].material.transparent;
       const into = () => +(((m.pos.x - c.x) * (c.bx - c.x) + (m.pos.z - c.z) * (c.bz - c.z)) / Math.hypot(c.bx - c.x, c.bz - c.z)).toFixed(2);
@@ -310,7 +312,7 @@ async function runRoof(C) {
       res.push({ ci, flips, shook: +shook.toFixed(2), end: +end.toFixed(3), held }); }
     return res; })()`);
   const said = (q) => q.flips.map((f) => (f.t ? 'see-through' : 'solid') + ' at ' + f.at + ' m').join(', ');
-  for (const pitch of [-0.35, 0]) {
+  for (const pitch of [-0.6, -0.35, 0]) {   // (#263: -0.6, aimed steeply down, is where the driven flicker showed on main before #247's fix)
     const res = await roofRun(pitch), bad = res.filter((q) => !(q.end > 0.96 && q.shook > 0.3 && q.flips.length <= 4 && q.flips.slice(1).filter((f) => f.at > 0.5).length <= 1 && !q.flips[q.flips.length - 1].t));
     ok(`driving in, aim ${pitch}, footfall shake on, 8 caves: the roof changes at most once inside, not back and forth${bad.length ? ' (' + bad.map((q) => 'cave ' + q.ci + ': ' + said(q)).join('; ') + ')' : ''}`, res.length === 8 && !bad.length, res);
     const shaky = res.filter((q) => q.held.some((v, i) => v.n || (i >= 2 && !v.solid)));

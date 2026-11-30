@@ -17661,8 +17661,10 @@ const Two = {
     this.draw(); this.battleDraw();   // (#167 slice 8: the Battle tile shows while together)
   },
   // the joiner starts beside the host: the first clear spot round them (inside the same cave or tower, or outside as they are)
+  // (#263: the cave by its chunk, cx and cz, not the same object: World.caves clears itself now and then and makes it anew,
+  // and a clear partway through these lookups would turn every spot after it down and leave the joiner outside)
   beside(x, z) {
-    const h = Game.humans[0], m = h.mech, at = (a, b) => [World.inCave(a, b) || null, World.inTower(a, b, 0)?.key ?? null];
+    const h = Game.humans[0], m = h.mech, at = (a, b) => { const c = World.inCave(a, b); return [c ? c.cx + ',' + c.cz : null, World.inTower(a, b, 0)?.key ?? null]; };
     const [cv, tw] = at(x, z); let spot = [x + 5, z];
     m.pos.x = x; m.pos.z = z; World.update(true);
     out: for (const d of [5, 7, 4, 10]) for (let i = 0; i < 12; i++) {
