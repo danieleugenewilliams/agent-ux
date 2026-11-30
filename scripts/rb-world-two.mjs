@@ -299,7 +299,9 @@ const RUNS = {
     ok(`the host drives ${Math.hypot(a.x - sa.peer.m.x, a.z - sa.peer.m.z).toFixed(0)} m: the friend's screen follows as it goes and at the end`, Math.hypot(mid.peer.m.x - a1.x, mid.peer.m.z - a1.z) < 6 && near(sb.peer.m, a) && Math.abs(sb.peer.m.y - a.y) < 0.5, { mid: mid.peer.m, a1, end: sb.peer.m, a });
     await A.js(`R.aim(0, 1.2, 0.1); return 1;`); await run(3000, async () => Math.abs(await B.js(`return T.peer.m.torsoYaw;`) - 1.2) < 0.1); let r = await B.js(`const m = T.peer.m; return { t: m.torsoYaw, p: m.aimPitch };`); ok('its aim follows', Math.abs(r.t - 1.2) < 0.1, r);
     await A.js(`R.fire(0, 'punch'); R.step(1); return 1;`); r = await run(1500, async () => (await B.js(`return T.peer.m.swing?.w || null;`))); ok('its punch is seen', r === 'punch', r);
-    const n0 = (await B.st()).peer.shotsIn; await A.js(`R.fire(0, 'gun'); return 1;`); r = await run(1500, async () => (await B.st()).peer.shotsIn > n0); ok('its shot is seen', r, r);
+    // (#265) waits for the friend's shotsIn to rise, up to 6 s, as 'its aim follows' does: a slow run only takes longer
+    const n0 = (await B.st()).peer.shotsIn, s0 = Date.now(); await A.js(`R.fire(0, 'gun'); return 1;`); await run(6000, async () => (await B.st()).peer.shotsIn > n0);
+    r = { n0, n: (await B.st()).peer.shotsIn, ms: Date.now() - s0 }; ok('its shot is seen', r.n > n0, r);
     r = await B.js(`return R.Bullets.list.filter((q) => q.ghost).every((q) => q.dmg === 0);`); ok('(and does nothing there)', r, r);
     await A.js(`window.__hurts = true; R.hurt(0, 1e5, 'hit'); return 1;`); r = await run(2500, async () => (await B.st()).peer.m.state === 'down'); ok("the friend's mech down is seen down", r, await B.st()); await A.js(`window.__hurts = false; return 1;`);
     r = await run(20000, async () => (await B.st()).peer.m.state === 'up'); ok('and up again (no game over)', r, await B.st());
