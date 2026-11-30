@@ -12406,7 +12406,7 @@ function allyAI(r, dt) {
   let pulled = false;
   for (let k = 0; Game.world && k < 12; k++) {
     if (lt) { if (World.inTower(tx, tz, -pad) === lt) break; }
-    else { const q = World.inTower(tx, tz, pad); if (!q || q === lt) break; }
+    else if (!World.inTower(tx, tz, pad)) break;
     tx += (lead.pos.x - tx) / (12 - k); tz += (lead.pos.z - tz) / (12 - k); pulled = true;
   }
   const dx = tx - r.pos.x, dz = tz - r.pos.z, dist = Math.hypot(dx, dz);
