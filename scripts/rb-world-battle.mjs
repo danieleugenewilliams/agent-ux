@@ -14,10 +14,16 @@
 //   reach  - #275: keyboard and pad reach both toggles on the desktop pause screen: B and the pad's B turn Battle on and off,
 //            P and the pad's Back open 2 Players (Esc and the pad's B close it; with no pad, P shows the panel's cursor); paused,
 //            the bag's B hint steps aside; with no friend, B does nothing
+//   relay  - #281, on the real relay (scripts/ww-relay.mjs, started here on 127.0.0.1 and killed on every way out; both pages
+//            opened from it, the browser's own WebSocket): each weapon (cannon, EM pulse, punch, kick, rail) fired at the
+//            friend's mech, aimed as a player does (the reticle on the friend, the aim tipped a little down, 22 m off for the
+//            rounds and the rail): with Battle off on either page nothing lands; with both on each lands and takes energy off
+//            on the friend's page, and a cannon round or pulse stops at the friend (it doesn't fly on to its range)
 //   touch  - 844 x 390 with touch, together: the pause menu with the Battle tile fits, a tap on each page turns it on, the badge
 //            fits on the screen, and at most 4 touch buttons while it's on
 //
-// Usage:  node scripts/rb-world-battle.mjs [path/to/robot-battle.html] [--json] [--only battle,reach,touch] [--shots dir]
+// Usage:  node scripts/rb-world-battle.mjs [path/to/robot-battle.html] [--json] [--only battle,reach,relay,touch] [--shots dir]
+// (the relay run serves robot-battle.html from the directory the page is in, as the relay serves its repo)
 // Chrome: CHROME=/path, else Playwright's chrome-headless-shell, else Google Chrome / Chromium. Node 22+.
 // Exit 0 only if every check in every run passes with no page errors; 1 on a failed check; 2 if a run could not finish.
 import { spawn } from 'node:child_process';
@@ -53,6 +59,19 @@ function findChrome() {
 }
 const chromeBin = findChrome();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---- #281: the real relay, a child process on 127.0.0.1 (as scripts/ww-two.mjs starts it), killed by its pid on every way out
+const relays = new Set();
+async function startRelay() {
+  const proc = spawn(process.execPath, [path.join(repo, 'scripts/ww-relay.mjs'), '--host', '127.0.0.1', '--port', '0', '--root', path.dirname(target)], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const R = { proc, out: '', exited: false }; relays.add(R);
+  proc.on('error', () => {}); proc.on('exit', () => { R.exited = true; relays.delete(R); });
+  proc.stdout.on('data', (d) => { R.out += d; }); proc.stderr.on('data', (d) => { R.out += d; });
+  for (let i = 0; i < 100 && !R.base; i++) { const m = R.out.match(/http:\/\/127\.0\.0\.1:(\d+)\/robot-battle\.html/); if (m) R.base = `http://127.0.0.1:${m[1]}/`; else await sleep(50); if (R.exited) break; }
+  if (!R.base) { killRelay(R); throw new Error('the relay did not start: ' + R.out); }
+  return R;
+}
+function killRelay(R) { if (!R) return; try { R.proc.kill('SIGKILL'); } catch {} relays.delete(R); }
 
 // ---- the relay's rules (scripts/ww-relay.mjs), between this process's own two ends ----
 const MISS_MAX = 20, MISS_MS = 10000, MAX_MSG = 4096, MAX_ROOMS = 64, ROOM_SIZE = 2, RATE = 90, RATE_EVENTS = 30, CODE_LEN = 4, CODE_ICONS = 8, ROOM_TTL_MS = 30000;
@@ -111,6 +130,7 @@ const fake = () => { const got = []; const p = new Peer((s) => got.push(JSON.par
 
 // ---- in the page, before its own scripts: the relay's line and the stand-in socket ----
 const INJECT = `(() => {
+  if (location.origin !== '${HOST}') return;   // (#281: a page the real relay serves keeps the browser's own WebSocket)
   const socks = new Map(); let n = 0; window.__sockets = 0;
   class Stand { constructor(u) { window.__sockets++; this.url = u; this.readyState = 0; this.id = ++n; socks.set(this.id, this); __wire(JSON.stringify({ id: this.id, op: 'open', u })); }
     send(s) { if (this.readyState === 1) __wire(JSON.stringify({ id: this.id, op: 'msg', s })); }
@@ -132,8 +152,8 @@ function launch() {
 }
 function killSync(S) { if (!S || S.cleaned) return; S.cleaned = true; try { S.ws?.close(); } catch {} try { S.chrome.kill('SIGKILL'); } catch {} try { fs.rmSync(S.prof, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); } catch {} }
 async function kill(S) { if (!S || S.cleaned) return; try { S.chrome.kill('SIGKILL'); } catch {} for (let i = 0; i < 50 && !S.exited; i++) await sleep(20); killSync(S); }
-process.on('exit', () => { for (const S of shared) killSync(S); });
-const killAll = () => Promise.all([...shared].map(kill));
+process.on('exit', () => { for (const S of shared) killSync(S); for (const R of [...relays]) killRelay(R); });
+const killAll = () => { for (const R of [...relays]) killRelay(R); return Promise.all([...shared].map(kill)); };
 for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(sig, () => { killAll().finally(() => process.exit(code)); });
 const HARD_TIMEOUT_MS = 15 * 60 * 1000;
 setTimeout(() => { console.error(`hard timeout: over ${HARD_TIMEOUT_MS / 60000} min; closing Chrome`); killAll().finally(() => process.exit(124)); }, HARD_TIMEOUT_MS).unref();
@@ -417,6 +437,60 @@ const RUNS = {
     ok('the pad\'s Start carries on, and the bag\'s B hint is back', !s.paused && !s.title && s.bagKey, s);
     for (const C of [A, B]) await C.js(`R.manual(true); return 1;`);
   },
+  // #281: on the real relay, each weapon at the friend's mech, aimed as a player aims (not dead on at 6 m, level, as above)
+  async relay(ok) {
+    const R = await startRelay(), u = R.base + 'robot-battle.html';
+    try {
+      await Promise.all([A.open(1280, 800, false, u), B.open(1280, 800, false, u)]);
+      const sock = await Promise.all([A, B].map((C) => C.ev('window.__sockets ?? null')));
+      ok(`both pages are served by the relay (${R.base}), with the browser's own WebSocket`, sock.every((v) => v === null), sock);
+      await meet(); await quiet(); await hurts(true);
+      const tg = await Promise.all([A.st(), B.st()]);
+      ok('the two pages got together over the relay', tg.every((s) => s.net === 'together'), tg.map((s) => s.net));
+      await A.js(`G.unlocked.add('rail'); return 1;`);
+      // the friend d m ahead, and this player's reticle on it: the torso turned straight at the friend's mech as this page
+      // sees it, the aim tipped `pitch` (a little down, as the camera's reticle sits on it), legs the same way (the kick's)
+      const aimAt = async (d, pitch) => {
+        await face(d);
+        await A.js(`const m = m0(), f = T.peer.m, y = Math.atan2(-(f.pos.x - m.pos.x), -(f.pos.z - m.pos.z)); R.aim(0, y, ${pitch}); m.legHeading = y; return 1;`);
+      };
+      const FAR = 22, DOWN = -0.12, SPEED = { gun: 280, em: 90 };
+      const aimFor = (w) => (w === 'punch' || w === 'kick' ? aimAt(4, 0) : aimAt(FAR, DOWN));
+      // fire w once (a cannon burst, one pulse, one rail shot, one swing) and let it play out in game time on this page (80
+      // ticks: the rail's charge, the swing's strike, a pulse's flight), then the wire carries it; B's energy before and after
+      const once = async (w) => {
+        await full(); await aimFor(w); const b0 = await me(B), d0 = (await BT(A)).dealt ?? 0;
+        await A.js(`R.fire(0, '${w}'); R.step(80); return 1;`);
+        const d1 = (await BT(A)).dealt ?? 0;
+        await run(2500, async () => d1 > d0 && (await me(B)).h < b0.h - 1); await run(400);
+        const b1 = await me(B); return { b0, b1, dealt: Math.round(d1 - d0) };
+      };
+      const WS = ['gun', 'em', 'punch', 'kick', 'rail'];
+      for (const [ha, hb, who] of [[false, false, 'neither'], [true, false, 'only the host'], [false, true, 'only the friend']]) {
+        await setB(A, ha); await setB(B, hb); await run(600);
+        for (const w of WS) { const r = await once(w); ok(`Battle on for ${who}: the ${w} passes the friend harmlessly`, r.b1.h === r.b0.h && r.b0.h === r.b0.max && r.dealt === 0, r); }
+      }
+      await setB(A, true); await setB(B, true); await run(600);
+      const [ba, bb] = [await BT(A), await BT(B)];
+      ok('both on: armed on both pages', ba.armed && bb.armed, { ba, bb });
+      for (const w of WS) {
+        const r = await once(w);
+        ok(`both on: the ${w} hits the friend's mech, and the friend's page takes it off its energy (${r.b0.h} to ${Math.round(r.b1.h)}, ${r.dealt} sent)`, r.dealt > 0 && r.b1.h < r.b0.h - 1, r);
+      }
+      // a cannon round and a pulse stop at the friend's mech: tick by tick, every round this page has out is gone soon after
+      // the last one leaves the barrel (in about the time it takes to fly the 22 m, far short of its range)
+      for (const w of ['gun', 'em']) {
+        await full(); await aimAt(FAR, DOWN);
+        const lim = Math.ceil((FAR + 10) / SPEED[w] * 60);
+        const s = await A.js(`const m = m0(), d0 = T.dealt; m.lastShot = null; R.fire(0, '${w}'); let last = -1, gone = -1;
+          for (let i = 0; i < 90; i++) { R.step(1); if (m.lastShot?.kind === '${w}') last = m.lastShot.tick; const n = R.state().bullets; if (n > 0) gone = -1; else if (gone < 0 && last >= 0) gone = G.ticks; }
+          return { last, gone, flight: gone - last, dealt: T.dealt - d0 };`);
+        ok(`both on: the ${w}'s rounds stop at the friend's mech (gone ${s.flight} ticks after the last left; flying on would take over ${lim})`, s.last >= 0 && s.gone > 0 && s.flight <= lim && s.dealt > 0, { ...s, lim });
+        await run(600);
+      }
+      await hurts(false);
+    } finally { killRelay(R); }
+  },
   async touch(ok) {
     await Promise.all([A.open(844, 390, true), B.open(844, 390, true)]); await meet(); await quiet();
     const fit = (C, sel) => C.ev(`(() => { const W = innerWidth, H = innerHeight, out = [], L = [...document.querySelectorAll(${JSON.stringify(sel)})].filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden'); for (const e of L) { const b = e.getBoundingClientRect(); if (b.left < -1 || b.top < -1 || b.right > W + 1 || b.bottom > H + 1) out.push([e.id || e.className, Math.round(b.left), Math.round(b.top), Math.round(b.right), Math.round(b.bottom)]); } return { n: L.length, out, scroll: document.documentElement.scrollWidth - W }; })()`);
@@ -448,7 +522,7 @@ async function main() {
     const t0 = Date.now(), res = []; const ok = (name, pass, got) => { res.push({ name: n + ': ' + name, pass: !!pass, got: pass && !json ? undefined : got }); return !!pass; };
     try {
       A.errs.length = B.errs.length = 0; Wire.loseEv = 0;
-      if (n !== 'touch') await Promise.all([A.open(1280, 800, false), B.open(1280, 800, false)]);
+      if (n !== 'touch' && n !== 'relay') await Promise.all([A.open(1280, 800, false), B.open(1280, 800, false)]);
       await RUNS[n](ok);
       for (const [w, C] of [['first', A], ['second', B]]) res.push({ name: `${n}: no page errors (${w} page)`, pass: C.errs.length === 0, got: C.errs.slice(0, 6) });
     } catch (e) { unfinished.push(n + ': ' + (e?.stack || e)); if (!json) console.log(`${n}: did not finish: ${e?.message || e}`, [...A.errs, ...B.errs].slice(0, 4)); }
