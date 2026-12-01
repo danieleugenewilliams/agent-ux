@@ -593,9 +593,22 @@ const RUNS = {
     // a touch-only round
     await A.size(844, 390, true); await sleep(300);
     for (const C of [A, B]) { await C.js(`R.manual(false); return 1;`); const p = await C.ev(`(() => { const e = [...document.querySelectorAll('.tp-pause')].find((q) => q.getClientRects().length); if (!e) return null; const b = e.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()`); if (p) await C.tap(p.x, p.y); await sleep(300); await C.tapEl('#tmTwo'); await sleep(250); }
-    await A.tapEl('#twPanel [data-a="host"]'); await sleep(500); const code = (await A.st()).code || []; await B.tapEl('#twPanel [data-a="join"]'); await sleep(250);
-    for (const n of code) await B.tapEl(`#twPanel [data-i="${n}"]`); let t = false; for (let i = 0; i < 40 && !t; i++) { await sleep(150); t = await together(); }
-    ok('by touch alone: pause, 2 players, HOST; pause, 2 players, JOIN, the 4 pictures: together', t, [await A.st(), await B.st()].map((s) => [s.page, s.net, s.msg]));
+    // (#282) each step waits for what it needs, not a fixed time: the host's code comes back over the relay in two round
+    // trips through a page that is playing, which took over 500 ms on a loaded machine, and a joiner given no code taps no
+    // pictures (it stayed on JOIN, net off). `stuck` names the step that never came.
+    const until = async (f, ms = 8000) => { const t0 = Date.now(); let v; while (!(v = await f()) && Date.now() - t0 < ms) await sleep(100); return v; };
+    let stuck = '', code = [];
+    await A.tapEl('#twPanel [data-a="host"]');
+    if (!(await until(async () => (code = (await A.st()).code || []).length === 4))) stuck = "the host's 4 pictures never showed";
+    if (!stuck) { await B.tapEl('#twPanel [data-a="join"]'); if (!(await until(async () => (await B.st()).page === 'join'))) stuck = "the joiner's JOIN page never opened"; }
+    for (const [k, n] of code.entries()) {
+      if (stuck) break;
+      let tapped = false;   // (one tap per picture: a second tap before the first is seen would put the picture in twice)
+      const went = await until(async () => { const s = await B.st(); if (s.entry.length > k || s.page !== 'join') return true; tapped ||= await B.tapEl(`#twPanel [data-i="${n}"]`); return false; });
+      if (!went) stuck = `picture ${k + 1} never went in`;
+    }
+    let t = false; if (!stuck) for (let i = 0; i < 40 && !t; i++) { await sleep(150); t = await together(); }
+    ok('by touch alone: pause, 2 players, HOST; pause, 2 players, JOIN, the 4 pictures: together', t, { stuck, code, st: [await A.st(), await B.st()].map((s) => [s.page, s.net, s.msg, s.entry]) });
     await sleep(2200); const on = [await A.st(), await B.st()]; const pa = await A.js('return G.paused;'), pbb = await B.js('return G.paused;'); ok('the panel shuts and both games run on', !on[0].on && !on[1].on && !pa && !pbb, { pa, pbb });
     await sleep(800); const btn = await B.ev(`[...document.querySelectorAll('.tp-btn:not(.tp-off):not(.tp-pause)')].filter((e) => e.getClientRects().length && getComputedStyle(e).display !== 'none').length`); ok(`playing together: at most 4 touch buttons (${btn})`, btn >= 1 && btn <= 4, btn);
     await B.shot('two-touch-play'); await A.shot('two-touch-play-host'); const f = await fit(B, '#peerTag.on, #peerArrow.on'); ok('the face or the arrow is on the screen', f.n === 1 && !f.out.length && f.scroll <= 0, f);
