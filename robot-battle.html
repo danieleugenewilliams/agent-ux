@@ -1673,8 +1673,8 @@
     <div class="pilots" id="pilots"></div>
     <!-- PAUSE: who's piloting, and ▶ to carry on -->
     <div class="resume"><div class="who" id="who"></div><div class="rcol"><button class="gridb" id="gridB" aria-label="My facts"><i data-ic="star"></i><b id="gridN"></b><small>T</small></button><button class="garb" id="garageB" aria-label="Garage"><i data-ic="wrench"></i><small>G</small></button><!--
-      #167 slice 7: the endless world with a friend on another screen (only in the world) --><button class="garb two" id="twoB" aria-label="2 players"><i data-ic="two"></i></button><!--
-      #167 slice 8: Battle, on or off (only while playing together) --><button class="garb battle" id="battleB" aria-label="Battle" aria-pressed="false"><i data-ic="sword"></i></button></div><button id="go" aria-label="Play"><i data-ic="play"></i></button></div>
+      #167 slice 7: the endless world with a friend on another screen (only in the world) --><button class="garb two" id="twoB" aria-label="2 players"><i data-ic="two"></i><small>P</small></button><!--
+      #167 slice 8: Battle, on or off (only while playing together) --><button class="garb battle" id="battleB" aria-label="Battle" aria-pressed="false"><i data-ic="sword"></i><small>B</small></button></div><button id="go" aria-label="Play"><i data-ic="play"></i></button></div>
     <!-- #103: on a touch screen the pause screen is a menu instead: Resume, the bag (and its parts count), the garage, my facts
          (⭐ mastered of the goal), the trophies (hidden parts found) and the sound on or off -->
     <div class="tpmenu" id="tpMenu">
@@ -7945,6 +7945,10 @@ const Title = {
       if (kp('Enter', 'Space') || pad?.aP) startGame(PILOTS[this.cur].id);
     } else if (kp('KeyT') || pad?.yP) Progress.openGrid('pause');      // ⭐ my facts
     else if (kp('KeyG') || pad?.xP) Garage.open('pause');             // 🔧 the garage
+    // #275: the 2 Players and Battle buttons, from the keys and the pad too (only while their buttons show: in the world, and
+    // together). P / pad Back: 2 Players; B / pad B: Battle on or off. (Not LB / RB or the digits: they pick weapons even paused.)
+    else if ((kp('KeyP') || pad?.backP) && Two.may()) pauseTwo();
+    else if ((kp('KeyB') || pad?.bP) && Two.may() && Two.peer?.hi) pauseBattle();
     else if (kp('Enter') || pad?.aP) startPlay();
   },
 };
@@ -17484,8 +17488,11 @@ $('tmBag').addEventListener('click', (e) => { e.stopPropagation(); if (Game.paus
 $('tmGarage').addEventListener('click', (e) => { e.stopPropagation(); Sfx.unlock(); if (Garage.open('pause').ok) Garage.setTab('mech'); });
 $('tmFacts').addEventListener('click', (e) => { e.stopPropagation(); Progress.openGrid('pause'); });
 $('tmTrophies').addEventListener('click', (e) => { e.stopPropagation(); Sfx.unlock(); if (Garage.open('pause').ok) Garage.setTab('trophies'); });
-for (const id of ['twoB', 'tmTwo']) $(id).addEventListener('click', (e) => { e.stopPropagation(); Sfx.unlock(); Sfx.click(); Two.open(); });   // #167 slice 7
-for (const id of ['battleB', 'tmBattle']) $(id).addEventListener('click', (e) => { e.stopPropagation(); Sfx.unlock(); Sfx.click(); Two.setBattle(!Two.battle); drawPauseMenu(); });   // #167 slice 8
+// #167 slice 7: 2 Players; slice 8: Battle on or off (#275: a tap or click, P / B, or the pad's Back / B on the pause screen)
+function pauseTwo() { Sfx.unlock(); Sfx.click(); Two.open(); }
+function pauseBattle() { Sfx.unlock(); Sfx.click(); Two.setBattle(!Two.battle); drawPauseMenu(); }
+for (const id of ['twoB', 'tmTwo']) $(id).addEventListener('click', (e) => { e.stopPropagation(); pauseTwo(); });
+for (const id of ['battleB', 'tmBattle']) $(id).addEventListener('click', (e) => { e.stopPropagation(); pauseBattle(); });
 $('tmSound').addEventListener('click', (e) => { e.stopPropagation(); Sfx.setMuted(!Sfx.muted); Sfx.unlock(); Sfx.click(); drawPauseMenu(); });
 
 // ===========================================================================
