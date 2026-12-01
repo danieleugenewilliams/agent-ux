@@ -12558,7 +12558,11 @@ function rams() {
   }
 }
 // Keep bodies apart: a light robot gives way to a heavy mech. A Bouncer mid-hop is above
-// it all; a drone keeps its height (lift) as it's nudged. (#236: a roaming robot, or any glitched Bouncer, pushed in through a tower's door is put
+// it all; a drone keeps its height (lift) as it's nudged. #280: so does a body in a jump (a mech's spring legs or jets, a
+// clone's jump: its hop, rise()), and a jump that can clear the other (hopOver: its peak gets the feet over the other's
+// top, as #46's jumpPass reads a prop) passes over it untouched while it's in the air; one that can't is pushed apart as
+// ever, still on its arc. Landing still inside the other, the two are pushed apart from then on. (Was: every push put a
+// jumping mech's feet back on the ground, and the next tick's mechTick put it back up on its arc.) (#236: a roaming robot, or any glitched Bouncer, pushed in through a tower's door is put
 // back, as keepOut puts back a step: a Charger beside a roaming Bouncer at a door shoved it inside, past keepOut)
 function separate() {
   const bodies = [...Game.mechs.map((m) => [m, MECH.radius, m.peer ? 1e-4 : 0.2]), ...Game.robots.filter((r) => !r.air && !r.under && !(ROBOT_TYPES[r.type].high && r.lift > SATELLITE.reach)).map((r) => [r, r.spec.radius, r.net ? 1e-4 : ROBOT_TYPES[r.type].weight ?? 0.8])];   // (#122: a Knight's own; #123: a satellite up in the sky is over it all; #141: the Centipede underground is under it all)
@@ -12566,10 +12570,10 @@ function separate() {
   for (let a = 0; a < bodies.length; a++) for (let b = a + 1; b < bodies.length; b++) {
     const [A, ra, wa] = bodies[a], [B, rb, wb] = bodies[b];
     const dx = B.pos.x - A.pos.x, dz = B.pos.z - A.pos.z, d = Math.hypot(dx, dz) || 1e-3, min = ra + rb;
-    if (d >= min) continue;
+    if (d >= min || hopOver(A, B) || hopOver(B, A)) continue;
     const o = min - d, sa = wa / (wa + wb), sb = wb / (wa + wb);
     A.pos.x -= dx / d * o * sa; A.pos.z -= dz / d * o * sa; B.pos.x += dx / d * o * sb; B.pos.z += dz / d * o * sb;
-    A.pos.y = groundH(A.pos.x, A.pos.z) + (A.lift || 0); B.pos.y = groundH(B.pos.x, B.pos.z) + (B.lift || 0);
+    A.pos.y = groundH(A.pos.x, A.pos.z) + rise(A); B.pos.y = groundH(B.pos.x, B.pos.z) + rise(B);
   }
   if (was) bodies.forEach(([B, rb], i) => {
     if (!B.type) return;
@@ -12594,9 +12598,17 @@ function separate() {
         if (!World.inTower(x, z, 0) && over(x, z).every((v, j) => v <= o0[j] + 1e-6)) { B.pos.x = x; B.pos.z = z; B.pos.y = groundH(x, z); break; }
       }
     }
-    B.pos.y += B.lift || 0;
+    B.pos.y += rise(B);
   });
 }
+// #280: how high body b is over the ground under it: a drone's or satellite's lift, plus a jump's height (a mech's or a
+// clone's hop; a two-player peer's mech carries its friend's hop)
+const rise = (b) => (b.lift || 0) + (b.hop?.y > 0 ? b.hop.y : 0);
+// #280: the top of body b for something jumping over it: a robot's head (ROBOT_TYPES.top; a type with none, the clone, a
+// mech's), a mech's head as a Bouncer lands on it (landY's 7.8)
+const sepTop = (b) => (b.type ? ROBOT_TYPES[b.type].top : null) ?? 7.8;
+// #280: whether body a is in a jump whose peak gets its feet over body b's top (it passes over b: no push either way)
+const hopOver = (a, b) => { const J = a.hop; if (!(J?.y > 0)) return false; return (J.v > 0 ? J.y + J.v * J.v / (2 * UPGRADE.gravity) : J.peak) >= sepTop(b); };
 // #259 (#278's review): a world robot the pushing apart left in a tower's wall circle is moved straight out of it, unless
 // that puts it in a tower. A mech sliding past robots on a doorstep shoved a downed one aside into the doorway's corner circle
 // (0.13 to 0.16 m in), and a downed robot has no walk to take it back out. (Not a two-player peer's robot: its host moves

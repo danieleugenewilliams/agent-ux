@@ -14,6 +14,10 @@
 //            * flat ground: the walk as it was; downhill: a little faster, never more than climb.fast;
 //            * the steepest slope found: the mech still gets up it;
 //            * a jump on a slope (spring legs): in the air the slope changes nothing, it lands back on the ground;
+//            * #280: a running jump over a robot (a downed Charger in the way), started just short of it and started well
+//              before it (already high when it gets there): the mech's height over the ground is its jump's every tick in
+//              the air (never put back on the ground while it's over the robot, never popped back up after), no step in
+//              it bigger than the arc's own, and it comes down on the far side;
 //            * the camera: never below the ground on the way down, and looking over the slope on the way up;
 //            * the world's robots move as before (they never come into the climb);
 //            * the storage keys the same, nothing new in the record.
@@ -262,6 +266,41 @@ async function runLogic(C) {
     R.step(5); R.hold('KeyW', false); const onGround = Math.abs(m.pos.y - W.h(m.pos.x, m.pos.z)) < 1e-6;
     return { ok: j.ok, why: j.why, air: airK.length, airAll1: airK.every((k) => k === 1), landed, onGround, jumps: m.jumps }; })()`);
   ok(`a jump on a slope: in the air the slope changes nothing (${r.air} ticks × 1), it lands back on the ground`, r.ok && r.air > 5 && r.airAll1 && r.landed > 0 && r.onGround, r);
+
+  // ---- #280: a running jump over a robot. A downed Charger (top 3.9 m) in the mech's way on open ground (the props near
+  // the line cleared), held where it is. `at`: how far short of the robot the jump starts: 5 m (just short: it takes off
+  // and meets it rising) and 9 m (well before: high already when it gets there), on spring legs level 2 (4.2 m: the jump
+  // can clear its head). Every tick in the air: the height over the ground is the jump's (hop.y), and it moves no more in a
+  // tick than the arc does (|v|·dt + a little); it lands past the robot. Level 1 (2.6 m: it can't clear it) from 5 m:
+  // held off it, but on its arc all the same.
+  for (const [at, lv] of [[5, 2], [9, 2], [5, 1]]) {
+    r = await C.ev(String.raw`(() => { ${H} const m = m0(); m.upg = { ...(m.upg || {}), spring: ${lv} }; m.hop = null;
+      const gx = 260, gz = 260, run = 30; R.worldGo(gx, gz + run); pose(gx, gz + run, gx, gz - 40); calm();
+      const saved = []; for (const ch of W.chunks.values()) for (const o of ch.obs) if (Math.hypot(o.x - gx, o.z - gz) < 45) { saved.push([o, o.r]); o.r = 0; }
+      for (const q of G.robots) if (Math.hypot(q.pos.x - gx, q.pos.z - gz) < 60) q.pos.x += 5000;
+      const s = R.spawn('charger', gx, gz), q = G.robots.find((z) => z.id === s?.id); if (!q) return { none: true };
+      R.damage(q.id, 1e6, 'gun'); const rx = q.pos.x, rz = q.pos.z, minD = R.MECH.radius + q.spec.radius, top = R.ROBOT_TYPES.charger.top;
+      const g = () => W.h(m.pos.x, m.pos.z), dt = 1 / 60;
+      R.hold('KeyW', true); let jumped = null, ticks = [], landed = -1, prev = null, worst = 0, worstStep = 0, overlap = 0, overTop = 0, near = 0, k = 0;
+      for (let i = 0; i < 600 && landed < 0; i++) {
+        head(gx, gz - 40); q.downT = 99; q.pos.x = rx; q.pos.z = rz;   // (the robot held where it is, and down)
+        if (!jumped && m.pos.z - rz <= ${at}) jumped = { ...R.jump(0), speed: m.speed, d: m.pos.z - rz };
+        const hv = m.hop ? m.hop.v : 0; R.step(1); calm(); m.health = m.maxHealth;
+        if (!jumped) continue;
+        const dy = m.pos.y - g(), d = Math.hypot(m.pos.x - q.pos.x, m.pos.z - q.pos.z);
+        if (m.hop) { k++; worst = Math.max(worst, Math.abs(dy - m.hop.y)); if (d < minD) { overlap++; if (m.hop.y >= top) overTop++; } if (d < minD + 0.05) near++;
+          if (prev != null) worstStep = Math.max(worstStep, Math.abs(dy - prev) - (Math.abs(hv) + 12 * dt) * dt);
+          if (ticks.length < 140) ticks.push([+dy.toFixed(3), +m.hop.y.toFixed(3), +d.toFixed(2)]); prev = dy; }
+        else if (k > 0) landed = i;
+      }
+      R.hold('KeyW', false); R.step(3); const after = { dy: m.pos.y - g(), past: rz - m.pos.z, side: Math.abs(m.pos.x - rx) };
+      for (const [o, rr] of saved) o.r = rr; q.pos.x += 5000;
+      return { jumped, air: k, landed, worst, worstStep, overlap, overTop, near, after, minD, top, peak: m.hopPeak, ticks: worst > 1e-6 ? ticks : undefined }; })()`);
+    const over = lv === 2;
+    ok(`#280: a running jump (spring legs ${lv}) at a downed Charger, ${at} m short of it: in the air ${r.air} ticks (${r.overlap} of them over it, ${r.overTop} with the feet above its head), its height over the ground is the jump's every tick (out by ${r.worst?.toFixed?.(3)} m at most), no snap down or pop up (worst step ${r.worstStep?.toFixed?.(3)} m past the arc's), and it lands ${over ? `${r.after?.past?.toFixed?.(1)} m past the robot` : 'back on the ground'}`,
+      !r.none && r.jumped?.ok && r.jumped.speed > 4 && r.air > (over ? 60 : 45) && r.landed > 0 && r.worst < 1e-6 && r.worstStep < 0.02 && Math.abs(r.after.dy) < 1e-6
+        && (over ? r.overlap > 5 && r.overTop > 0 && r.after.past > 0 : r.overlap + r.near > 0), { ...r, jumped: r.jumped && { ok: r.jumped.ok, why: r.jumped.why, speed: r.jumped.speed, d: r.jumped.d } });
+  }
 
   // ---- the camera: coming down, never under the ground between it and the mech; going up, looking over the slope
   r = await C.ev(String.raw`(() => { ${H} const m = m0(), h = G.humans[0], s = summits()[0], f = foot(s), V = h.rig.cam.position.constructor;
