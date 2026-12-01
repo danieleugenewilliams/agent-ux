@@ -12400,9 +12400,22 @@ function allyAI(r, dt) {
   // the tower's walls (it can't stand in there, and World.round leaves alone a tower its target is in); with the leader
   // right by the wall, all the way in to the leader. (Leaving out "right by" too left a Charger's slot in the tower with
   // player 1 3 m out from its wall: hand-back 2)
+  // #262: with the leader in a tower, its slot comes in towards the leader until it's in that tower, clear of its walls
+  // by as much (outside it, or in among its wall circles, it stood behind the wall from its leader)
   const pad = -(r.spec.radius + 1.5), lt = Game.world && World.inTower(lead.pos.x, lead.pos.z, 0);
   let pulled = false;
-  for (let k = 0; Game.world && k < 12; k++) { const q = World.inTower(tx, tz, pad); if (!q || q === lt) break; tx += (lead.pos.x - tx) / (12 - k); tz += (lead.pos.z - tz) / (12 - k); pulled = true; }
+  for (let k = 0; Game.world && k < 12; k++) {
+    if (lt) { if (World.inTower(tx, tz, -pad) === lt) break; }
+    else if (!World.inTower(tx, tz, pad)) break;
+    tx += (lead.pos.x - tx) / (12 - k); tz += (lead.pos.z - tz) / (12 - k); pulled = true;
+  }
+  // #262 (#284's review): one doorway for the squad. Outside its leader's tower, a mate gives the door to a squadmate
+  // further in than it is (in the doorway, or just past it or in front of it) and waits at its own spot out in front of the
+  // door (World.doorWait) instead, settled there. Every mate made for the one spot in front of the door, and the first one
+  // in stopped in the doorway, so the later ones drove circles round that spot for good
+  const wait = lt && !World.inTower(r.pos.x, r.pos.z, 0) && World.doorAhead(r, lt, Game.squad.filter((q) => q !== r && q.state === 'ally' && (q.leader?.mech || Game.humans[0]?.mech) === lead));
+  // (its spot on the side of the door its slot is on, from where the leader faces, so it doesn't cross the doorway's lane)
+  if (wait) { const side = Math.sign((sx || SQUAD_SLOTS[0][0]) * (rx * -lt.nz + rz * lt.nx)) || 1, w = World.doorWait(lt, r.ai.slot, r.spec.radius, side); tx = w.x; tz = w.z; pulled = false; }
   const dx = tx - r.pos.x, dz = tz - r.pos.z, dist = Math.hypot(dx, dz);
   // #245: a slot pulled in inside the back-off ring (the leader by a wall) can't be reached without coming nose to nose,
   // so follow pulled the mate in and back-off pushed it out for ever. At the ring with its pulled slot inside it, it's in
@@ -12411,7 +12424,9 @@ function allyAI(r, dt) {
   // idle in there (hand-back 2). On the doorstep it can stop: player 1 stood 3 m out from the door leaves no room past
   const ring = MECH.radius + r.spec.radius + 2.5, mt = Game.world && World.inTower(r.pos.x, r.pos.z, 0), stuckIn = !!mt && mt !== lt;
   const deep = stuckIn && World.inTower(r.pos.x, r.pos.z, 1.5) === mt;
-  const atRing = pulled && !deep && Math.hypot(tx - lead.pos.x, tz - lead.pos.z) < ring && Math.hypot(lead.pos.x - r.pos.x, lead.pos.z - r.pos.z) < ring + 1;
+  // #262: with the leader in a tower, only from in there or from in front of its door (not from behind its wall)
+  const inLead = !lt || mt === lt || World.doorLined(r.pos.x, r.pos.z, lt, r.spec.radius);
+  const atRing = pulled && !deep && inLead && Math.hypot(tx - lead.pos.x, tz - lead.pos.z) < ring && Math.hypot(lead.pos.x - r.pos.x, lead.pos.z - r.pos.z) < ring + 1;
   let err;
   if (dist < 1.5 || atRing) { inp.throttle = 0; err = wrapAngle(h - r.legHeading); r.ai.mode = 'idle'; }   // in its slot: face the way the leader faces
   else {
@@ -12420,15 +12435,23 @@ function allyAI(r, dt) {
     // #245: a tower between it and its slot: round it by a corner first (World.round, as a Bouncer chasing its foe does,
     // #231), and out of the door first from inside a tower its leader isn't in (World.wayOut). It steered straight at the
     // slot, so with the leader past a tower it stood behind the tower's wall
-    const via = Game.world ? (stuckIn ? World.wayOut(r.pos.x, r.pos.z, r.spec.radius) : World.round(r, { pos: { x: tx, z: tz } })) : null;
+    // #262: its leader in a tower (its slot in there too, above): in at that tower's door (World.wayIn). round leaves alone a
+    // tower its target is in, so it steered straight at the slot and pushed on the wall, turning back and forth
+    const via = !Game.world ? null : stuckIn ? World.wayOut(r.pos.x, r.pos.z, r.spec.radius)
+      : lt && !wait ? World.wayIn(r.pos.x, r.pos.z, lt, r.spec.radius) : World.round(r, { pos: { x: tx, z: tz } });
     const gx = via ? via.x - r.pos.x : dx, gz = via ? via.z - r.pos.z : dz;
-    err = avoid(r, wrapAngle(Math.atan2(-gx, -gz) - r.legHeading), via ? Math.hypot(gx, gz) : dist, bodies, !via);   // (round's corner, not bent off the wall circles: #231)
+    const raw = wrapAngle(Math.atan2(-gx, -gz) - r.legHeading);
+    err = avoid(r, raw, via ? Math.hypot(gx, gz) : dist, bodies, !via);   // (round's corner, not bent off the wall circles: #231)
+    // #262: off to its spot by the door, it turns that way first. Facing in at the door, the door's wall circles, player 1
+    // and the mate in the doorway bent it straight back in, so it pushed in at player 1 and backed off for good
+    if (wait && Math.abs(raw) > 1.2) err = raw;
     inp.throttle = Math.abs(err) > 1.3 ? 0.2 : clamp(dist / 6, 0.25, 1);
     inp.boost = dist > 14 && Math.abs(err) < 0.4;                        // sprint to catch up
     // nose to nose with the leader: back off instead of shoving the mech. (On its way out of a tower, only when it's about
-    // to touch: the back-off ring held it 3-4 m inside the door behind player 1 standing just out of it, hand-back 2)
+    // to touch: the back-off ring held it 3-4 m inside the door behind player 1 standing just out of it, hand-back 2. #262:
+    // nor on its way to its spot by the door, past player 1 standing just inside it: it went forward and back for good)
     const lx = lead.pos.x - r.pos.x, lz = lead.pos.z - r.pos.z, ld = Math.hypot(lx, lz) || 1;
-    if (ld < (stuckIn ? MECH.radius + r.spec.radius + 0.5 : ring) && (-lx * Math.sin(r.legHeading) - lz * Math.cos(r.legHeading)) / ld > 0.3) { inp.throttle = -0.6; inp.boost = false; }
+    if (ld < (stuckIn || wait ? MECH.radius + r.spec.radius + 0.5 : ring) && (-lx * Math.sin(r.legHeading) - lz * Math.cos(r.legHeading)) / ld > 0.3) { inp.throttle = -0.6; inp.boost = false; }
     r.ai.mode = 'follow';
   }
   inp.turn = clamp(-err * 2.5, -1, 1);
@@ -13107,6 +13130,41 @@ const World = {
     const lined = Math.abs(a) < Math.max(0.5, (t.doorW ?? this.doorW(t.w)) / 2 - rad - 0.5) && b > half - 4;
     const ob = lined ? half + 6 : half - 2.5;
     return { x: t.x + t.nx * ob, z: t.z + t.nz * ob };
+  },
+  // #262: is a body of radius rad at (x, z) in front of tower t's door (or in its doorway), lined up to go straight in
+  doorLined(x, z, t, rad = 2) {
+    const a = (x - t.x) * -t.nz + (z - t.z) * t.nx, b = (x - t.x) * t.nx + (z - t.z) * t.nz;
+    return Math.abs(a) < Math.max(0.5, (t.doorW ?? this.doorW(t.w)) / 2 - rad - 0.5) && b > t.w / 2 - rad - 1;
+  },
+  // #262: the way in for a squadmate whose leader is in tower t: null once it's in there past the doorway (straight for its
+  // slot). Lined up with the door (or in the tower by a wall), straight in through the doorway to a spot just past it;
+  // otherwise to a spot out in front of the door, by World.round's corners when the tower is in the way. (wayOut's twin)
+  wayIn(x, z, t, rad = 2) {
+    const half = t.w / 2, a = (x - t.x) * -t.nz + (z - t.z) * t.nx, b = (x - t.x) * t.nx + (z - t.z) * t.nz;
+    const lim = Math.max(0.5, (t.doorW ?? this.doorW(t.w)) / 2 - rad - 0.5), at = (A, B) => ({ x: t.x - t.nz * A + t.nx * B, z: t.z + t.nx * A + t.nz * B });
+    const inside = Math.abs(a) < half && Math.abs(b) < half;
+    if (inside && b < half - rad - 1) return null;
+    if (inside || this.doorLined(x, z, t, rad)) return at(clamp(a, -lim, lim), half - rad - 3);
+    const out = at(0, half + rad + 4);
+    return this.round({ pos: { x, z }, spec: { radius: rad } }, { pos: out }) || out;
+  },
+  // #262 (#284's review): is another of its squadmates qs (in the same leader's tower t's doorway, just past it or just in
+  // front of it) further in through t's door than squadmate r is outside it: then r gives it the door
+  doorAhead(r, t, qs) {
+    const half = t.w / 2, dw = t.doorW ?? this.doorW(t.w), b = (x, z) => (x - t.x) * t.nx + (z - t.z) * t.nz, a = (x, z) => (x - t.x) * -t.nz + (z - t.z) * t.nx;
+    const mine = b(r.pos.x, r.pos.z);
+    return qs.some((q) => { const qa = a(q.pos.x, q.pos.z), qb = b(q.pos.x, q.pos.z), rad = q.spec.radius;
+      return Math.abs(qa) < dw / 2 + 1 && qb > half - rad - 4 && qb < half + rad + 3 && qb < mine; });
+  },
+  // #262 (#284's review): where a squadmate of radius rad in squad slot `slot` waits out in front of tower t's door while
+  // another has it: off to one side of the doorway's lane (side: -1 or 1 along the door; slot 2 further out than 0 and 1),
+  // so a mate inside can still come out; or, if a tower is in the way there, the other side or straight out
+  doorWait(t, slot, rad = 2, side = 1) {
+    const half = t.w / 2, s = (t.doorW ?? this.doorW(t.w)) / 2 + rad + 1.5;
+    const at = (A, B) => ({ x: t.x - t.nz * A + t.nx * B, z: t.z + t.nx * A + t.nz * B });
+    const A = side * s, B = slot % 3 === 2 ? half + 2 * rad + 6 : half + rad + 2;
+    for (const p of [at(A, B), at(-A, B), at(0, half + rad + 6)]) if (!this.inTower(p.x, p.z, -rad - 1)) return p;
+    return at(0, half + rad + 6);
   },
   // where along (x0, z0) -> (x1, z1) (0 to 1) it first comes within H of (cx, cz) on both axes, or null
   segHit(x0, z0, x1, z1, cx, cz, H) {
