@@ -98,6 +98,7 @@
   #hud .mate .rcr .ic { margin: 0; vertical-align: top; }
   #hud .mate.down { opacity: .7; background: rgba(10,12,20,.8); filter: grayscale(.6); }
   #hud .bagb { position: relative; width: 62px; height: 62px; border-radius: 50%; border: 4px solid var(--ink); background: var(--yellow); font-size: 32px; cursor: pointer; box-shadow: 0 5px 0 var(--ink); }
+  #start.on ~ #hud .bagb small { display: none; }   /* #275: paused, B turns Battle on or off, so the bag's B steps aside */
   #hud .bagb small, .panel .ok small { position: absolute; right: -6px; bottom: -6px; width: 26px; height: 26px; border-radius: 7px; background: #fff; color: var(--ink); font-size: 15px; font-weight: 900; display: flex; align-items: center; justify-content: center; }
   /* ---------- PROMPT beside a downed robot: Fix or Take parts ---------- */
   #hud .prompt { position: absolute; display: none; gap: 12px; transform: translateY(-50%); }
@@ -7947,7 +7948,9 @@ const Title = {
     else if (kp('KeyG') || pad?.xP) Garage.open('pause');             // 🔧 the garage
     // #275: the 2 Players and Battle buttons, from the keys and the pad too (only while their buttons show: in the world, and
     // together). P / pad Back: 2 Players; B / pad B: Battle on or off. (Not LB / RB or the digits: they pick weapons even paused.)
-    else if ((kp('KeyP') || pad?.backP) && Two.may()) pauseTwo();
+    // P opens it keyed (its cursor shows, as the arrows would), so Enter never picks a button the player can't see
+    else if (kp('KeyP') && Two.may()) pauseTwo(true);
+    else if (pad?.backP && Two.may()) pauseTwo();
     else if ((kp('KeyB') || pad?.bP) && Two.may() && Two.peer?.hi) pauseBattle();
     else if (kp('Enter') || pad?.aP) startPlay();
   },
@@ -17489,7 +17492,7 @@ $('tmGarage').addEventListener('click', (e) => { e.stopPropagation(); Sfx.unlock
 $('tmFacts').addEventListener('click', (e) => { e.stopPropagation(); Progress.openGrid('pause'); });
 $('tmTrophies').addEventListener('click', (e) => { e.stopPropagation(); Sfx.unlock(); if (Garage.open('pause').ok) Garage.setTab('trophies'); });
 // #167 slice 7: 2 Players; slice 8: Battle on or off (#275: a tap or click, P / B, or the pad's Back / B on the pause screen)
-function pauseTwo() { Sfx.unlock(); Sfx.click(); Two.open(); }
+function pauseTwo(keyed = false) { Sfx.unlock(); Sfx.click(); Two.open(keyed); }   // keyed: from P (taps, clicks and the pad: not)
 function pauseBattle() { Sfx.unlock(); Sfx.click(); Two.setBattle(!Two.battle); drawPauseMenu(); }
 for (const id of ['twoB', 'tmTwo']) $(id).addEventListener('click', (e) => { e.stopPropagation(); pauseTwo(); });
 for (const id of ['battleB', 'tmBattle']) $(id).addEventListener('click', (e) => { e.stopPropagation(); pauseBattle(); });
@@ -17579,9 +17582,9 @@ const Two = {
   //    record, so they show again and that page's player can take them.
   // ---- the panel ----
   may() { return !!(Game.world && Game.pilot); },
-  open() {
+  open(keyed = false) {
     if (!this.may()) return false;
-    this.on = true; this.msg = ''; this.calm = false; this.cur = 1; this.keyed = false;
+    this.on = true; this.msg = ''; this.calm = false; this.cur = 1; this.keyed = !!keyed;
     if (Net.state === 'off' || Net.state === 'dropped') this.page = 'off';
     if (!Net.available() && Net.state === 'off') { this.msg = TWO_WHY; this.calm = true; }
     this.draw(); return true;

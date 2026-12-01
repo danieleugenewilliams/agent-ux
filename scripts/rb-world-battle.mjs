@@ -12,7 +12,8 @@
 //            2 b: a knockdown: "I win!" on both screens, then both mechs reboot where they stand with full energy;
 //            3 a: the storage the same on both pages (keys and every record); off on either: no more hits; leave: off
 //   reach  - #275: keyboard and pad reach both toggles on the desktop pause screen: B and the pad's B turn Battle on and off,
-//            P and the pad's Back open 2 Players (Esc and the pad's B close it); with no friend, B does nothing
+//            P and the pad's Back open 2 Players (Esc and the pad's B close it; with no pad, P shows the panel's cursor); paused,
+//            the bag's B hint steps aside; with no friend, B does nothing
 //   touch  - 844 x 390 with touch, together: the pause menu with the Battle tile fits, a tap on each page turns it on, the badge
 //            fits on the screen, and at most 4 touch buttons while it's on
 //
@@ -202,6 +203,7 @@ async function connect(S) {
   const VK = { KeyB: ['b', 66], KeyP: ['p', 80], Escape: ['Escape', 27] };
   C.key = async (code) => { const [k, vk] = VK[code]; await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', code, key: k, windowsVirtualKeyCode: vk }); await sleep(60); await send('Input.dispatchKeyEvent', { type: 'keyUp', code, key: k, windowsVirtualKeyCode: vk }); await sleep(200); };
   C.padOn = () => ev(`(() => { window.__pad = { id: 'check pad', index: 0, connected: true, mapping: 'standard', axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) }; navigator.getGamepads = () => [window.__pad]; return true; })()`);
+  C.padOff = () => ev(`(navigator.getGamepads = () => [], true)`);   // the pad unplugged: the keyboard alone
   C.padBtn = async (n) => { await ev(`(window.__pad.buttons[${n}].pressed = true, window.__pad.buttons[${n}].value = 1, true)`); await sleep(150); await ev(`(window.__pad.buttons[${n}].pressed = false, window.__pad.buttons[${n}].value = 0, true)`); await sleep(200); };
   C.drop = () => { toPage(C.sock, 'close'); C.peer.gone(); };
   C.st = () => ev('window.__rb.twoStatus()');
@@ -374,9 +376,10 @@ const RUNS = {
     await meet(); await quiet();
     for (const C of [A, B]) await C.js(`R.manual(false); return 1;`);
     await A.padOn(); await A.padBtn(9); await sleep(300);
-    const scr = () => A.js(`const v = (id) => { const e = document.getElementById(id); return !!e && e.getClientRects().length > 0 && getComputedStyle(e).display !== 'none'; }; return { paused: G.paused, title: document.getElementById('start').classList.contains('on'), two: v('twoB'), battle: v('battleB'), twoKey: document.querySelector('#twoB small')?.textContent ?? null, battleKey: document.querySelector('#battleB small')?.textContent ?? null, panel: !!T.on, pressed: document.getElementById('battleB').getAttribute('aria-pressed') };`);
+    const scr = () => A.js(`const v = (id) => { const e = document.getElementById(id); return !!e && e.getClientRects().length > 0 && getComputedStyle(e).display !== 'none'; }; return { paused: G.paused, title: document.getElementById('start').classList.contains('on'), two: v('twoB'), battle: v('battleB'), twoKey: document.querySelector('#twoB small')?.textContent ?? null, battleKey: document.querySelector('#battleB small')?.textContent ?? null, bagKey: (() => { const e = document.querySelector('#bagBtn small'); return !!e && e.getClientRects().length > 0; })(), panel: !!T.on, cur: [...document.querySelectorAll('#twPanel button.cur')].map((e) => e.dataset.a), page: T.page, pressed: document.getElementById('battleB').getAttribute('aria-pressed') };`);
     const s0 = await scr(); await A.shot('reach-pause');
     ok('the pad\'s Start pauses; the pause screen shows 2 Players (P) and Battle (B)', s0.paused && s0.title && s0.two && s0.battle && s0.twoKey === 'P' && s0.battleKey === 'B', s0);
+    ok('paused, the bag\'s B hint steps aside (one B on the screen: Battle\'s)', !s0.bagKey, s0);
     await A.key('KeyB'); await sleep(300); let [b, s] = [await BT(A), await scr()];
     ok('keyboard: B turns Battle on (the button pressed), still paused', b.me && s.pressed === 'true' && s.paused && !s.panel, { b, s });
     await A.padBtn(1); await sleep(300); [b, s] = [await BT(A), await scr()];
@@ -393,11 +396,25 @@ const RUNS = {
     ok('gamepad: Back opens 2 Players', s.panel && s.paused, s);
     await A.padBtn(1); await sleep(300); [b, s] = [await BT(A), await scr()];
     ok('and the pad\'s B closes it (Battle left as it was: off)', !s.panel && s.paused && !b.me, { b, s });
+    // the keyboard alone (no pad): P opens the panel with its cursor showing, so the player sees what Enter picks
+    await A.padOff(); await A.key('KeyP'); await sleep(300); s = await scr();
+    ok('keyboard only, together: P opens 2 Players with its cursor showing (LEAVE), still together', s.panel && s.cur.length === 1 && s.cur[0] === 'leave' && s.page === 'together', s);
+    await A.key('Escape'); await sleep(300); s = await scr();
+    ok('keyboard only: and Esc closes it, still together', !s.panel && s.paused && s.title && s.page === 'together', s);
+    await A.padOn();
     await B.js(`T.leave(); return 1;`); await sleep(1500);
     const s1 = await scr(); await A.key('KeyB'); await sleep(300); await A.padBtn(1); await sleep(300); [b, s] = [await BT(A), await scr()];
     ok('no friend: the Battle button is gone, and B or the pad\'s B does nothing', !s1.battle && s1.two && !b.me && !s.panel && s.paused, { s1, b, s });
+    // alone with the keyboard (the reviewer's case): this page stops hosting too, then P shows the cursor on HOST, so a blind
+    // Enter can't start a room the player never saw picked
+    await A.js(`T.leave(); return 1;`); await sleep(800);
+    await A.padOff(); await A.key('KeyP'); await sleep(300); s = await scr();
+    ok('keyboard only, alone: P opens 2 Players with its cursor showing (HOST), nothing started', s.panel && s.cur.length === 1 && s.cur[0] === 'host' && s.page === 'off', s);
+    await A.key('Escape'); await sleep(300); s = await scr();
+    ok('keyboard only, alone: and Esc closes it, nothing started', !s.panel && s.paused && s.title && s.page === 'off', s);
+    await A.padOn();
     await A.padBtn(9); await sleep(300); s = await scr();
-    ok('the pad\'s Start carries on', !s.paused && !s.title, s);
+    ok('the pad\'s Start carries on, and the bag\'s B hint is back', !s.paused && !s.title && s.bagKey, s);
     for (const C of [A, B]) await C.js(`R.manual(true); return 1;`);
   },
   async touch(ok) {
