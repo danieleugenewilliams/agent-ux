@@ -13100,9 +13100,12 @@ const World = {
   // them in; once it gives up it comes back out (wayOut). (#236, A1: but never a Bouncer, whatever it's doing: one hopping at
   // the door, knocked over the doorstep as it landed, was inside and stomped the player there)
   // (#244: nor a downed world Bouncer: one pushed in over the doorstep rebooted in there and stomped the player)
+  // (#283: nor a downed world robot of any kind, whatever its brain was doing when it went down: player 1 driving past a
+  // downed Charger, Copier clone or Knight on a doorstep pushed it in, and left it up to 0.53 m into a wall circle. A downed
+  // squadmate may go in with its squad)
   keepOut(r, x0, z0) {
-    const down = r.state === 'down' && r.type === 'bouncer' && !Game.squad.includes(r);
-    if ((r.state !== 'glitched' && !down) || (r.ai?.mode !== 'roam' && r.type !== 'bouncer') || !this.inTower(r.pos.x, r.pos.z, 0) || this.inTower(x0, z0, 0)) return false;
+    const down = r.state === 'down' && !Game.squad.includes(r);
+    if ((r.state !== 'glitched' && !down) || (r.ai?.mode !== 'roam' && r.type !== 'bouncer' && !down) || !this.inTower(r.pos.x, r.pos.z, 0) || this.inTower(x0, z0, 0)) return false;
     if (r.type === 'bouncer' && !down) { r.ai.door = this.inTower(r.pos.x, r.pos.z, 0); r.ai.doorT = 4; }   // (#236: offDoor)
     r.pos.x = x0; r.pos.z = z0; r.pos.y = groundH(x0, z0); r.speed = 0;
     r.ai.wp = null; if (r.swarm != null && Game.swarms[r.swarm]) Game.swarms[r.swarm].wp = null;
