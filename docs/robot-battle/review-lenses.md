@@ -26,6 +26,11 @@ Checks that a child can play it without help:
 - Targets big enough for a child's thumb; nothing important within reach of an accidental tap.
 - The math never stalls the fight for long: a repair takes seconds, not a page of reading.
 - The parent view stays behind its hold-to-open, so a child doesn't wander in.
+- Battle mode in the two-player world is opt-in and just for fun. Hits land only while both
+  players have turned Battle on in the pause menu, with FIRE and the weapon in hand. A
+  knockdown ends the round with "I win!" on both screens, then both mechs reboot with full
+  energy. Nothing is lost and no record changes, and robots and squadmates stay out of the
+  fight while it's on.
 
 Evidence: a screenshot at each size below, with the target sizes measured in pixels.
 
