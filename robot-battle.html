@@ -12560,7 +12560,7 @@ function rams() {
 // Keep bodies apart: a light robot gives way to a heavy mech. A Bouncer mid-hop is above
 // it all; a drone keeps its height (lift) as it's nudged. #280: so does a body in a jump (a mech's spring legs or jets, a
 // clone's jump: its hop, rise()), and a jump that can clear the other (hopOver: its peak gets the feet over the other's
-// top, as #46's jumpPass reads a prop) passes over it untouched while it's in the air; one that can't is pushed apart as
+// top: the peak test #46's jumpPass makes for a prop) passes over it untouched while it's in the air, rising too; one that can't is pushed apart as
 // ever, still on its arc. Landing still inside the other, the two are pushed apart from then on. (Was: every push put a
 // jumping mech's feet back on the ground, and the next tick's mechTick put it back up on its arc.) (#236: a roaming robot, or any glitched Bouncer, pushed in through a tower's door is put
 // back, as keepOut puts back a step: a Charger beside a roaming Bouncer at a door shoved it inside, past keepOut)

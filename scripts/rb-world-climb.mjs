@@ -17,7 +17,7 @@
 //            * #280: a running jump over a robot (a downed Charger in the way), started just short of it and started well
 //              before it (already high when it gets there): the mech's height over the ground is its jump's every tick in
 //              the air (never put back on the ground while it's over the robot, never popped back up after), no step in
-//              it bigger than the arc's own, and it comes down on the far side;
+//              it bigger than the arc's own, and it comes down past its centre;
 //            * the camera: never below the ground on the way down, and looking over the slope on the way up;
 //            * the world's robots move as before (they never come into the climb);
 //            * the storage keys the same, nothing new in the record.
@@ -271,7 +271,7 @@ async function runLogic(C) {
   // the line cleared), held where it is. `at`: how far short of the robot the jump starts: 5 m (just short: it takes off
   // and meets it rising) and 9 m (well before: high already when it gets there), on spring legs level 2 (4.2 m: the jump
   // can clear its head). Every tick in the air: the height over the ground is the jump's (hop.y), and it moves no more in a
-  // tick than the arc does (|v|·dt + a little); it lands past the robot. Level 1 (2.6 m: it can't clear it) from 5 m:
+  // tick than the arc does (|v|·dt + a little); it lands past the robot's centre. Level 1 (2.6 m: it can't clear it) from 5 m:
   // held off it, but on its arc all the same.
   for (const [at, lv] of [[5, 2], [9, 2], [5, 1]]) {
     r = await C.ev(String.raw`(() => { ${H} const m = m0(); m.upg = { ...(m.upg || {}), spring: ${lv} }; m.hop = null;
@@ -297,7 +297,7 @@ async function runLogic(C) {
       for (const [o, rr] of saved) o.r = rr; q.pos.x += 5000;
       return { jumped, air: k, landed, worst, worstStep, overlap, overTop, near, after, minD, top, peak: m.hopPeak, ticks: worst > 1e-6 ? ticks : undefined }; })()`);
     const over = lv === 2;
-    ok(`#280: a running jump (spring legs ${lv}) at a downed Charger, ${at} m short of it: in the air ${r.air} ticks (${r.overlap} of them over it, ${r.overTop} with the feet above its head), its height over the ground is the jump's every tick (out by ${r.worst?.toFixed?.(3)} m at most), no snap down or pop up (worst step ${r.worstStep?.toFixed?.(3)} m past the arc's), and it lands ${over ? `${r.after?.past?.toFixed?.(1)} m past the robot` : 'back on the ground'}`,
+    ok(`#280: a running jump (spring legs ${lv}) at a downed Charger, ${at} m short of it: in the air ${r.air} ticks (${r.overlap} of them over it, ${r.overTop} with the feet above its head), its height over the ground is the jump's every tick (out by ${r.worst?.toFixed?.(3)} m at most), no snap down or pop up (worst step ${r.worstStep?.toFixed?.(3)} m past the arc's), and it lands ${over ? `${r.after?.past?.toFixed?.(1)} m past its centre` : 'back on the ground'}`,
       !r.none && r.jumped?.ok && r.jumped.speed > 4 && r.air > (over ? 60 : 45) && r.landed > 0 && r.worst < 1e-6 && r.worstStep < 0.02 && Math.abs(r.after.dy) < 1e-6
         && (over ? r.overlap > 5 && r.overTop > 0 && r.after.past > 0 : r.overlap + r.near > 0), { ...r, jumped: r.jumped && { ok: r.jumped.ok, why: r.jumped.why, speed: r.jumped.speed, d: r.jumped.d } });
   }
