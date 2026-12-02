@@ -12408,6 +12408,11 @@ function allyAI(r, dt) {
   inp.boost = false; inp.attack = false;
   if (!lead) { inp.throttle = inp.turn = 0; return; }
   const [sx, sb] = SQUAD_SLOTS[r.ai.slot % SQUAD_SLOTS.length], h = lead.legHeading;
+  // #270: settled where it rocked (below), it stays put, facing the way its leader faces, until its leader walks on or
+  // turns (its slot moves), or it's moved off the spot
+  const hold = r.ai.hold;
+  if (hold && (Math.hypot(lead.pos.x - hold.lx, lead.pos.z - hold.lz) > 1.5 || Math.abs(wrapAngle(h - hold.lh)) > 0.5 || Math.hypot(r.pos.x - hold.x, r.pos.z - hold.z) > 2)) r.ai.hold = null;
+  if (r.ai.hold) { inp.throttle = 0; inp.turn = clamp(-wrapAngle(h - r.legHeading) * 2.5, -1, 1); inp.aimYaw = r.legHeading; r.ai.mode = 'idle'; return; }
   const fx = -Math.sin(h), fz = -Math.cos(h), rx = Math.cos(h), rz = -Math.sin(h);
   let tx = lead.pos.x + rx * sx - fx * sb, tz = lead.pos.z + rz * sx - fz * sb;
   // #245: in the world, a slot that falls in a tower its leader isn't in moves in towards the leader until it's clear of
@@ -12465,8 +12470,26 @@ function allyAI(r, dt) {
     // to touch: the back-off ring held it 3-4 m inside the door behind player 1 standing just out of it, hand-back 2. #262:
     // nor on its way to its spot by the door, past player 1 standing just inside it: it went forward and back for good)
     const lx = lead.pos.x - r.pos.x, lz = lead.pos.z - r.pos.z, ld = Math.hypot(lx, lz) || 1;
-    if (ld < (stuckIn || wait ? MECH.radius + r.spec.radius + 0.5 : ring) && (-lx * Math.sin(r.legHeading) - lz * Math.cos(r.legHeading)) / ld > 0.3) { inp.throttle = -0.6; inp.boost = false; }
+    // #270: in the world, between touching and the back-off ring, only when the way it's steering runs into the leader: its
+    // way to its slot passing beside the leader, it backed off at the ring, came on again and backed off for good
+    const touch = MECH.radius + r.spec.radius + 0.5, hd = r.legHeading + err, ux = -Math.sin(hd), uz = -Math.cos(hd);
+    const into = !Game.world || ld < touch || (lx * ux + lz * uz > 0 && Math.abs(lx * uz - lz * ux) < touch);
+    if (ld < (stuckIn || wait ? touch : ring) && into && (-lx * Math.sin(r.legHeading) - lz * Math.cos(r.legHeading)) / ld > 0.3) { inp.throttle = -0.6; inp.boost = false; }
     r.ai.mode = 'follow';
+    // #270: by a tower, with its leader standing still, follow and back off could take turns for good: pushing past a
+    // leader standing in the doorway it was stuck behind, or at the back-off ring with its way to its slot past the leader,
+    // forward and back 20-60 times in 20 s. Its throttle flipped between forward and back 4 times in any 8 s while its leader
+    // stayed put (not 1 m on, not turned) and it stayed within 3.5 m: it settles there (r.ai.hold, above). (In the world only:
+    // the meadow is as before)
+    if (Game.world) {
+      let k = r.ai.rock;
+      if (!k || Math.hypot(lead.pos.x - k.lx, lead.pos.z - k.lz) > 1 || Math.abs(wrapAngle(h - k.lh)) > 0.3 || Math.hypot(r.pos.x - k.x, r.pos.z - k.z) > 3.5)
+        k = r.ai.rock = { t: 0, f: [], last: 0, x: r.pos.x, z: r.pos.z, lx: lead.pos.x, lz: lead.pos.z, lh: h };
+      const sg = inp.throttle > 0.05 ? 1 : inp.throttle < -0.05 ? -1 : 0;
+      k.t += dt; if (sg && k.last && sg !== k.last) k.f.push(k.t); if (sg) k.last = sg;
+      while (k.f.length && k.f[0] < k.t - 8) k.f.shift();
+      if (k.f.length >= 4) { r.ai.hold = { x: r.pos.x, z: r.pos.z, lx: lead.pos.x, lz: lead.pos.z, lh: h }; r.ai.rock = null; inp.throttle = 0; inp.boost = false; r.ai.mode = 'idle'; }
+    }
   }
   inp.turn = clamp(-err * 2.5, -1, 1);
   inp.aimYaw = r.legHeading;
