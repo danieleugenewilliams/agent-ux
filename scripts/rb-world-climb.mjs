@@ -20,6 +20,8 @@
 //              it bigger than the arc's own, and it comes down past its centre (or short, off its footprint);
 //              then with the robot free (a Minion, Charger, Bouncer, downed or live; three jumps; two run-ups): no one-tick
 //              shove of either over 0.3 m past its walk, never long deep in the robot below its top;
+//              and onto a Charger with a second one just behind it (it can't slide away; the drive held): out of it soon
+//              after landing, with no shove over 0.3 m;
 //            * the camera: never below the ground on the way down, and looking over the slope on the way up;
 //            * the world's robots move as before (they never come into the climb);
 //            * the storage keys the same, nothing new in the record.
@@ -347,6 +349,48 @@ async function runLogic(C) {
   const bad = free.filter((f) => f.none || !f.ok || !f.landed || f.air < 30 || f.worst > 1e-6 || f.rStep > 0.3 || f.mStep > 0.3 || f.deepN > 12 || !(f.live && f.type === 'bouncer') && f.deepMax > (f.deep0 ?? 0) + 1e-6);
   ok(`#280: running jumps (spring legs 2, Hopper 2, jets at the peak) at a free Minion, Charger and Bouncer, downed and live, from 5 m and 9 m (${free.length} runs): on its arc, no one-tick move past a walk over 0.3 m (worst: robot ${Math.max(...free.map((f) => f.rStep ?? 9)).toFixed(2)} m, mech ${Math.max(...free.map((f) => f.mStep ?? 9)).toFixed(2)} m), never deep in the robot below its top for long (worst ${Math.max(...free.map((f) => f.deepN ?? 99))} ticks) nor sinking in`,
     free.length === 36 && !bad.length, json ? free : bad);
+
+  // ---- #280 (#288's second review): the robot it comes down on can't slide away: a second robot just behind it. Two
+  // Chargers, one behind the other on the mech's line, `gap` m apart (4.5, 5.5, 6.5: downed and free; and two live ones),
+  // a Hopper's level 2 from 9 m or spring legs level 2 from 7 m, the drive held all through (as a player holds forward
+  // after a jump). Was: the front one, blocked by the one behind, gave way ~0.08 m a tick, the eased push gave the mech
+  // only its small share, and the walk was held, so the mech stood up to 3 m inside it for over a second (83 ticks to get
+  // under 1 m inside). Now: inside the front one at landing, it is under 1 m inside within 20 ticks and under 0.5 m within
+  // 30; never deep in it below its top for more than 12 air ticks; no one-tick move of either robot or the mech past its
+  // walk over 0.3 m; and on its arc.
+  const pair = [];
+  for (const [gap, jump, at, live] of [[4.5, 'hopper', 9, false], [4.5, 'L2', 7, false], [5.5, 'hopper', 9, false], [6.5, 'hopper', 9, false], [5.5, 'L2', 7, false], [4.5, 'hopper', 9, true]]) {
+    r = await C.ev(String.raw`(() => { ${H} const m = m0(); m.upg = { ...(m.upg || {}), spring: 2 }; m.adv = { ...(m.adv || {}), jets: false }; m.hop = null;
+      const fx0 = m.fx; m.fx = { ...(m.fx || {}), jump: ${jump === 'hopper' ? 1.4 : 1} };
+      const gx = 260, gz = 260, run = 30; R.worldGo(gx, gz + run); pose(gx, gz + run, gx, gz - 40); calm();
+      const saved = []; for (const ch of W.chunks.values()) for (const o of ch.obs) if (Math.hypot(o.x - gx, o.z - gz) < 45) { saved.push([o, o.r]); o.r = 0; }
+      for (const q of G.robots) if (Math.hypot(q.pos.x - gx, q.pos.z - gz) < 60) q.pos.x += 5000;
+      const qs = [[gx, gz], [gx, gz - ${gap}]].map(([x, z]) => { const s = R.spawn('charger', x, z); return G.robots.find((y) => y.id === s?.id); });
+      if (!qs.every(Boolean)) { m.fx = fx0; for (const q of qs) if (q) q.pos.x += 5000; return { none: true }; }
+      if (!${live}) for (const q of qs) R.damage(q.id, 1e6, 'gun');
+      const q = qs[0], top = R.ROBOT_TYPES.charger.top, rY = q.spec.radius, minD = R.MECH.radius + rY, dt = 1 / 60, g = () => W.h(m.pos.x, m.pos.z);
+      R.hold('KeyW', true); let jumped = null, k = 0, after = -1, worst = 0, rStep = 0, mStep = 0, deepN = 0, in0 = null, to1 = null, to05 = null;
+      for (let i = 0; i < 800 && after < 120; i++) {
+        head(gx, gz - 40); if (!${live}) for (const y of qs) y.downT = 99;
+        if (!jumped && m.pos.z - q.pos.z <= ${at}) jumped = R.jump(0);
+        const was = qs.map((y) => [y.pos.x, y.pos.z, Math.abs(y.speed || 0)]), mx = m.pos.x, mz = m.pos.z, ms = Math.abs(m.speed);
+        R.step(1); calm(); m.health = m.maxHealth;
+        if (!jumped) continue;
+        qs.forEach((y, j) => { rStep = Math.max(rStep, Math.hypot(y.pos.x - was[j][0], y.pos.z - was[j][1]) - (Math.max(was[j][2], Math.abs(y.speed || 0)) + 1) * dt); });
+        mStep = Math.max(mStep, Math.hypot(m.pos.x - mx, m.pos.z - mz) - (Math.max(ms, Math.abs(m.speed)) + 1) * dt);
+        const d = Math.hypot(m.pos.x - q.pos.x, m.pos.z - q.pos.z), inside = minD - d;
+        if (m.hop) { k++; worst = Math.max(worst, Math.abs(m.pos.y - g() - m.hop.y));
+          if (rY - d > 0.4 && g() + m.hop.y < W.h(q.pos.x, q.pos.z) + top) deepN++; }
+        else if (k > 0) { after++; if (in0 == null) in0 = inside; if (to1 == null && inside < 1) to1 = after; if (to05 == null && inside < 0.5) to05 = after; }
+      }
+      R.hold('KeyW', false); m.fx = fx0;
+      for (const [o, rr] of saved) o.r = rr; for (const y of qs) y.pos.x += 5000; R.step(2);
+      return { ok: !!jumped?.ok, air: k, landed: after >= 0, worst: +worst.toFixed(4), rStep: +rStep.toFixed(3), mStep: +mStep.toFixed(3), deepN, in0: in0 == null ? null : +in0.toFixed(2), to1, to05 }; })()`);
+    pair.push({ gap, jump, at, live, ...r });
+  }
+  const badP = pair.filter((f) => f.none || !f.ok || !f.landed || f.air < 30 || f.worst > 1e-6 || f.rStep > 0.3 || f.mStep > 0.3 || f.deepN > 12 || f.to1 == null || f.to1 > 20 || f.to05 == null || f.to05 > 30);
+  ok(`#280: a running jump onto a Charger with a second one just behind it (${pair.length} runs: 4.5 to 6.5 m apart, downed and live, Hopper 2 and spring legs 2, the drive held): on its arc, under 1 m inside the front one within ${Math.max(...pair.map((f) => f.to1 ?? 999))} ticks of landing (at most 20) and under 0.5 m within ${Math.max(...pair.map((f) => f.to05 ?? 999))} (at most 30), deep in it below its top for at most ${Math.max(...pair.map((f) => f.deepN ?? 99))} air ticks, no one-tick move past a walk over 0.3 m (robots ${Math.max(...pair.map((f) => f.rStep ?? 9)).toFixed(2)} m, mech ${Math.max(...pair.map((f) => f.mStep ?? 9)).toFixed(2)} m)`,
+    pair.length === 6 && !badP.length, json ? pair : badP);
 
   // ---- the camera: coming down, never under the ground between it and the mech; going up, looking over the slope
   r = await C.ev(String.raw`(() => { ${H} const m = m0(), h = G.humans[0], s = summits()[0], f = foot(s), V = h.rig.cam.position.constructor;
