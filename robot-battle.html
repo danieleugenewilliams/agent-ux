@@ -12572,18 +12572,44 @@ function rams() {
   }
 }
 // Keep bodies apart: a light robot gives way to a heavy mech. A Bouncer mid-hop is above
-// it all; a drone keeps its height (lift) as it's nudged. (#236: a roaming robot, or any glitched Bouncer, pushed in through a tower's door is put
+// it all; a drone keeps its height (lift) as it's nudged. #280: so does a body in a jump (a mech's spring legs or jets, a
+// clone's jump: its hop, rise()). A jump that can clear the other (hopOver: its peak gets the feet over the other's top, the
+// peak test #46's jumpPass makes for a prop) goes by jumpPass's rule: in the air beside it, rising, it isn't pushed (the way
+// over); with the feet above its top it passes over it untouched; with the feet below its top over its footprint (its own
+// radius round the centre: rising into it, coming down onto it) or coming down beside it, the two are eased apart on its
+// arc: what came closer since the last tick is pushed apart as ever, and the overlap left shrinks by SEP_EASE m/s, so the
+// one that gives way slides out from under rather than jumping; if a third body or a wall holds the other back, the jumper
+// takes the rest itself (at most SEP_EASE m/s). Landing still inside the other (eased: the pairs it's been over or beside
+// in the air), they're eased apart the same until clear. A jump that can't
+// clear it is pushed apart as ever, still on its arc. (Was: every push put a jumping mech's feet back on the ground, and the
+// next tick's mechTick put it back up on its arc; then, in #288's review: passing over it whole, it came down through the
+// robot's body and landed inside it, and the push popped the robot up to 3.2 m aside in one tick.) (#236: a roaming robot, or any glitched Bouncer, pushed in through a tower's door is put
 // back, as keepOut puts back a step: a Charger beside a roaming Bouncer at a door shoved it inside, past keepOut)
-function separate() {
+function separate(dt = 1 / 60) {
   const bodies = [...Game.mechs.map((m) => [m, MECH.radius, m.peer ? 1e-4 : 0.2]), ...Game.robots.filter((r) => !r.air && !r.under && !(ROBOT_TYPES[r.type].high && r.lift > SATELLITE.reach)).map((r) => [r, r.spec.radius, r.net ? 1e-4 : ROBOT_TYPES[r.type].weight ?? 0.8])];   // (#122: a Knight's own; #123: a satellite up in the sky is over it all; #141: the Centipede underground is under it all)
   const was = Game.world ? bodies.map(([B]) => [B.pos.x, B.pos.z]) : null;
+  const here = new Set(bodies.map(([B]) => B)), ease = [];
+  for (const [B] of bodies) if (B.eased) for (const Y of B.eased.keys()) if (!here.has(Y)) B.eased.delete(Y);   // (#280: gone, or up or under now)
   for (let a = 0; a < bodies.length; a++) for (let b = a + 1; b < bodies.length; b++) {
     const [A, ra, wa] = bodies[a], [B, rb, wb] = bodies[b];
     const dx = B.pos.x - A.pos.x, dz = B.pos.z - A.pos.z, d = Math.hypot(dx, dz) || 1e-3, min = ra + rb;
-    if (d >= min) continue;
-    const o = min - d, sa = wa / (wa + wb), sb = wb / (wa + wb);
+    if (d >= min) { A.eased?.delete(B); B.eased?.delete(A); continue; }
+    // #280: a jump that can clear the other (X over Y), or a pair one of them was over or beside in the air (eased: how far
+    // they were still overlapping after last tick's push, so the easing never lets them come closer)
+    const X = hopOver(A, B) ? A : hopOver(B, A) ? B : null, Y = X === A ? B : A;
+    const J = X || (A.eased?.has(B) ? A : B.eased?.has(A) ? B : null), E = J && (J.eased ||= new Map()), k = J === A ? B : A;
+    let o = min - d;
+    if (E) {
+      const left = E.get(k) ?? o;
+      if (X && (groundH(X.pos.x, X.pos.z) + X.hop.y >= groundH(Y.pos.x, Y.pos.z) + sepTop(Y)            // feet above its top: over it
+        || d >= (X === A ? rb : ra) && !(X.hop.v < 0))) { E.set(k, o); continue; }                       // beside it, rising: the way over
+      // (#288's second review: SEP_EASE·dt nearer clear than last tick each tick, whatever came closer since, a walk
+      // included: was at most that in all, so a held walk took most of it. Checked again after every push below: ease)
+      const T = Math.max(0, Math.min(o, left) - SEP_EASE * dt); o -= T; E.set(k, T); ease.push([J, k, min, T, J === A ? wa : wb]);
+    }
+    const sa = wa / (wa + wb), sb = wb / (wa + wb);
     A.pos.x -= dx / d * o * sa; A.pos.z -= dz / d * o * sa; B.pos.x += dx / d * o * sb; B.pos.z += dz / d * o * sb;
-    A.pos.y = groundH(A.pos.x, A.pos.z) + (A.lift || 0); B.pos.y = groundH(B.pos.x, B.pos.z) + (B.lift || 0);
+    A.pos.y = groundH(A.pos.x, A.pos.z) + rise(A); B.pos.y = groundH(B.pos.x, B.pos.z) + rise(B);
   }
   if (was) bodies.forEach(([B, rb], i) => {
     if (!B.type) return;
@@ -12608,9 +12634,32 @@ function separate() {
         if (!World.inTower(x, z, 0) && over(x, z).every((v, j) => v <= o0[j] + 1e-6)) { B.pos.x = x; B.pos.z = z; B.pos.y = groundH(x, z); break; }
       }
     }
-    B.pos.y += B.lift || 0;
+    B.pos.y += rise(B);
   });
+  // #280 (#288's second review): an eased pair still further in than its push left it (the other was pushed back into it
+  // by a third body, or put back off a tower's walls: a downed robot with another just behind it gave way ~0.08 m a tick
+  // and the mech stood up to 3 m inside it for over a second): the jumper takes the rest itself, at most SEP_EASE·dt a
+  // tick over all its pairs, on its arc. (Not a two-player peer's mech or robot: its own screen or its host moves it)
+  const took = new Map();
+  for (const [J, Y, min, T, w] of ease) {
+    const dx = J.pos.x - Y.pos.x, dz = J.pos.z - Y.pos.z, d = Math.hypot(dx, dz);
+    let o = min - d; const c = Math.min(o - T, SEP_EASE * dt - (took.get(J) || 0));
+    if (w > 1e-3 && d > 1e-3 && c > 1e-9) { J.pos.x += dx / d * c; J.pos.z += dz / d * c; J.pos.y = groundH(J.pos.x, J.pos.z) + rise(J); took.set(J, (took.get(J) || 0) + c); o -= c; }
+    if (J.eased?.has(Y)) J.eased.set(Y, Math.max(0, o));
+  }
 }
+// #280: how high body b is over the ground under it: a drone's or satellite's lift, plus a jump's height (a mech's or a
+// clone's hop; a two-player peer's mech carries its friend's hop)
+const rise = (b) => (b.lift || 0) + (b.hop?.y > 0 ? b.hop.y : 0);
+// #280: the top of body b for something jumping over it: a robot's head (ROBOT_TYPES.top), a mech's head as a Bouncer lands
+// on it (landY's 7.8), and the same 7.8 for a type with none (the clone, a mech's body; a drone or a satellite low enough to
+// push, which no jump clears)
+const sepTop = (b) => (b.type ? ROBOT_TYPES[b.type].top : null) ?? 7.8;
+// #280: how fast (m/s) two bodies a jump has been over or beside are eased apart (separate(): ~0.2 m a tick at 60 a second,
+// so neither jumps aside)
+const SEP_EASE = 12;
+// #280: whether body a is in a jump whose peak gets its feet over body b's top (separate(): it goes over b by jumpPass's rule)
+const hopOver = (a, b) => { const J = a.hop; if (!(J?.y > 0)) return false; return (J.v > 0 ? J.y + J.v * J.v / (2 * UPGRADE.gravity) : J.peak) >= sepTop(b); };
 // #259 (#278's review): a world robot the pushing apart left in a tower's wall circle is moved straight out of it, unless
 // that puts it in a tower. A mech sliding past robots on a doorstep shoved a downed one aside into the doorway's corner circle
 // (0.13 to 0.16 m in), and a downed robot has no walk to take it back out. (Not a two-player peer's robot: its host moves
@@ -14625,7 +14674,7 @@ function tick(dt) {
   Axes.tick(dt);                                         // #122: the Knight's axes along the ground
   rams();
   allyRams();
-  separate();
+  separate(dt);
   for (const h of Game.humans) playerTick(h, dt);
   Two.battleTick(dt);                                    // #167 slice 8
   Sparks.tick(dt);
