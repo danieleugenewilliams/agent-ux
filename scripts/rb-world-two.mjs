@@ -13,7 +13,8 @@
 //             placed beside a host in a cave starts in that cave, though the cave cache clears partway through (#263)
 //   robots  - every robot type drawn on both, hit and beaten from either, handed over, fixed or taken apart: one keeps it
 //   things  - ground parts, kits, smashed props, a summit's flag, a ring: the same on both; each record has only its own
-//   lines   - a pause, a dropped line (and one with a fix open: the robot stays the fixer's), a silent line, a reload: each plays on with nothing lost; a join again
+//   lines   - a pause, a dropped line (a beaten robot stays its owner's, fix open or not, and a rejoin finds one; a host who drops
+//             mid-fix gets the board back), a silent line, a reload: each plays on with nothing lost; a join again
 //   wire    - every frame sent: no name, id or record, at most 4096 bytes, inside the relay's caps; storage keys the same
 //   touch   - 844 x 390, 740 x 360, 667 x 375: the pause menu and each page of the panel fit, at most 4 touch buttons
 //
@@ -532,6 +533,40 @@ const RUNS = {
     await B.js(`R.leaveFix(); T.join(${JSON.stringify(code)}); return 1;`); back = !!(await run(8000, together)); await run(400);
     ok('(and they join again)', back, [await A.st(), await B.st()]);
     await A.js(`R.leaveFix(); return 1;`);
+    // #268 (Dad's B): a beaten robot with no fix open, the line drops: it stays only on the page it belongs to, and a rejoin finds one
+    const lies = (C, id) => C.js(`const r = G.robots.find((q) => q.id === ${id} && !q.net); return r ? [r.pos.x, r.pos.z] : null;`);
+    const allDownAt = (C, x, z) => C.js(`const L = G.robots.filter((q) => q.type === 'charger' && q.state === 'down' && Math.hypot(q.pos.x - ${x}, q.pos.z - ${z}) < 2); return { own: L.filter((q) => !q.net).length, pup: L.filter((q) => q.net).length };`);
+    const dn3 = await A.js(`const p = m0().pos, s0 = R.spawn('charger', p.x + 5, p.z - 5), r = G.robots.find((q) => q.id === s0.id); R.damage(r.id, 1e7, 'gun'); r.downT = 300; return { id: r.id, nid: T.nid(r) };`);
+    const dn4 = await B.js(`const p = m0().pos, s0 = R.spawn('charger', p.x - 5, p.z + 5), r = G.robots.find((q) => q.id === s0.id); R.damage(r.id, 1e7, 'gun'); r.downT = 300; return { id: r.id, nid: T.nid(r) };`);
+    const seen34 = !!(await run(4000, async () => (await B.st()).peer.puppets.some((q) => q.nid === dn3.nid && q.state === 'down' && !q.fixing) && (await A.st()).peer.puppets.some((q) => q.nid === dn4.nid && q.state === 'down' && !q.fixing)));
+    await run(600); dn3.at = await lies(A, dn3.id); dn4.at = await lies(B, dn4.id);
+    B.drop(); await run(600);
+    const d3 = [await allDownAt(A, ...dn3.at), await allDownAt(B, ...dn3.at)], d4 = [await allDownAt(A, ...dn4.at), await allDownAt(B, ...dn4.at)];
+    ok("a line dropped with beaten robots lying there, no fix open: each stays only on its owner's page", seen34 && d3[0].own === 1 && d3[1].own + d3[1].pup === 0 && d4[1].own === 1 && d4[0].own + d4[0].pup === 0, { seen34, d3, d4 });
+    await B.js(`T.join(${JSON.stringify(code)}); return 1;`); back = !!(await run(8000, together));
+    await run(4000, async () => (await B.st()).peer.puppets.some((q) => q.nid?.startsWith('0:') && q.type === 'charger' && q.state === 'down') && (await A.st()).peer.puppets.some((q) => q.type === 'charger' && q.state === 'down')); await run(400);
+    const e3 = [await allDownAt(A, ...dn3.at), await allDownAt(B, ...dn3.at)], e4 = [await allDownAt(A, ...dn4.at), await allDownAt(B, ...dn4.at)];
+    ok('joined again: one of each on each page, its owner\'s own and the friend\'s copy (no second one to fix)', back && e3[0].own === 1 && e3[0].pup === 0 && e3[1].own === 0 && e3[1].pup === 1 && e4[1].own === 1 && e4[1].pup === 0 && e4[0].own === 0 && e4[0].pup === 1, { back, e3, e4 });
+    // #268: the one-pulse window: a fix opened, and the line drops before any pose saying so reaches the friend (A's pulses held)
+    const dn5 = await A.js(`const p = m0().pos, s0 = R.spawn('charger', p.x + 6, p.z + 6), r = G.robots.find((q) => q.id === s0.id); R.damage(r.id, 1e7, 'gun'); r.downT = 300; return { id: r.id, nid: T.nid(r) };`);
+    const seen5 = !!(await run(4000, async () => (await B.st()).peer.puppets.some((q) => q.nid === dn5.nid && q.state === 'down' && !q.fixing)));
+    const op5 = await A.js(`clearInterval(T.pulseT); T.pulseT = 0; const r = G.robots.find((q) => q.id === ${dn5.id}); let c = null; for (const o of [2.5, 4, 6]) { R.teleport(0, r.pos.x + o, r.pos.z); c = R.choose(r.id, 'fix'); if (c.ok) break; } return c.ok;`);
+    await sleep(300); const win5 = (await B.st()).peer.puppets.find((q) => q.nid === dn5.nid); dn5.at = await lies(A, dn5.id);
+    B.drop(); await run(600);
+    const f5 = [await downAt(A, ...dn5.at), await allDownAt(B, ...dn5.at)];
+    ok('a fix opened and the line dropped before the friend heard of it: the robot is on the fixer\'s page only, the fix still open', seen5 && op5 && win5 && !win5.fixing && f5[0].length === 1 && f5[0][0].fixing && f5[1].own + f5[1].pup === 0, { seen5, op5, win5, f5 });
+    // #268: the host drops mid-fix and joins again: the board is still open on the same robot, and finishing it works
+    await B.js(`T.join(${JSON.stringify(code)}); return 1;`); back = !!(await run(8000, together)); await run(400);
+    const h0 = await A.js(`return { rep: G.humans[0].repair?.r.id ?? null, ui: R.state().ui };`);
+    A.drop(); await run(600); const hn = [(await A.st()).net, (await B.st()).net];
+    await A.js(`T.join(${JSON.stringify(code)}); return 1;`); const back6 = !!(await run(8000, together)); await run(1500, async () => (await B.st()).peer.puppets.find((q) => q.nid === dn5.nid)?.fixing);
+    const h1 = await A.js(`const r = G.robots.find((q) => q.id === ${dn5.id}); return { rep: G.humans[0].repair?.r === r && G.humans[0].repair.kind === 'fix', ui: R.state().ui, mine: !!r && !r.net, down: r?.state === 'down' };`);
+    const hb = (await B.st()).peer.puppets.find((q) => q.nid === dn5.nid);
+    const sq0 = await A.js(`return G.squad.length;`), fin = await A.js(`return solve(${dn5.id}) && G.squad.length;`);
+    const gone6 = !!(await run(3000, async () => !(await B.st()).peer.puppets.some((q) => q.nid === dn5.nid))), hb2 = await allDownAt(B, ...dn5.at);
+    ok('the host drops mid-fix and joins again: the fix board is back on the same robot, the friend sees it being fixed, and it finishes into the host\'s squad only',
+      h0.rep === dn5.id && h0.ui === 'wires' && hn[0] === 'dropped' && hn[1] === 'waiting' && back6 && h1.rep && h1.ui === 'wires' && h1.mine && h1.down && hb?.fixing && fin === sq0 + 1 && gone6 && hb2.own + hb2.pup === 0, { h0, hn, back6, h1, hb, sq0, fin, gone6, hb2 });
+    await A.js(`for (const r of [...G.squad]) R.sendHome(r.id), R.sendHome(r.id); R.leaveFix(); return 1;`); await quiet();
     const snap = (C, who) => C.js(`return { bag: JSON.stringify(G.bag), rec: JSON.stringify(rec('${who}')), x: m0().pos.x, z: m0().pos.z, hp: m0().health };`);
     await spawnOn(A, 'bouncer'); await run(3000, async () => (await B.st()).peer.puppets.some((q) => q.type === 'bouncer'));
     const b0 = await snap(B, 'robo'), b0h = await B.st();
@@ -539,7 +574,8 @@ const RUNS = {
     const b1 = await snap(B, 'robo');
     ok('a dropped line: one is alone, the other waits; no friend left on either', b.net === 'dropped' && !b.peer && b.mechs === 1 && a.net === 'waiting' && !a.peer && a.mechs === 1 && a.mates.length === 0, { a, b });
     ok('nothing lost: the bag, the record and the place are as they were', b0.bag === b1.bag && b0.rec === b1.rec && near(b0, b1, 4), { b0, b1 });
-    ok("the friend's robots here are this page's own now", b0h.peer.puppets.every((p) => b.own.some((q) => q.id === p.id)) && b.own.some((q) => q.type === 'bouncer'), { was: b0h.peer.puppets, now: b.own });
+    // (#268: a beaten one stays the friend's, so it goes from here)
+    ok("the friend's glitched robots here are this page's own now, and their beaten ones are gone", b0h.peer.puppets.every((p) => p.state === 'down' ? !b.own.some((q) => q.id === p.id) : b.own.some((q) => q.id === p.id)) && b.own.some((q) => q.type === 'bouncer'), { was: b0h.peer.puppets, now: b.own });
     const p0 = await B.js(`return G.robots.filter((q) => q.type === 'bouncer').map((q) => [q.pos.x, q.pos.z]);`); await B.js(`R.step(400); return 1;`); const p1 = await B.js(`return G.robots.filter((q) => q.type === 'bouncer').map((q) => [q.pos.x, q.pos.z]);`);
     ok('and they move on their own', p0.some((q, i) => p1[i] && Math.hypot(q[0] - p1[i][0], q[1] - p1[i][1]) > 1), { p0, p1 });
     r = await B.js(`const x = m0().pos.x, z = m0().pos.z; R.hold('KeyW', true); R.step(120); R.hold('KeyW', false); R.step(20); return Math.hypot(m0().pos.x - x, m0().pos.z - z);`); ok(`and it drives on (${r.toFixed(0)} m)`, r > 3, r);
