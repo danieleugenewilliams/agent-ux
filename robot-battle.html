@@ -17868,8 +17868,10 @@ const Two = {
     const first = !P.hi; P.hi = true; P.av = this.cleanAv(m.av);
     if (first) {
       this.makeMech(twN(m.x), twN(m.z));
-      // #268: not with a fix, a parts pick or a send-home open here (the line dropped mid-fix and came back): beside() would close
-      // it, so this player stays at the robot, the board still open, and finds the friend by the arrow
+      // #268: not with a fix, a parts pick or a send-home open here: beside() would close it, so this player stays at the robot,
+      // the board still open, and finds the friend by the arrow. Meant for a first join as much as for a line that dropped mid-fix
+      // and came back: a board is never shut just to move a player. (The two can then be further apart than TWO.reach, so neither
+      // sees the other's robots until they walk together.)
       if (!this.met && !Game.humans[0].repair) this.beside(twN(m.x), twN(m.z));
       this.met = true;
       this.toast('Your friend is here!', 'Find their face, or follow the arrow.', P.av);
