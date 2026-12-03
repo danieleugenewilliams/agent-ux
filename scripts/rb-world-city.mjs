@@ -51,8 +51,9 @@
 //              Bouncer (downed, up and held still, or up) dead centre on the doorstep, or 0.3 m off it; the Bouncer never inside
 //              and never into the doorway's wall circles; and three downed Bouncers across the doorstep (2.2 or 3 m apart):
 //              none inside or into a wall circle, the middle one sliding aside without buzzing back and forth (3 reversals at most);
-//            * #283: a downed Charger, Copier clone or Knight 0.6 m out on a 12, 16 or 20 m tower's doorstep (dead centre and
-//              1.5 m off), player 1 driving straight in on held keys: never inside, never into a wall circle;
+//            * #283: a downed Charger, Copier clone, Knight, Satellite or drone 0.6 m out on a 12, 16 or 20 m tower's doorstep
+//              (dead centre and 1.5 m off), player 1 driving straight in on held keys: never inside, never into a wall circle
+//              (a Satellite or drone, slid along the door face, at most 0.12 m in for at most 8 ticks, and out at the end);
 //            * #283 (Daniel's pick B): three or four downed Bouncers side by side 0.6 m out across a 12, 16 or 20 m tower's
 //              doorstep (2.2 or 3 m apart), player 1 12 m out driving in on held keys, straight or 25 degrees either side:
 //              player 1 inside within 6 s every time; none ever inside or past the door's line, none into a wall circle,
@@ -548,39 +549,46 @@ async function runLogic(C) {
   }
 
   // ---- #283: a downed robot of any kind stays out of a tower, not only a Bouncer. keepOut put back only roaming robots and
-  // Bouncers, so player 1 driving past a downed Charger, Copier clone or Knight on a doorstep pushed it in (inside for 75 to
-  // 241 ticks) and left it up to 0.53 m into a wall circle. Each beaten through the game's own path (R.damage) 0.6 m out,
-  // dead centre and 1.5 m off the door's middle line, player 1 12 m straight out on that line on held keys for up to 10 s:
-  // never inside, never past the door plane, never into a wall circle (0.01 m slack). Whether player 1 gets in is reported
-  // (a downed Knight, 7.8 m across, can fill a 12 m tower's 9.8 m doorway)
+  // Bouncers, so player 1 driving past a downed robot on a doorstep pushed it in. Measured with this check on the game
+  // before #291 (1514532): a Charger, clone or Knight inside for 92 to 443 ticks (the Knight longest), up to 0.12 m into a
+  // wall circle (a clone 1.5 m off, 12 m tower); a Satellite or drone inside for 69 to 109 ticks. Each beaten through the
+  // game's own path (R.damage) 0.6 m out, dead centre and 1.5 m off the door's middle line, player 1 12 m straight out on
+  // that line on held keys for up to 10 s: never inside, never past the door plane, never into a wall circle (0.01 m
+  // slack). Whether player 1 gets in is reported (a downed Knight, 7.8 m across, can fill a 12 m tower's 9.8 m doorway).
+  // (#292) A Satellite and a drone too (a drone comes as a swarm of 6: the first is used, the rest sent away). The flying
+  // ones may dip into a doorway's wall circle while #259's slide moves them along the door face: on main (a8931d0) a
+  // Satellite goes 0.085 m in for 6 ticks (dead centre, 12 m tower) and 0.047 m for 5 (1.5 m off), the drone not at all.
+  // They may go at most 0.12 m in for at most 8 ticks, and must end out of every circle (0.01 m slack); ground robots
+  // keep the 0.01 m slack at every tick
   for (const W0 of [12, 16, 20]) {
     r = await C.ev(String.raw`(() => { ${H} ${WALLGAP} let P = null;
       for (let k = 0; k < 30 && !P; k++) { if (!goCity(k)) break; const t = R.worldTowers().find((q) => q.w === ${W0}); if (t) P = { k, key: t.key }; }
       if (!P) return { none: true };
       const rnd = Math.random; let sd = 283; Math.random = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
       try { const rows = [];
-        for (const type of ['charger', 'clone', 'knight']) for (const a0 of [0, 1.5]) {
+        for (const type of ['charger', 'clone', 'knight', 'satellite', 'drone']) for (const a0 of [0, 1.5]) {
           goCity(P.k); calm(); R.step(2); const t = tw(P.key), h = t.w / 2, nx = t.door.nx, nz = t.door.nz, at = (a, b) => ({ x: t.x - nz * a + nx * b, z: t.z + nx * a + nz * b }), m = m0();
           const me = at(0, h + 12); ready(); pose(me.x, me.z, -nx, -nz); R.step(2);
-          const p = at(a0, h + 0.6), s = R.spawn(type, p.x + 30, p.z + 30), q = G.robots.find((o) => o.id === s.id);
+          const p = at(a0, h + 0.6), s0 = R.spawn(type, p.x + 30, p.z + 30), s = Array.isArray(s0) ? s0[0] : s0, q = G.robots.find((o) => o.id === s.id);
+          if (Array.isArray(s0)) for (const e of s0.slice(1)) { const o = G.robots.find((x) => x.id === e.id); if (o) o.pos.x += 5000; }
           q.pos.x = p.x; q.pos.z = p.z; q.pos.y = W.h(p.x, p.z); q.speed = 0; q.legHeading = q.torsoYaw = Math.atan2(-nx, -nz); q.ai.alert = 0;
           R.damage(q.id, 1e6); q.downT = 60; const wasDown = q.state === 'down';
-          let inAt = null, qIn = 0, minQ = Infinity, wallQ = Infinity, downAll = true;
+          let inAt = null, qIn = 0, minQ = Infinity, wallQ = Infinity, downAll = true, wallT = 0, wallEnd = Infinity;
           R.hold('KeyW', true);
           for (let i = 0; i < 600 && inAt == null; i++) {
             R.step(1); for (const o of G.robots) if (o !== q && o.wkey && o.state === 'glitched') o.pos.x += 5000; m.health = m.maxHealth;
             if (q.state !== 'down') downAll = false;
-            if (W.inTower(q.pos.x, q.pos.z, 0)?.key === t.key) qIn++; minQ = Math.min(minQ, loc(t, q.pos.x, q.pos.z).b); wallQ = Math.min(wallQ, wallGap(t, q));
+            if (W.inTower(q.pos.x, q.pos.z, 0)?.key === t.key) qIn++; minQ = Math.min(minQ, loc(t, q.pos.x, q.pos.z).b); wallEnd = wallGap(t, q); wallQ = Math.min(wallQ, wallEnd); if (wallEnd < -0.01) wallT++;
             const pm = loc(t, m.pos.x, m.pos.z); if (W.inTower(m.pos.x, m.pos.z, 0)?.key === t.key && pm.b < h - 4) inAt = +((i + 1) / 60).toFixed(2);
           }
           R.hold('KeyW', false);
-          rows.push({ type, a0, wasDown, downAll, inAt, qIn, minQ: +minQ.toFixed(2), wallQ: +wallQ.toFixed(2), loaded: !!real(P.key) });
+          rows.push({ type, a0, wasDown, downAll, inAt, qIn, minQ: +minQ.toFixed(2), wallQ: +wallQ.toFixed(3), wallT, wallEnd: +wallEnd.toFixed(3), slid: type === 'satellite' || type === 'drone', loaded: !!real(P.key) });
           q.air = null; q.pos.x += 5000;
         }
         return { key: P.key, w: ${W0}, rows };
       } finally { Math.random = rnd; R.hold('KeyW', false); } })()`);
-    ok(`#283: a downed Charger, clone and Knight on a ${W0} m tower's doorstep (dead centre and 1.5 m off), player 1 driving straight in: never inside, never into a wall circle (${(r.rows || []).map((q) => q.type + (q.a0 ? ' ' + q.a0 + ' m off' : '') + ': ' + q.qIn + ' ticks inside, closest to a wall circle ' + q.wallQ + ' m, ' + (q.inAt == null ? 'player 1 still out after 10 s' : 'player 1 in at ' + q.inAt + ' s')).join('; ')})`,
-      !r.none && r.rows.length === 6 && r.rows.every((q) => q.loaded && q.wasDown && q.downAll && q.qIn === 0 && q.minQ >= r.w / 2 && q.wallQ >= -0.01), r);
+    ok(`#283: a downed Charger, clone, Knight, Satellite and drone on a ${W0} m tower's doorstep (dead centre and 1.5 m off), player 1 driving straight in: never inside, never into a wall circle (${(r.rows || []).map((q) => q.type + (q.a0 ? ' ' + q.a0 + ' m off' : '') + ': ' + q.qIn + ' ticks inside, closest to a wall circle ' + q.wallQ + ' m' + (q.wallT ? ' (' + q.wallT + ' ticks in)' : '') + ', ' + (q.inAt == null ? 'player 1 still out after 10 s' : 'player 1 in at ' + q.inAt + ' s')).join('; ')})`,
+      !r.none && r.rows.length === 10 && r.rows.every((q) => q.loaded && q.wasDown && q.downAll && q.qIn === 0 && q.minQ >= r.w / 2 && (q.slid ? q.wallQ >= -0.12 && q.wallT <= 8 && q.wallEnd >= -0.01 : q.wallQ >= -0.01)), r);
   }
 
   // ---- #283 (Daniel's pick B): a crowd across a doorstep doesn't block player 1. A downed robot put back off the doorway
