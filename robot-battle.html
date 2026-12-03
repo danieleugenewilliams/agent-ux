@@ -17836,9 +17836,11 @@ const Two = {
     const P = this.peer; this.peer = null; this.stopped = false; this.wants.clear(); this.partAsks.clear(); this.hostTook.clear();
     this.battle = false; this.battleEnd();               // #167 slice 8: no friend, no Battle (a round on ends now, with its reboot)
     if (P) {
-      // every glitched or beaten robot of the friend's that's here is this page's now; their mech and their squad go.
-      // #252: not one the friend has a fix, a parts pick or a send-home open on: that one stays theirs, so it goes from here
-      for (const r of [...P.robots.values()]) { if (r.repairBy?.friend) { P.robots.delete(r.nid); this.drop(r); } else this.adopt(r, P, true); }
+      // every glitched robot of the friend's that's here is this page's now; their mech and their squad go.
+      // #268 (Dad's B): a beaten one stays only on the page it belongs to, fix open or not (#252 had only the ones mid-fix), so it
+      // goes from here. A drop never makes two of one, a rejoin finds just the one, and a fix the friend opened just before the
+      // drop is theirs even if word of it never got here. (One the line drops in the middle of handing over: on neither page.)
+      for (const r of [...P.robots.values()]) { if (r.state === 'down') { P.robots.delete(r.nid); this.drop(r); } else this.adopt(r, P, true); }
       for (const r of Game.robots) r.nid = null;
       for (const k of Kits.list) k.nid = null;
       for (const r of this.mates.values()) freeModel(r.model);
@@ -17866,7 +17868,11 @@ const Two = {
     const first = !P.hi; P.hi = true; P.av = this.cleanAv(m.av);
     if (first) {
       this.makeMech(twN(m.x), twN(m.z));
-      if (!this.met) this.beside(twN(m.x), twN(m.z));
+      // #268: not with a fix, a parts pick or a send-home open here: beside() would close it, so this player stays at the robot,
+      // the board still open, and finds the friend by the arrow. Meant for a first join as much as for a line that dropped mid-fix
+      // and came back: a board is never shut just to move a player. (The two can then be further apart than TWO.reach, so neither
+      // sees the other's robots until they walk together.)
+      if (!this.met && !Game.humans[0].repair) this.beside(twN(m.x), twN(m.z));
       this.met = true;
       this.toast('Your friend is here!', 'Find their face, or follow the arrow.', P.av);
     }
