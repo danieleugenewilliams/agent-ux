@@ -84,9 +84,11 @@
 //              in slot 0 and a Charger in slot 1, facing the tower, 16 m 2 m out and 20 m 2, 5 and 8 m out; and, one after
 //              the other on the same pair, 16 m at the door facing away, then facing the tower): each mate settles within
 //              12 s and stays settled, throttle flips at most 4 in 20 s; once player 1 walks on 12 m, back in its slot
-//              within 10 s. Out in the open (no tower within 45 m), a full squad (Bouncer, Charger, Sniper; Charger,
-//              Bouncer, Sniper) in its slots, player 1 turning on the spot by 0.8 to 3 rad either way: no mate is ever held
-//              (settling where it rocks is for near a tower only).
+//              within 10 s. Out in the open (no tower within 45 m; decision (a): settling anywhere in the world), squads
+//              (Bouncer, Charger, Sniper; Charger, Bouncer, Sniper; Bouncer, Charger, Ninja; a lone Charger; a lone Bouncer)
+//              in their slots, player 1 turning on the spot by 0.5 to 3 rad either way: each mate idle after 15 s, no
+//              throttle flip in the last 7; once player 1 walks on 2 m (or, for a mate parked off its slot, turns on
+//              0.6 rad), back in its slot within 20 s.
 //   touch  - at 844 x 390 with touch: a world run, player 1 inside a tower: at most 4 touch buttons, no sideways scroll.
 //
 // Usage:
@@ -160,7 +162,8 @@ async function kill(S) {
 }
 process.on('exit', () => { killSync(shared); });
 for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(sig, () => { kill(shared).finally(() => process.exit(code)); });
-const HARD_TIMEOUT_MS = 15 * 60 * 1000;   // 
+// (25 min: about 11 at low load since #270's open-ground block; at 15 it ran out on a busy machine: PR #294)
+const HARD_TIMEOUT_MS = 25 * 60 * 1000;
 setTimeout(() => { console.error(`hard timeout: over ${HARD_TIMEOUT_MS / 60000} min; closing Chrome`); kill(shared).finally(() => process.exit(124)); }, HARD_TIMEOUT_MS).unref();
 
 async function connect(S) {
@@ -1400,13 +1403,18 @@ async function runLogic(C) {
       }
     }
   }
-  // ---- #270 (PR #294's review): out in the open, no mate settles where it rocks. That's for player 1 near a tower only
-  // (Daniel's decision, 2026-12-02). Held anywhere in the world, after player 1 turned round on open ground mates were held
-  // in front of player 1, 11-17 m off their slots (a Charger, Bouncer and Sniper turned 1.6 rad, among others). A full squad
-  // in its slots, no tower within 45 m; player 1 turns on the spot and stands 15 s: no mate is ever held. (The gate only:
-  // some of these rock on main too, which is a separate question)
+  // ---- #270 (Daniel's decision (a), 2026-12-03): out in the open too, no mate rocks after player 1 turns round, and a mate
+  // held off its slot gets back to it once player 1 walks on or turns. On main, after player 1 turned round on open ground,
+  // some mates walked at player 1, backed off at the ring and came on again for good; with settling anywhere in the world
+  // they're held instead, some in front of player 1 or on the wrong side, 11-17 m off their slots (PR #294's review), which
+  // (a) accepts until player 1 walks on 1.5 m or turns 0.5 rad. Squads (the review's: three full ones, a lone Charger, a
+  // lone Bouncer) in their slots, no tower within 45 m; player 1 turns on the spot by 0.5 to 3 rad either way and stands
+  // 15 s: each mate idle at the end, no throttle flip in the last 7 s. Then player 1 walks on 2 m and stands: within 20 s
+  // each mate is back within 3 m of its slot, idle and not held. Where one was parked off its slot, the same again with
+  // player 1 turning on 0.6 rad instead of walking on
   {
-    const SETS = [['bouncer', 'charger', 'sniper'], ['charger', 'bouncer', 'sniper']], TURNS = [-3, -2.2, -1.6, -0.8, 0.8, 1.6, 2.2, 3];
+    const SETS = [['bouncer', 'charger', 'sniper'], ['charger', 'bouncer', 'sniper'], ['bouncer', 'charger', 'ninja'], ['charger'], ['bouncer']];
+    const TURNS = [0.5, 0.8, 1.2, 1.6, 1.9, 2.2, 2.6, 3].flatMap((t) => [-t, t]);
     for (const set of SETS) {
       await C.ev(`localStorage.clear()`); await C.open(1280, 800, false);
       await C.ev(String.raw`(() => { ${H} R.player('tester'); R.world(true); R.start(0); R.manual(true); R.step(2); return true; })()`);
@@ -1422,7 +1430,7 @@ async function runLogic(C) {
           R.worldGo(P.x, P.z); reload(); calm(); R.step(2);
           const qs = [], why = [];
           for (const [i, type] of SET.entries()) {
-            const s = R.spawn(type, P.x - 8 + 8 * i, P.z - 25), q = G.robots.find((o) => o.id === s.id);
+            const s = [].concat(R.spawn(type, P.x - 8 + 8 * i, P.z - 25, 0))[0], q = G.robots.find((o) => o.id === s.id);
             R.damage(q.id, 1e6, 'gun'); R.teleport(0, q.pos.x + 2.5, q.pos.z); const c = R.choose(q.id, 'fix', 'Mate'); solve(q.id);
             if (!G.squad.includes(q)) why.push(type + ': ' + c.why); qs.push(q);
           }
@@ -1431,23 +1439,36 @@ async function runLogic(C) {
           const tick = () => { R.step(1); calm(); m.health = m.maxHealth || 100; };
           const slotAt = (q) => { const hd = m.legHeading, [sx, sb] = [[-6, 7], [6, 7], [0, 12]][q.ai.slot % 3], fx = -Math.sin(hd), fz = -Math.cos(hd), rx = Math.cos(hd), rz = -Math.sin(hd);
             return { x: m.pos.x + rx * sx - fx * sb, z: m.pos.z + rz * sx - fz * sb }; };
-          for (const turn of TURNS) {
+          const off = (q) => { const s = slotAt(q); return +Math.hypot(q.pos.x - s.x, q.pos.z - s.z).toFixed(1); };
+          const one = (turn, then) => {
             pose(P.x, P.z, 0, -1);
-            for (const [i, q] of qs.entries()) { q.ai.slot = i; q.ai.hold = null; q.ai.rock = null; const s = slotAt(q); q.pos.x = s.x; q.pos.z = s.z; q.speed = 0; q.legHeading = m.legHeading; q.input.throttle = 0; q.ai.mode = 'idle'; }
-            for (let k = 0; k < 60 * 9; k++) tick();   // (longer than SQUAD_REJOIN since player 1 was last near a tower)
-            const hd = m.legHeading + turn; pose(P.x, P.z, -Math.sin(hd), -Math.cos(hd));
-            const S = qs.map(() => ({ held: null, flips: 0, last: 0 }));
+            // (offTower: long since player 1 was by a tower or a hold ended, so no walk round player 1's side to begin with)
+            for (const [i, q] of qs.entries()) { q.ai.slot = i; q.ai.hold = null; q.ai.rock = null; q.ai.offTower = Infinity; const s = slotAt(q); q.pos.x = s.x; q.pos.z = s.z; q.speed = 0; q.legHeading = m.legHeading; q.input.throttle = 0; q.ai.mode = 'idle'; }
+            for (let k = 0; k < 60; k++) tick();
+            let hd = m.legHeading + turn; pose(P.x, P.z, -Math.sin(hd), -Math.cos(hd));
+            const S = qs.map(() => ({ late: 0, flips: 0, last: 0 }));
             for (let k = 0; k < 60 * 15; k++) { tick();
               for (const [i, q] of qs.entries()) { const s = S[i], th = q.input.throttle, sg = th > 0.05 ? 1 : th < -0.05 ? -1 : 0;
-                if (sg && s.last && sg !== s.last) s.flips++; if (sg) s.last = sg;
-                if (q.ai.hold && s.held == null) s.held = +(k / 60).toFixed(1); } }
-            res.push({ turn, mates: qs.map((q, i) => { const s = slotAt(q); return { type: q.type, held: S[i].held, flips: S[i].flips, offSlot: +Math.hypot(q.pos.x - s.x, q.pos.z - s.z).toFixed(1), lost: !G.squad.includes(q) }; }) });
-          }
+                if (sg && s.last && sg !== s.last) { s.flips++; if (k >= 60 * 8) s.late++; } if (sg) s.last = sg; } }
+            const stand = qs.map((q, i) => ({ type: q.type, flips: S[i].flips, late: S[i].late, mode: q.ai.mode, held: !!q.ai.hold, offSlot: off(q) }));
+            // then player 1 walks on 2 m (5.5 m/s) or turns on 0.6 rad, and stands
+            if (then === 'walk') { const x0 = m.pos.x, z0 = m.pos.z, fx = -Math.sin(hd), fz = -Math.cos(hd); for (let d = 0; d < 2;) { d = Math.min(2, d + 5.5 / 60); pose(x0 + fx * d, z0 + fz * d, fx, fz); tick(); } }
+            else { hd += 0.6 * Math.sign(turn); pose(m.pos.x, m.pos.z, -Math.sin(hd), -Math.cos(hd)); }
+            let backAt = null;
+            for (let k = 0; k < 60 * 20 && backAt == null; k++) { tick();
+              if (qs.every((q) => q.ai.mode === 'idle' && !q.ai.hold && off(q) < 3)) backAt = +(k / 60).toFixed(1); }
+            res.push({ turn, then, stand, backAt, after: backAt != null ? undefined : qs.map((q) => ({ type: q.type, mode: q.ai.mode, held: !!q.ai.hold, offSlot: off(q) })), lost: qs.some((q) => !G.squad.includes(q)) });
+            return stand.some((q) => q.offSlot >= 3);
+          };
+          for (const turn of TURNS) if (one(turn, 'walk')) one(turn, 'turn');
           return { at: P, res };
         } finally { Math.random = rnd; } })()`);
-      const all = (r.res || []).flatMap((x) => x.mates.map((q) => ({ turn: x.turn, ...q }))), held = all.filter((q) => q.held != null);
-      ok(`#270 (PR #294's review): out in the open, a squad of ${set.join(', ')} in its slots, player 1 turning on the spot by ${TURNS.join('/')} rad: no mate is ever held (${held.length ? held.map((q) => q.type + ' at ' + q.turn + ' rad, ' + q.offSlot + ' m off its slot').join('; ') : 'none'} of ${all.length})`,
-        !r.none && !r.notMate && all.length === TURNS.length * set.length && !held.length && all.every((q) => !q.lost), { none: r.none, notMate: r.notMate, at: r.at, all });
+      const res = r.res || [], walks = res.filter((x) => x.then === 'walk');
+      const rock = walks.flatMap((x) => x.stand.filter((q) => q.late > 0 || q.mode !== 'idle').map((q) => q.type + ' at ' + x.turn + ' rad (' + q.flips + ' flips)'));
+      const parked = walks.flatMap((x) => x.stand.filter((q) => q.offSlot >= 3).map((q) => q.type + ' at ' + x.turn + ' rad, ' + q.offSlot + ' m'));
+      const slow = res.filter((x) => x.backAt == null).map((x) => x.turn + ' rad then ' + x.then);
+      ok(`#270 (decision (a)): out in the open, ${set.length > 1 ? 'a squad of ' + set.join(', ') : 'a lone ' + set[0]} in ${set.length > 1 ? 'their slots' : 'its slot'}, player 1 turning on the spot by 0.5 to 3 rad either way: no mate rocks (${rock.join('; ') || 'none'} of ${TURNS.length * set.length}); parked off its slot: ${parked.join('; ') || 'none'}; every mate back in its slot within 20 s once player 1 walks on 2 m${parked.length ? ' or turns on 0.6 rad' : ''} (${slow.length ? 'not for ' + slow.join(', ') : 'slowest ' + Math.max(...res.map((x) => x.backAt)) + ' s'})`,
+        !r.none && !r.notMate && walks.length === TURNS.length && !rock.length && !slow.length && res.every((x) => !x.lost), { none: r.none, notMate: r.notMate, at: r.at, res });
     }
   }
   return out;

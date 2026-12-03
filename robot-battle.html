@@ -2706,8 +2706,8 @@ const symptomOf = (how) => Object.keys(SYMPTOMS).find((k) => SYMPTOMS[k].by.incl
 const DECOY = 100;
 // where squadmates walk, in the leader's frame: [right, behind] metres
 const SQUAD_SLOTS = [[-6, 7], [6, 7], [0, 12]];
-// #270: a squadmate's leader this near a tower's walls (m out past them, or in it): its narrower back-off and settling
-// where it rocks (allyAI) apply. Out in the open they don't, as Daniel's decision has it (2026-12-02: "near a tower")
+// #270 (PR #294's review): a squadmate's leader this near a tower's walls (m out past them, or in it): near a tower, for
+// SQUAD_REJOIN below
 const SQUAD_TOWER_NEAR = 10;
 // #270 (PR #294's review): for this long (s) after its leader was last that near a tower, a squadmate with its leader
 // between it and its slot walks round the leader's side to it (allyAI)
@@ -12414,15 +12414,20 @@ function allyAI(r, dt) {
   inp.boost = false; inp.attack = false;
   if (!lead) { inp.throttle = inp.turn = 0; return; }
   const [sx, sb] = SQUAD_SLOTS[r.ai.slot % SQUAD_SLOTS.length], h = lead.legHeading;
-  // #270: its leader near a tower (byTower), or was within the last SQUAD_REJOIN s (rejoin). Out in the open, and the
-  // meadow, a mate is as before
+  // #270: its leader near a tower (byTower), or was within the last SQUAD_REJOIN s (rejoin): for the walk round the
+  // leader's side (below)
   const byTower = Game.world && !!World.inTower(lead.pos.x, lead.pos.z, -SQUAD_TOWER_NEAR);
   r.ai.offTower = byTower ? 0 : (r.ai.offTower ?? Infinity) + dt;
   const rejoin = Game.world && r.ai.offTower < SQUAD_REJOIN;
   // #270: settled where it rocked (below), it stays put, facing the way its leader faces, until its leader walks on or
   // turns (its slot moves), or it's moved off the spot
   const hold = r.ai.hold;
-  if (hold && (Math.hypot(lead.pos.x - hold.lx, lead.pos.z - hold.lz) > 1.5 || Math.abs(wrapAngle(h - hold.lh)) > 0.5 || Math.hypot(r.pos.x - hold.x, r.pos.z - hold.z) > 2)) r.ai.hold = null;
+  if (hold && (Math.hypot(lead.pos.x - hold.lx, lead.pos.z - hold.lz) > 1.5 || Math.abs(wrapAngle(h - hold.lh)) > 0.5 || Math.hypot(r.pos.x - hold.x, r.pos.z - hold.z) > 2)) {
+    // (and on from a hold away from a tower, it walks round the leader's side for SQUAD_REJOIN s too (below): held in front
+    // of player 1 out in the open, player 1 turning on 0.6 rad left it in front still, and it rocked and was held again,
+    // 15 m off its slot. Decision (a): back in its slot once player 1 walks on or turns)
+    r.ai.hold = null; if (!byTower) r.ai.offTower = 0;
+  }
   if (r.ai.hold) { inp.throttle = 0; inp.turn = clamp(-wrapAngle(h - r.legHeading) * 2.5, -1, 1); inp.aimYaw = r.legHeading; r.ai.mode = 'idle'; return; }
   const fx = -Math.sin(h), fz = -Math.cos(h), rx = Math.cos(h), rz = -Math.sin(h);
   let tx = lead.pos.x + rx * sx - fx * sb, tz = lead.pos.z + rz * sx - fz * sb;
@@ -12496,19 +12501,21 @@ function allyAI(r, dt) {
     const lx = lead.pos.x - r.pos.x, lz = lead.pos.z - r.pos.z, ld = Math.hypot(lx, lz) || 1;
     // #270: in the world, between touching and the back-off ring, only when the way it's steering runs into the leader: its
     // way to its slot passing beside the leader, it backed off at the ring, came on again and backed off for good
-    // (only with the leader near a tower, or just after, rejoin: out in the open, as before)
+    // (anywhere in the world, as settling below: Daniel's decision (a), 2026-12-03. The meadow is as before)
     const touch = MECH.radius + r.spec.radius + 0.5, hd = r.legHeading + err, ux = -Math.sin(hd), uz = -Math.cos(hd);
-    const into = !rejoin || ld < touch || (lx * ux + lz * uz > 0 && Math.abs(lx * uz - lz * ux) < touch);
+    const into = !Game.world || ld < touch || (lx * ux + lz * uz > 0 && Math.abs(lx * uz - lz * ux) < touch);
     if (ld < (stuckIn || wait ? touch : ring) && into && (-lx * Math.sin(r.legHeading) - lz * Math.cos(r.legHeading)) / ld > 0.3) { inp.throttle = -0.6; inp.boost = false; }
     r.ai.mode = 'follow';
     // #270: by a tower, with its leader standing still, follow and back off could take turns for good: pushing past a
     // leader standing in the doorway it was stuck behind, or at the back-off ring with its way to its slot past the leader,
     // forward and back 20-60 times in 20 s. Its throttle flipped between forward and back 4 times in any 8 s while its leader
-    // stayed put (not 1 m on, not turned) and it stayed within 3.5 m: it settles there (r.ai.hold, above). (Only with its
-    // leader near a tower, byTower: held anywhere in the world, it settled out in the open, 11-17 m off its slot in front of
-    // player 1 turned round, and just after player 1 walked on from a tower, while it was still working round player 1 to
-    // its slot: PR #294's review. The meadow and the open ground are as before)
-    if (byTower) {
+    // stayed put (not 1 m on, not turned) and it stayed within 3.5 m: it settles there (r.ai.hold, above). Anywhere in the
+    // world, out in the open too, where the same rocking came after player 1 turned round: Daniel's decision (a), 2026-12-03.
+    // There it may be held in front of player 1 or on the wrong side until player 1 walks on 1.5 m or turns 0.5 rad. (The
+    // meadow is as before). Not while it walks round player 1's side just after a tower, or after a hold out in the open
+    // (rejoin, away from a tower): held then, a mate still working round player 1 after a walk out of a tower was parked
+    // 5-12 m off its slot with player 1 8 m on (3 of 392 walk-on legs; finding 1 of PR #294's first review again)
+    if (Game.world && !(rejoin && !byTower)) {
       let k = r.ai.rock;
       if (!k || Math.hypot(lead.pos.x - k.lx, lead.pos.z - k.lz) > 1 || Math.abs(wrapAngle(h - k.lh)) > 0.3 || Math.hypot(r.pos.x - k.x, r.pos.z - k.z) > 3.5)
         k = r.ai.rock = { t: 0, f: [], last: 0, x: r.pos.x, z: r.pos.z, lx: lead.pos.x, lz: lead.pos.z, lh: h };
