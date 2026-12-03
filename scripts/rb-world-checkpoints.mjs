@@ -243,7 +243,10 @@ async function runLogic(C) {
   // ---- #271: the respawn spot clear, the posts on flat ground (Daniel's 2026-12-02 choice 2 B)
   r = await C.ev(String.raw`(() => { ${H} const bad = [], steep = [], seen = new Set(), without = [];
     let n = 0, first = null;
-    for (const [x, z] of [[0, 0], [700, 250], [-900, 600], [300, -1200], [-1500, -1500], [1800, -400], [-300, 2000]]) {
+    // the 7 spread-out spots, then up to 14 summit chunks on the checkerboard (the steep mountain and snow ones), where a
+    // chunk with no flat spot, so no post, is likeliest
+    const summits = R.worldSummits(4000).filter((t) => !((((t.cx + t.cz) % CP.grid) + CP.grid) % CP.grid) && !W.bossAt(t.cx, t.cz)).slice(0, 14);
+    for (const [x, z] of [[0, 0], [700, 250], [-900, 600], [300, -1200], [-1500, -1500], [1800, -400], [-300, 2000], ...summits.map((t) => [(t.cx + 0.5) * C, (t.cz + 0.5) * C])]) {
       R.worldGo(x, z);
       for (const c of cps()) {
         if (seen.has(c.key)) continue; seen.add(c.key); n++;
@@ -261,10 +264,10 @@ async function runLogic(C) {
         without.push({ key: ch.key, flat, all, place: W.place(mx, mz) });
       }
     }
-    return { n, bad: bad.slice(0, 6), nBad: bad.length, first, steep: steep.slice(0, 6), nSteep: steep.length, without: [...new Map(without.map((w) => [w.key, w])).values()] }; })()`);
+    return { n, bad: bad.slice(0, 6), nBad: bad.length, first, steep: steep.slice(0, 6), nSteep: steep.length, without: [...new Map(without.map((w) => [w.key, w])).values()], summits: summits.length }; })()`);
   ok(`every post's respawn spot (${r.n} posts) is clear of every obstacle (its radius and the mech's), out of towers and caves, ${'3'} m or so from the post; post 1,1 by the start too (${JSON.stringify(r.first)})`, r.n > 40 && r.nBad === 0 && r.first && !r.first.o, r);
   ok(`every post and its respawn spot stand on ground no steeper than climb.steep (${r.nSteep} steeper)`, r.n > 40 && r.nSteep === 0, r);
-  ok(`a checkerboard chunk with no post (not a boss's, away from the start: ${r.without.length}) has steep ground round its middle: fewer than half its scan spots flat`, r.without.every((w) => w.flat < w.all / 2), r);
+  ok(`a checkerboard chunk with no post (not a boss's, away from the start: ${r.without.length}, ${r.summits} summit chunks visited) has steep ground round its middle: fewer than half its scan spots flat`, r.without.every((w) => w.flat < w.all / 2), r);
 
   // ---- knocked down before any checkpoint: where it fell
   r = await C.ev(String.raw`(() => { ${H} R.worldGo(-260, 410); calm(); R.step(2); return { cp: W.status().checkpoint ?? null, ...knock() }; })()`);
@@ -302,14 +305,18 @@ async function runLogic(C) {
   r = await C.ev(String.raw`(() => { ${H} R.worldGo(150, 150); calm(); const P = pick(); const out = { P: P.key };
     const near = (id) => { const q = G.robots.find((r) => r.id === id); return q ? Math.hypot(q.pos.x - P.x, q.pos.z - P.z) : null; };
     const drop = (type, d, a) => { const s = [].concat(R.spawn(type, P.x + Math.cos(a) * d, P.z + Math.sin(a) * d))[0]; const q = G.robots.find((r) => r.id === s.id); q.home = { x: P.x, z: P.z }; return q; };
+    // player 1 kept topped up: a knock-down would reboot it (and the squad with it) at the post, right by the robot
+    const full = () => { m0().health = m0().maxHealth; };
     const park = () => { for (const m of G.squad) { m.pos.x = P.x + 300; m.pos.z = P.z + 300; } };
-    const run = (q, secs) => { let min = Infinity, start = near(q.id); for (let i = 0; i < secs * 4; i++) { calm(); park(); R.step(15); const d = near(q.id); if (d != null) min = Math.min(min, d); } return { start: Math.round(start * 10) / 10, min: Math.round(min * 10) / 10, kept: q.cpKept || 0 }; };
+    const run = (q, secs) => { let min = Infinity, start = near(q.id); for (let i = 0; i < secs * 4; i++) { calm(); full(); park(); R.step(15); const d = near(q.id); if (d != null) min = Math.min(min, d); } return { start: Math.round(start * 10) / 10, min: Math.round(min * 10) / 10, kept: q.cpKept || 0 }; };
     const gone = (q) => { const i = G.robots.indexOf(q); if (i >= 0) R.damage(q.id, 1e6, 'gun'); q.pos.x += 9000; };
     // roaming: home at the post, player 1 110 m off (out of notice), 60 s
     R.teleport(0, P.x + 110, P.z); R.step(2); out.loaded = W.cps ? W.cps.has(P.key) : null;
     let q = drop('charger', SAFE + 6, 0.7); out.roam = run(q, 60); gone(q);
-    // one that came out inside the zone (6 m off): it only goes out
-    q = drop('charger', 6, 2.1); const s0 = near(q.id); let lo = Infinity; let tr = null; for (let i = 0; i < 120; i++) { const pr = { x: q.pos.x, z: q.pos.z, d: near(q.id) }; calm(); park(); R.step(15); const d = near(q.id); if (!tr && d < s0 - 0.3) tr = { i, pr, d, st: q.state, mode: q.ai?.mode, kept: q.cpKept, squad: G.squad.map((m) => Math.round(Math.hypot(m.pos.x - q.pos.x, m.pos.z - q.pos.z))), mech: Math.round(Math.hypot(m0().pos.x - q.pos.x, m0().pos.z - q.pos.z)), obs: R.obstacles.filter((o) => Math.hypot(o.x - q.pos.x, o.z - q.pos.z) < o.r + 4).length }; lo = Math.min(lo, d); } window.__tr = tr;
+    // one that came out inside the zone (6 m off): it only goes out. Player 1 held 110 m off (and with it the squad, which
+    // comes back beside the mech; their pushes are not the robot's own steps)
+    const away = () => { full(); if (Math.hypot(m0().pos.x - P.x, m0().pos.z - P.z) < 100) R.teleport(0, P.x + 110, P.z); };
+    out.upAtInside = m0().state; q = drop('charger', 6, 2.1); const s0 = near(q.id); let lo = Infinity; let tr = null; for (let i = 0; i < 120; i++) { const pr = { x: q.pos.x, z: q.pos.z, d: near(q.id), mech: m0().state }; calm(); away(); park(); R.step(15); const d = near(q.id); if (!tr && d < s0 - 0.3) tr = { i, pr, d, st: q.state, mode: q.ai?.mode, kept: q.cpKept, squad: G.squad.map((m) => Math.round(Math.hypot(m.pos.x - q.pos.x, m.pos.z - q.pos.z))), mech: Math.round(Math.hypot(m0().pos.x - q.pos.x, m0().pos.z - q.pos.z)), mst: m0().state, obs: R.obstacles.filter((o) => Math.hypot(o.x - q.pos.x, o.z - q.pos.z) < o.r + 4).length }; lo = Math.min(lo, d); } window.__tr = tr;
     out.inside = { tr: window.__tr, start: Math.round(s0 * 10) / 10, min: Math.round(lo * 10) / 10, end: Math.round(near(q.id) * 10) / 10 }; gone(q);
     // chasing: player 1 at the post, a charger 30 m off comes for them, 30 s
     R.teleport(0, P.x + 1.5, P.z); R.step(2); q = drop('charger', 30, 4.0); out.chase = run(q, 30); out.chaseMode = q.ai?.mode; gone(q);
@@ -347,13 +354,14 @@ async function runTouch(C) {
 
 // #271: the checkpoint toast at each of the 7 sizes the suites use (rb-no-names' SIZES), with touch: it shows inside the
 // screen and covers neither the aim reticle, the friend's toast (#twToast, shown with a sample in it) nor a touch button
-const SIZES = ['360x740', '568x320', '740x360', '844x390', '667x375', '768x1024', '820x1180'];
+// plus the other sizes the rb-* suites open (390x844, 412x915, 1024x768, 1280x800), and 1280x800 without touch too (a desktop)
+const SIZES = ['360x740', '568x320', '740x360', '844x390', '667x375', '768x1024', '820x1180', '390x844', '412x915', '1024x768', '1280x800', '1280x800 desktop'];
 async function runSizes(C) {
   const out = [], ok = (name, pass, got) => { out.push({ name: 'sizes: ' + name, pass: !!pass, got: pass && !json ? undefined : got }); return !!pass; };
   for (const sz of SIZES) {
-    const [w, h] = sz.split('x').map(Number);
+    const [w, h] = sz.split(' ')[0].split('x').map(Number), touch = !sz.includes('desktop');
     await C.ev(`localStorage.clear()`).catch(() => {});
-    await C.open(w, h, true);
+    await C.open(w, h, touch);
     const r = await C.ev(String.raw`(() => { ${H} R.player('tester'); R.world(true); R.start(0); R.manual(true); R.step(2); R.worldGo(150, 150); const A = pick(); const cp = reach(A); R.render();
       const box = (e) => { if (!e || !e.getClientRects().length || getComputedStyle(e).display === 'none') return null; const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.right), Math.round(b.bottom)]; };
       const hit = (a, b) => !!a && !!b && a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];

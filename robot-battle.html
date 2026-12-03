@@ -14345,7 +14345,9 @@ const World = {
     const S = WORLD.checkpoints.safe; let tu = Infinity;
     for (const c of this.cps.values()) {
       const d0 = Math.hypot(x0 - c.x, z0 - c.z);
-      if (d0 < S) { if (Math.hypot(x1 - c.x, z1 - c.z) < d0) tu = 0; continue; }
+      // (one stood on the edge, where the last hop put it, counts as in: the line's way in there works out a hair before
+      // its start, u < 0, and its next hop went straight in)
+      if (d0 < S + 1e-3) { if (Math.hypot(x1 - c.x, z1 - c.z) < d0) tu = 0; continue; }
       const dx = x1 - x0, dz = z1 - z0, fx = x0 - c.x, fz = z0 - c.z, A = dx * dx + dz * dz, B = 2 * (fx * dx + fz * dz), Cc = fx * fx + fz * fz - S * S, D = B * B - 4 * A * Cc;
       if (A < 1e-9 || D < 0) continue;
       const u = (-B - Math.sqrt(D)) / (2 * A); if (u >= 0 && u <= 1 && u < tu) tu = u;
