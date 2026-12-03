@@ -262,6 +262,16 @@ async function run(ms, f) {
     await sleep(25);
   }
 }
+// as run(), bounded by n steps of game time (4 ticks each) instead of wall-clock ms, with a hang guard of `guard` ms
+async function steps(n, f, guard = 300000) {
+  const t0 = Date.now(); let v;
+  for (let i = 0; i < n && Date.now() - t0 < guard; i++) {
+    await Promise.all([A, B].map((C) => C.ev(`(() => { const R = window.__rb; R.Game.paused || R.step(4); R.render(); const m = R.Game.humans[0]?.mech; if (m && !window.__hurts) m.health = m.maxHealth; return 1; })()`)));
+    if ((v = await f())) return v;
+    await sleep(25);
+  }
+  return v;
+}
 const together = () => Promise.all([A.st(), B.st()]).then(([a, b]) => a.net === 'together' && b.net === 'together' && a.peer?.hi && b.peer?.hi && a.peer.m && b.peer.m);
 async function meet(x = 60, z = 60) {
   await Promise.all([A.world('tester'), B.world('robo')]);
@@ -302,14 +312,17 @@ async function hit(C, w = 'gun', n = 3) {
   }
   await run(10000, () => drained(C)); await run(300);
 }
-// C hits D's mech with weapon w (n uses), facing it from d m: up to `tries` times, each from a fresh face(), until D's own
-// page shows its energy down (#292: a single shot or punch is aimed again if it didn't land, as a player would)
+// C hits D's mech with weapon w (n uses), facing it from d m: up to `tries` times, each from a fresh face(), but aimed
+// again only when nothing landed (C's dealt didn't rise: a miss, as a player would aim again). A try whose hit landed is
+// the one judged, so a hit sent but lost on the way is a failure, not a retry (#301's review). good: D's energy went down,
+// by just what C's page says it dealt in that try (r2 rounding on the wire; a doubled or dropped hit shows here)
 async function land(C, D, w, n, d, tries = 3) {
   let r;
   for (let k = 1; k <= tries; k++) {
-    await face(d); const h0 = await me(D); await hit(C, w, n); const h1 = await me(D);
-    r = { h0, h1, tries: k, dealt: (await BT(C)).dealt };
-    if (h1.h < h0.h - 1) break;
+    await face(d); const h0 = await me(D), d0 = (await BT(C)).dealt ?? 0; await hit(C, w, n); const h1 = await me(D), d1 = (await BT(C)).dealt ?? 0;
+    const rise = +(d1 - d0).toFixed(3), drop = +(h0.h - h1.h).toFixed(3);
+    r = { h0, h1, tries: k, d0, d1, rise, drop, good: h1.h < h0.h - 1 && Math.abs(drop - Math.min(rise, h0.h)) < 0.05 * n + 0.01 };
+    if (rise > 0) break;
   }
   return r;
 }
@@ -352,11 +365,11 @@ const RUNS = {
     await setB(A, true); await seen(); await run(300); [ba, bb] = [await BT(A), await BT(B)];
     ok('both on: armed on both pages, the badge lit on both', ba.armed && bb.armed && ba.fight && bb.fight && ba.badge && ba.live && bb.badge && bb.live, { ba, bb });
     let L = await land(A, B, 'gun', 3, 6); ({ h0: b0, h1: b1 } = L);
-    ok(`both on: the host's gun hits the friend's mech (${b0.h} to ${Math.round(b1.h)})`, b1.h < b0.h - 1 && b1.st === 'up', L);
+    ok(`both on: the host's gun hits the friend's mech (${b0.h} to ${Math.round(b1.h)})`, L.good && b1.st === 'up', L);
     L = await land(B, A, 'gun', 3, 6); ({ h0: a1, h1: a2 } = L);
-    ok(`and the joiner's gun hits the host's (${a1.h} to ${Math.round(a2.h)})`, a2.h < a1.h - 1, L);
+    ok(`and the joiner's gun hits the host's (${a1.h} to ${Math.round(a2.h)})`, L.good, L);
     await full(); L = await land(A, B, 'punch', 1, 4); ({ h0: b0, h1: b1 } = L);
-    ok(`the punch lands too (${b0.h} to ${Math.round(b1.h)})`, b1.h < b0.h - 1, L);
+    ok(`the punch lands too (${b0.h} to ${Math.round(b1.h)})`, L.good, L);
     trace('both on');
 
     // 4 b: a robot leaves both fighting mechs alone
@@ -378,11 +391,13 @@ const RUNS = {
     const mid = await run(1500, async () => (await me(B)).st !== 'down'); const kb2 = await BT(B);
     ok('the knocked-down mech waits for the winner screen (no early reboot)', !mid && kb2.screen, { mid, kb2 });
     // (the winner screen is BATTLE.show s of game time: a few times that here, where each step of 4 ticks takes a render)
-    const up = await run(40000, async () => { const [x, y] = [await BT(A), await BT(B)]; return !x.round && !y.round; });
+    // (#301's review: bounded by game time, not a wall-clock cap: up to 3 x BATTLE.show of steps, with a 5-minute hang guard)
+    const up = await steps(3 * 4 * 60 / 4, async () => { const [x, y] = [await BT(A), await BT(B)]; return !x.round && !y.round; });
     const [ea, eb, fa, fb] = [await me(A), await me(B), await BT(A), await BT(B)];
-    ok('then both reboot with full energy, where they stand (no checkpoint reached), the screens gone, Battle still on', up && ea.st === 'up' && eb.st === 'up' && ea.h === ea.max && eb.h === eb.max && Math.hypot(eb.x - pre.x, eb.z - pre.z) < 1.5 && Math.hypot(ea.x - ma.x, ea.z - ma.z) < 1.5 && !fa.screen && !fb.screen && fa.armed && fb.armed, { ea, eb, fa, fb, pre, ma });
-    L = await land(A, B, 'gun', 1, 6); ({ h0: b0, h1: b1 } = L);
-    ok('and the next round goes on: hits land again', b1.h < b0.h - 1, L);
+    const rebooted = ok('then both reboot with full energy, where they stand (no checkpoint reached), the screens gone, Battle still on', up && ea.st === 'up' && eb.st === 'up' && ea.h === ea.max && eb.h === eb.max && Math.hypot(eb.x - pre.x, eb.z - pre.z) < 1.5 && Math.hypot(ea.x - ma.x, ea.z - ma.z) < 1.5 && !fa.screen && !fb.screen && fa.armed && fb.armed, { ea, eb, fa, fb, pre, ma });
+    // (only once both have rebooted: a hit aimed during the winner screen would be aimed again until the round ended)
+    L = rebooted ? await land(A, B, 'gun', 1, 6) : { notRun: 'the reboot check failed' };
+    ok('and the next round goes on: hits land again', rebooted && L.good, L);
     trace('knockdown');
     // 3 a: nothing saved (checked before the squad below: a world squadmate is saved, as always)
     const s1 = [await snap(A), await snap(B)];
