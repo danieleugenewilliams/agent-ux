@@ -36,7 +36,7 @@ for (let i = 0; i < args.length; i++) {
   else if (args[i] === '--logic') logicOnly = true;
   else target = args[i];
 }
-const runs = logicOnly ? ['logic'] : ['logic', 'touch'];
+const runs = logicOnly ? ['logic'] : ['logic', 'touch', 'sizes'];
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 target ||= path.join(repo, 'robot-battle.html');
 const url = /^(https?|file):/.test(target) ? target : pathToFileURL(path.resolve(target)).href;
@@ -146,6 +146,12 @@ async function connect(S) {
 // ---- in the page ----
 const H = String.raw`
   const R = window.__rb, G = R.Game, W = R.World, C = R.WORLD.chunk, CP = R.WORLD.checkpoints || { grid: 2, reach: 6 };
+  // #271: the safe zone's size and the respawn side's distance (defaulted, so a page without them fails rather than stops)
+  const SAFE = CP.safe ?? 15, BACK = CP.back ?? 3, STEEP = R.WORLD.climb.steep, SPAN = R.WORLD.climb.span, MR = R.MECH?.radius ?? 2.3;
+  // #271: the ground's grade at a spot, worked out here: the steepest of along x, along z and the two diagonals
+  const grade = (x, z) => { const q = Math.SQRT1_2; let g = 0; for (const [a, b] of [[1, 0], [0, 1], [q, q], [q, -q]]) g = Math.max(g, Math.abs(W.h(x + a * SPAN, z + b * SPAN) - W.h(x - a * SPAN, z - b * SPAN)) / (2 * SPAN)); return g; };
+  // #271: where a post's mech reboots (the page's own spot; on a page without one, the post plus 3 m on z as before)
+  const back = (c) => ({ x: c.bx ?? c.x, z: c.bz ?? c.z + 3 });
   const reload = () => { W.sweep?.(); for (const k of [...W.chunks.keys()]) W.unload(k); W.update(true); W.sweep?.(); };
   const keys = () => Object.keys(localStorage).sort();
   const rec = () => JSON.parse(localStorage.getItem('robotbattle.facts.tester') || 'null');
@@ -234,6 +240,32 @@ async function runLogic(C) {
   ok(`the posts (${r.n}): each in a checkerboard chunk, inside it, off the start, not in a boss chunk, an obstacle, a cave or a tower; blue, beacon on; the same after a reload`, r.n > 20 && r.bad.length === 0, r);
   ok(`almost every checkerboard chunk away from the start has a post (${r.without} without), and one is near the start (${r.near})`, r.without <= 2 && r.near[0] < 160, r);
 
+  // ---- #271: the respawn spot clear, the posts on flat ground (Daniel's 2026-12-02 choice 2 B)
+  r = await C.ev(String.raw`(() => { ${H} const bad = [], steep = [], seen = new Set(), without = [];
+    let n = 0, first = null;
+    for (const [x, z] of [[0, 0], [700, 250], [-900, 600], [300, -1200], [-1500, -1500], [1800, -400], [-300, 2000]]) {
+      R.worldGo(x, z);
+      for (const c of cps()) {
+        if (seen.has(c.key)) continue; seen.add(c.key); n++;
+        const b = back(c), d = d2(b, c), o = R.obstacles.find((o) => Math.hypot(o.x - b.x, o.z - b.z) < o.r + MR);
+        if (c.key === '1,1') first = { b, d: Math.round(d * 100) / 100, o: o ? { x: o.x, z: o.z, r: o.r } : null };
+        if (o || d > BACK + 0.5 || d < 1 || W.inTower(b.x, b.z, -1) || W.inCave(b.x, b.z, -1)) bad.push({ key: c.key, b, d, o: o && { x: o.x, z: o.z, r: o.r } });
+        const g = grade(c.x, c.z), gb = grade(b.x, b.z);
+        if (g > STEEP + 1e-6 || gb > STEEP + 1e-6) steep.push({ key: c.key, g: Math.round(g * 100) / 100, gb: Math.round(gb * 100) / 100 });
+      }
+      // a checkerboard chunk away from the start, not a boss's, with no post: its middle's ground (the scan's spots) is steep
+      for (const ch of W.chunks.values()) {
+        if ((((ch.cx + ch.cz) % CP.grid) + CP.grid) % CP.grid || W.bossAt(ch.cx, ch.cz) || ch.cp || Math.hypot((ch.cx + 0.5) * C, (ch.cz + 0.5) * C) <= 150) continue;
+        const mx = (ch.cx + 0.5) * C, mz = (ch.cz + 0.5) * C, sc = CP.scan ?? 6, o = CP.out ?? 36; let all = 0, flat = 0;
+        for (let i = -o; i <= o; i += sc) for (let j = -o; j <= o; j += sc) { all++; if (grade(mx + i, mz + j) <= STEEP) flat++; }
+        without.push({ key: ch.key, flat, all, place: W.place(mx, mz) });
+      }
+    }
+    return { n, bad: bad.slice(0, 6), nBad: bad.length, first, steep: steep.slice(0, 6), nSteep: steep.length, without: [...new Map(without.map((w) => [w.key, w])).values()] }; })()`);
+  ok(`every post's respawn spot (${r.n} posts) is clear of every obstacle (its radius and the mech's), out of towers and caves, ${'3'} m or so from the post; post 1,1 by the start too (${JSON.stringify(r.first)})`, r.n > 40 && r.nBad === 0 && r.first && !r.first.o, r);
+  ok(`every post and its respawn spot stand on ground no steeper than climb.steep (${r.nSteep} steeper)`, r.n > 40 && r.nSteep === 0, r);
+  ok(`a checkerboard chunk with no post (not a boss's, away from the start: ${r.without.length}) has steep ground round its middle: fewer than half its scan spots flat`, r.without.every((w) => w.flat < w.all / 2), r);
+
   // ---- knocked down before any checkpoint: where it fell
   r = await C.ev(String.raw`(() => { ${H} R.worldGo(-260, 410); calm(); R.step(2); return { cp: W.status().checkpoint ?? null, ...knock() }; })()`);
   ok('knocked down before any checkpoint is reached: it reboots where it fell', r.cp === null && r.down === 'down' && r.state === 'up' && r.moved < 1, r);
@@ -264,6 +296,31 @@ async function runLogic(C) {
   // ---- saves
   r = await C.ev(String.raw`(() => { ${H} return { k0: window.__k0, k1: keys(), r0: window.__r0, r1: Object.keys(rec() || {}).sort(), cpInSave: /checkpoint|cpReached/i.test(JSON.stringify(Object.fromEntries(keys().map((k) => [k, localStorage.getItem(k)])))) }; })()`);
   ok('the storage keys the same, nothing new in the record, no checkpoint saved', JSON.stringify(r.k0) === JSON.stringify(r.k1) && JSON.stringify(r.r0.filter((k) => r.r1.includes(k))) === JSON.stringify(r.r0) && r.r1.every((k) => r.r0.includes(k) || !/checkpoint|^cp/i.test(k)) && !r.cpInSave, r);
+  // ---- #271: the safe zone round each post (Daniel's 2026-12-02 choice 1 C)
+  // (robots dropped by the hook, so calm() leaves them be; player 1 far off for a roaming one, at the post for a chasing one.
+  // The squad is held 300 m off, so no squadmate's shove (a push, not the robot's own step) moves one in)
+  r = await C.ev(String.raw`(() => { ${H} R.worldGo(150, 150); calm(); const P = pick(); const out = { P: P.key };
+    const near = (id) => { const q = G.robots.find((r) => r.id === id); return q ? Math.hypot(q.pos.x - P.x, q.pos.z - P.z) : null; };
+    const drop = (type, d, a) => { const s = [].concat(R.spawn(type, P.x + Math.cos(a) * d, P.z + Math.sin(a) * d))[0]; const q = G.robots.find((r) => r.id === s.id); q.home = { x: P.x, z: P.z }; return q; };
+    const park = () => { for (const m of G.squad) { m.pos.x = P.x + 300; m.pos.z = P.z + 300; } };
+    const run = (q, secs) => { let min = Infinity, start = near(q.id); for (let i = 0; i < secs * 4; i++) { calm(); park(); R.step(15); const d = near(q.id); if (d != null) min = Math.min(min, d); } return { start: Math.round(start * 10) / 10, min: Math.round(min * 10) / 10, kept: q.cpKept || 0 }; };
+    const gone = (q) => { const i = G.robots.indexOf(q); if (i >= 0) R.damage(q.id, 1e6, 'gun'); q.pos.x += 9000; };
+    // roaming: home at the post, player 1 110 m off (out of notice), 60 s
+    R.teleport(0, P.x + 110, P.z); R.step(2); out.loaded = W.cps ? W.cps.has(P.key) : null;
+    let q = drop('charger', SAFE + 6, 0.7); out.roam = run(q, 60); gone(q);
+    // one that came out inside the zone (6 m off): it only goes out
+    q = drop('charger', 6, 2.1); const s0 = near(q.id); let lo = Infinity; let tr = null; for (let i = 0; i < 120; i++) { const pr = { x: q.pos.x, z: q.pos.z, d: near(q.id) }; calm(); park(); R.step(15); const d = near(q.id); if (!tr && d < s0 - 0.3) tr = { i, pr, d, st: q.state, mode: q.ai?.mode, kept: q.cpKept, squad: G.squad.map((m) => Math.round(Math.hypot(m.pos.x - q.pos.x, m.pos.z - q.pos.z))), mech: Math.round(Math.hypot(m0().pos.x - q.pos.x, m0().pos.z - q.pos.z)), obs: R.obstacles.filter((o) => Math.hypot(o.x - q.pos.x, o.z - q.pos.z) < o.r + 4).length }; lo = Math.min(lo, d); } window.__tr = tr;
+    out.inside = { tr: window.__tr, start: Math.round(s0 * 10) / 10, min: Math.round(lo * 10) / 10, end: Math.round(near(q.id) * 10) / 10 }; gone(q);
+    // chasing: player 1 at the post, a charger 30 m off comes for them, 30 s
+    R.teleport(0, P.x + 1.5, P.z); R.step(2); q = drop('charger', 30, 4.0); out.chase = run(q, 30); out.chaseMode = q.ai?.mode; gone(q);
+    // a Bouncer hopping at player 1 at the post, 30 s
+    R.teleport(0, P.x + 1.5, P.z); R.step(2); q = drop('bouncer', 26, 5.2); out.hop = run(q, 30); gone(q);
+    out.mech = m0().state; out.safe = SAFE;
+    return out; })()`);
+  ok(`a roaming robot whose home is the post keeps out of its safe zone (closest ${r.roam?.min} m of ${r.safe})`, r.loaded !== false && r.roam && r.roam.min >= r.safe - 0.5, r);
+  ok(`a robot that came out inside the safe zone only goes out (from ${r.inside?.start} m, closest ${r.inside?.min} m)`, r.inside && r.inside.min >= r.inside.start - 0.3, r);
+  ok(`a robot chasing player 1 at the post stops at the safe zone's edge (closest ${r.chase?.min} m)`, r.chase && r.chase.min >= r.safe - 1, r);
+  ok(`a Bouncer hopping at player 1 at the post comes down outside the safe zone (closest ${r.hop?.min} m)`, r.hop && r.hop.min >= r.safe - 1.5, r);
   return out;
 }
 
@@ -288,6 +345,29 @@ async function runTouch(C) {
   return out;
 }
 
+// #271: the checkpoint toast at each of the 7 sizes the suites use (rb-no-names' SIZES), with touch: it shows inside the
+// screen and covers neither the aim reticle, the friend's toast (#twToast, shown with a sample in it) nor a touch button
+const SIZES = ['360x740', '568x320', '740x360', '844x390', '667x375', '768x1024', '820x1180'];
+async function runSizes(C) {
+  const out = [], ok = (name, pass, got) => { out.push({ name: 'sizes: ' + name, pass: !!pass, got: pass && !json ? undefined : got }); return !!pass; };
+  for (const sz of SIZES) {
+    const [w, h] = sz.split('x').map(Number);
+    await C.ev(`localStorage.clear()`).catch(() => {});
+    await C.open(w, h, true);
+    const r = await C.ev(String.raw`(() => { ${H} R.player('tester'); R.world(true); R.start(0); R.manual(true); R.step(2); R.worldGo(150, 150); const A = pick(); const cp = reach(A); R.render();
+      const box = (e) => { if (!e || !e.getClientRects().length || getComputedStyle(e).display === 'none') return null; const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.right), Math.round(b.bottom)]; };
+      const hit = (a, b) => !!a && !!b && a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+      const toast = box(document.querySelector('#cpToast.on')), ret = box(document.querySelector('#hud .reticle'));
+      const tw = document.getElementById('twToast'); let twb = null;
+      if (tw) { const was = tw.innerHTML, on = tw.classList.contains('on'); tw.innerHTML = '<span class="tf2"></span><span>Friend here<small>sample</small></span>'; tw.classList.add('on'); twb = box(tw); tw.innerHTML = was; if (!on) tw.classList.remove('on'); }
+      const btns = [...document.querySelectorAll('.tp-btn')].map(box).filter(Boolean);
+      return { A: A.key, fake: !!A.fake, cp: cp?.key, toast, ret, tw: twb, onRet: hit(toast, ret), onTw: hit(toast, twb), onBtn: btns.filter((b) => hit(toast, b)), w: innerWidth, h: innerHeight }; })()`);
+    ok(`${sz}: the toast shows inside the screen`, !r.fake && r.toast && r.toast[0] >= 0 && r.toast[1] >= 0 && r.toast[2] <= r.w && r.toast[3] <= r.h, r);
+    ok(`${sz}: the toast doesn't cover the aim reticle (toast ${r.toast}, reticle ${r.ret})`, r.toast && r.ret && !r.onRet, r);
+    ok(`${sz}: nor the friend's toast or a touch button`, r.toast && !r.onTw && r.onBtn.length === 0, r);
+  }
+  return out;
+}
 
 async function main() {
   const all = []; const unfinished = [];
@@ -295,7 +375,7 @@ async function main() {
     const S = launch(); const t0 = Date.now();
     try {
       const C = await connect(S);
-      const res = run === 'logic' ? await runLogic(C) : await runTouch(C);
+      const res = run === 'logic' ? await runLogic(C) : run === 'touch' ? await runTouch(C) : await runSizes(C);
       if (C.errs.length) res.push({ name: run + ': no page errors', pass: false, got: C.errs.slice(0, 10) });
       else res.push({ name: run + ': no page errors', pass: true });
       all.push(...res);

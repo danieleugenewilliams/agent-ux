@@ -1630,12 +1630,13 @@
   #twToast.on { display: flex; }
   #twToast .tf2 { width: 44px; height: 44px; flex: none; }
   #twToast small { display: block; font: 900 15px 'Asap', sans-serif; color: var(--yellow); }
-  /* #255: a checkpoint reached (below the friend's toast, so the two never sit on each other) */
-  #cpToast { position: fixed; left: 50%; top: max(34%, 250px); translate: -50% 0; z-index: 40; display: none; align-items: center; gap: 10px; max-width: calc(100vw - 32px); padding: 6px 20px 6px 10px; border-radius: 22px; box-sizing: border-box;
+  /* #255: a checkpoint reached (below the friend's toast, so the two never sit on each other). #271: and just below the aim
+     reticle (#hud .reticle: centred 42% down, 17px each way, its 10px glow), never over it */
+  #cpToast { position: fixed; left: 50%; top: calc(42% + 30px); translate: -50% 0; z-index: 40; display: none; align-items: center; gap: 10px; max-width: calc(100vw - 32px); padding: 6px 20px 6px 10px; border-radius: 22px; box-sizing: border-box;
     border: 4px solid var(--ink); background: rgba(20,24,42,.92); color: #fff; font: 900 20px 'Asap', sans-serif; pointer-events: none; }
   #cpToast.on { display: flex; }
   #cpToast .ic { font-size: 36px; display: inline-flex; }
-  @media (max-height: 460px) { #cpToast { top: 152px; font-size: 18px; } #cpToast .ic { font-size: 30px; } }
+  @media (max-height: 460px) { #cpToast { font-size: 18px; } #cpToast .ic { font-size: 30px; } }
   @media (max-height: 460px) { #twToast { top: 84px; } .tw-big { min-height: 64px; flex-direction: row; gap: 10px; } .tw-big .ic { font-size: 32px; } .tw-code { --cs: 52px; --ci: 32px; } .tw-slot { --cs: 46px; --ci: 28px; } .tw-key { height: 56px; } .tw-panel { gap: 6px; padding: 8px; }
     .tw-with .tw-face { width: 48px; height: 48px; font-size: 26px; } }
   @media (orientation: landscape) and (min-width: 700px) and (min-height: 700px) { html.tp-mode #start:not(.title) .tpmenu.seven { width: 740px; } #start .tpmenu.seven .tm { width: 170px; } }
@@ -10414,7 +10415,8 @@ function hop(r, target, plan) {
   if (R > lim) { const k = lim / R; off.x = (x + off.x) * k - x; off.z = (z + off.z) * k - z; }
   const to = new V3(x + off.x, 0, z + off.z); to.y = landY(target.body, to);
   // #236: never down inside a tower it isn't in: it stops at the wall, on the ground there (the chain ends)
-  const stop = Game.world && World.hopStop(from.x, from.z, to.x, to.z, r.spec.radius);
+  // (#271: nor into a checkpoint's safe zone: it comes down at its edge)
+  const stop = Game.world && (World.hopStop(from.x, from.z, to.x, to.z, r.spec.radius) || World.cpHopStop(r, from.x, from.z, to.x, to.z));
   if (stop) { to.x = stop.x; to.z = stop.z; to.y = landY(null, to); off = { x: 0, z: 0 }; target = { x: to.x, z: to.z }; plan = []; r.hopStops = (r.hopStops || 0) + 1; }
   const dist = Math.hypot(to.x - from.x, to.z - from.z);
   r.air = { from, to, off, body: target.body || null, plan, u: 0, dur: clamp(0.5 + dist / 18, 0.55, 1.3), h: 3 + dist * 0.18, stopped: !!stop };   // (#244: bounceLand)
@@ -10427,7 +10429,7 @@ function bouncerFly(r, dt) {
   const A = r.air; if (!A) return false;
   A.u += dt / A.dur;
   if (A.body?.type && Game.robots.includes(A.body)) {
-    const x = A.body.pos.x + A.off.x, z = A.body.pos.z + A.off.z, stop = Game.world && World.hopStop(A.from.x, A.from.z, x, z, r.spec.radius);
+    const x = A.body.pos.x + A.off.x, z = A.body.pos.z + A.off.z, stop = Game.world && (World.hopStop(A.from.x, A.from.z, x, z, r.spec.radius) || World.cpHopStop(r, A.from.x, A.from.z, x, z));
     // (#236: one it's following into a tower: it lets it go and comes down where it was heading, its way there clear)
     if (stop) { A.to.y = landY(null, A.to); A.body = null; A.plan = []; A.stopped = true; r.hopStops = (r.hopStops || 0) + 1; }
     else { A.to.x = x; A.to.z = z; A.to.y = landY(A.body, A.to); }
@@ -12524,10 +12526,13 @@ function robotTick(r, dt) {
   }
   if (ringHeld(r)) { r.input.throttle = r.input.turn = 0; r.input.boost = r.input.attack = false; r.speed = r.turnVel = 0; r.push.set(0, 0, 0); }   // #230
   // a Bouncer mid-hop moves itself along its arc; everything else walks (or flies) like a mech
-  if (!T.move?.(r, dt)) {
+  const mx0 = r.pos.x, mz0 = r.pos.z;
+  if (T.move?.(r, dt)) { if (Game.world && r.type === 'ninja') World.cpKeep(r, mx0, mz0); }   // #271: a Ninja's dash stops at a checkpoint's safe zone
+  else {
     const x0 = r.pos.x, z0 = r.pos.z;
     mechTick(r, dt);
     if (Game.world) World.keepOut(r, x0, z0);   // #217: a roaming robot doesn't wander in through a tower's door
+    if (Game.world) World.cpKeep(r, x0, z0);   // #271 (choice 1 C): nor into a checkpoint's safe zone
     if (T.tick) T.tick(r, dt); else r.lift = Math.max(0, r.lift - 14 * dt);   // drones hold their height; anything else drops to the ground
     r.pos.y += r.lift;
   }
@@ -13021,7 +13026,15 @@ const WORLD = {
   // last checkpoint it reached (one touched again becomes the last), its squad beside it. Before any checkpoint it
   // reboots where it fell, as before. Each player has their own (two players: each page its own mech's). Kept for the
   // run only, as a summit climbed is: nothing is saved. Starting values, tuned at the playtest
-  checkpoints: { grid: 2, scan: 6, out: 36, from: 60, clear: 8, reach: 6, post: 4.4, toast: 2600 },
+  // #271: back: m: the mech reboots this far from its post, on the first side of it (+z, -z, +x, -x) that is clear of the
+  // chunk's obstacles, towers and caves and no steeper than climb.steep (a spot with no such side is no post's).
+  // flat (Daniel's 2026-12-02 choice 2 B): a post stands only on ground no steeper than climb.steep (the clamber slope),
+  // its grade the steepest of four ways across it over climb.span m each side; a steeper spot is skipped for the next
+  // nearest, and a chunk with no flat spot out to `out` m gets no post. safe (choice 1 C): m: a safe zone round each
+  // post: a glitched robot's own step (a walk, a Ninja's dash) that would take it nearer a post inside this is undone and
+  // it picks somewhere else to go, as keepOut keeps roaming robots out of a tower's door (a chasing robot stops at the
+  // edge); a Bouncer's hop stops at the edge; none comes out in one, and none roams to a spot in one
+  checkpoints: { grid: 2, scan: 6, out: 36, from: 60, clear: 8, reach: 6, post: 4.4, toast: 2600, back: 3, flat: true, safe: 15 },
 };
 const PLACES = ['mountains', 'city', 'junkyard', 'desert', 'snow', 'cave'];
 const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]];   // #167 slice 4: a tower's four faces' outward normals (its door is on one)
@@ -13185,7 +13198,7 @@ const World = {
     for (let t = 0; t < 8; t++) {
       const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * WORLD.robots.roam;
       s = { x: o.x + Math.cos(a) * d, z: o.z + Math.sin(a) * d };
-      if (!this.inTower(s.x, s.z, -4)) return s;
+      if (!this.inTower(s.x, s.z, -4) && !this.cpIn(s.x, s.z, 2)) return s;   // (#271: nor in a checkpoint's safe zone)
     }
     return { x: o.x, z: o.z };
   },
@@ -13825,6 +13838,7 @@ const World = {
       const x = ch.cx * C + 10 + R() * (C - 20), z = ch.cz * C + 10 + R() * (C - 20);
       if (Math.hypot(x, z) < RW.away || this.inCave(x, z, -4 - (B || may ? room : 0)) || this.inTower(x, z, -4 - (B ? room + WORLD.harder.boss.escorts.ring : may ? room : 0)) || Game.mechs.some((m) => Math.hypot(m.pos.x - x, m.pos.z - z) < 45)) continue;
       if (obstacles.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + room)) continue;
+      if (this.cpIn(x, z, 4)) continue;   // (#271: never in a checkpoint's safe zone: its own post is up already, cpFor)
       at = [x, z];
     }
     if (!at) return;
@@ -14287,8 +14301,56 @@ const World = {
       && !this.inTower(x, z, -4) && (!ring || Math.hypot(x - ring.x, z - ring.z) > WORLD.rings.flat + 4) && (!sm || Math.hypot(x - sm.x, z - sm.z) > P.clear)
       && own.every((o) => Math.hypot(o.x - x, o.z - z) > o.r + MECH.radius + 1.5)
       && (ch.partSpots || []).every(([px, pz]) => Math.hypot(px - x, pz - z) > P.clear) && ch.kits.every((k) => Math.hypot(k.x - x, k.z - z) > P.clear);
-    for (const [dx, dz] of this.cpOffsets()) { const x = mx + dx, z = mz + dz; if (ok(x, z)) return { key: ch.key, x, z, level: this.level(x, z) }; }
+    // #271: flat enough (choice 2 B), and the spot it reboots on (back m off, the first side that's clear and flat)
+    const flat = (x, z) => !P.flat || this.cpGrade(x, z) <= WORLD.climb.steep;
+    const free = (x, z) => own.every((o) => Math.hypot(o.x - x, o.z - z) > o.r + MECH.radius + 0.5) && !this.inTower(x, z, -2) && !this.inCave(x, z, -2) && flat(x, z);
+    for (const [dx, dz] of this.cpOffsets()) {
+      const x = mx + dx, z = mz + dz; if (!ok(x, z) || !flat(x, z)) continue;
+      const b = [[0, P.back], [0, -P.back], [P.back, 0], [-P.back, 0]].find(([bx, bz]) => free(x + bx, z + bz));
+      if (b) return { key: ch.key, x, z, bx: x + b[0], bz: z + b[1], level: this.level(x, z) };
+    }
     return null;
+  },
+  // #271: the ground's grade at (x, z): the steepest of four ways across it (along x, along z and the two diagonals), each
+  // the rise over climb.span m either side, as climbTick measures a mech's way
+  cpGrade(x, z) {
+    const s = WORLD.climb.span, d = Math.SQRT1_2; let g = 0;
+    for (const [a, b] of [[1, 0], [0, 1], [d, d], [d, -d]]) g = Math.max(g, Math.abs(this.h(x + a * s, z + b * s) - this.h(x - a * s, z - b * s)) / (2 * s));
+    return g;
+  },
+  // #271 (choice 1 C): the loaded post whose safe zone (WORLD.checkpoints.safe m, plus m) (x, z) is in, or null
+  cpIn(x, z, m = 0) {
+    const S = WORLD.checkpoints.safe + m;
+    for (const c of this.cps.values()) if (Math.hypot(x - c.x, z - c.z) < S) return c;
+    return null;
+  },
+  // #271 (choice 1 C): a glitched robot's own step from (x0, z0) that ends inside a post's safe zone, nearer the post than it
+  // started, is undone and it picks somewhere else to go (keepOut's way at a tower's door): so none walks in, a chasing one
+  // stops at the edge, and one that's in there (came out before the post's chunk loaded, or pushed in) can only go out.
+  // Never a squadmate, a puppet (the friend's page runs it) or a downed robot. true if it was put back. (Not a push in
+  // separate(): a player driving to the post would be held off it by a robot put back in front of them.)
+  cpKeep(r, x0, z0) {
+    if (r.state !== 'glitched' || r.net || Game.squad.includes(r)) return false;
+    const c = this.cpIn(r.pos.x, r.pos.z); if (!c || Math.hypot(r.pos.x - c.x, r.pos.z - c.z) >= Math.hypot(x0 - c.x, z0 - c.z)) return false;
+    r.pos.x = x0; r.pos.z = z0; r.pos.y = groundH(x0, z0); r.speed = 0;
+    if (r.ai) r.ai.wp = null; if (r.swarm != null && Game.swarms[r.swarm]) Game.swarms[r.swarm].wp = null;
+    r.cpKept = (r.cpKept || 0) + 1;
+    return true;
+  },
+  // #271 (choice 1 C): a glitched Bouncer's hop from (x0, z0) to (x1, z1) that goes into a post's safe zone: the spot at its
+  // edge where it comes down instead (hopStop's way at a tower); one that starts in a zone comes down where it is unless the
+  // hop takes it further out. null when its way is clear
+  cpHopStop(r, x0, z0, x1, z1) {
+    if (r.state !== 'glitched' || r.net || Game.squad.includes(r)) return null;
+    const S = WORLD.checkpoints.safe; let tu = Infinity;
+    for (const c of this.cps.values()) {
+      const d0 = Math.hypot(x0 - c.x, z0 - c.z);
+      if (d0 < S) { if (Math.hypot(x1 - c.x, z1 - c.z) < d0) tu = 0; continue; }
+      const dx = x1 - x0, dz = z1 - z0, fx = x0 - c.x, fz = z0 - c.z, A = dx * dx + dz * dz, B = 2 * (fx * dx + fz * dz), Cc = fx * fx + fz * fz - S * S, D = B * B - 4 * A * Cc;
+      if (A < 1e-9 || D < 0) continue;
+      const u = (-B - Math.sqrt(D)) / (2 * A); if (u >= 0 && u <= 1 && u < tu) tu = u;
+    }
+    return tu === Infinity ? null : { x: x0 + (x1 - x0) * tu, z: z0 + (z1 - z0) * tu };
   },
   cpMats() {
     if (this.CM) return this.CM;
@@ -14326,7 +14388,7 @@ const World = {
     }
   },
   cpReach(h, cp) {
-    h.checkpoint = { key: cp.key, x: cp.x, z: cp.z }; h.cpN = (h.cpN || 0) + 1;
+    h.checkpoint = { key: cp.key, x: cp.x, z: cp.z, bx: cp.bx, bz: cp.bz }; h.cpN = (h.cpN || 0) + 1;
     this.cpReached.add(cp.key); this.cpLook(cp);
     Sparks.burst(cp.x, cp.y + WORLD.checkpoints.post, cp.z, 30, SPARK_GLINT, 6); Impacts.flash(new V3(cp.x, cp.y + 3, cp.z), 3);
     if (h.idx === 0) cpToast();
@@ -14336,7 +14398,7 @@ const World = {
   // (as Two.beside brings a squad along), the chunks round it loaded at once
   cpBack(h) {
     const k0 = h.checkpoint, m = h.mech; if (!k0) return false;
-    const c = { x: k0.x, z: k0.z + 3 };   // (beside the post, not in it)
+    const c = { x: k0.bx ?? k0.x, z: k0.bz ?? k0.z + WORLD.checkpoints.back };   // (beside the post, not in it: #271: on its clear, flat side, cpAt's)
     m.pos.set(c.x, 0, c.z); this.update(true);
     m.pos.y = groundH(c.x, c.z); m.hop = null; m.speed = 0; m.turnVel = 0; m.push.set(0, 0, 0);
     Game.squad.forEach((r, k) => {
@@ -14352,7 +14414,7 @@ const World = {
     h.cpBacks = (h.cpBacks || 0) + 1;
     return true;
   },
-  cpState(cp) { return { key: cp.key, x: r3(cp.x), z: r3(cp.z), y: r3(cp.y), level: cp.level, reached: this.cpReached.has(cp.key), lamp: cp.on ? 'green' : 'blue', beacon: !!cp.beacon.visible }; },
+  cpState(cp) { return { key: cp.key, x: r3(cp.x), z: r3(cp.z), bx: r3(cp.bx), bz: r3(cp.bz), y: r3(cp.y), level: cp.level, reached: this.cpReached.has(cp.key), lamp: cp.on ? 'green' : 'blue', beacon: !!cp.beacon.visible }; },
   // what the hooks see
   status() {
     const glitched = Game.robots.filter((r) => r.wkey && r.state === 'glitched').length, p = Game.humans[0]?.mech.pos;
