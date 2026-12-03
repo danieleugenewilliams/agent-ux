@@ -12469,12 +12469,13 @@ function allyAI(r, dt) {
     // tower its target is in, so it steered straight at the slot and pushed on the wall, turning back and forth
     let via = !Game.world ? null : stuckIn ? World.wayOut(r.pos.x, r.pos.z, r.spec.radius)
       : lt && !wait ? World.wayIn(r.pos.x, r.pos.z, lt, r.spec.radius) : World.round(r, { pos: { x: tx, z: tz } });
-    // #270 (PR #294's review): just after its leader was by a tower (rejoin), with the leader close and between it and its
+    // #270 (PR #294's review): just after its leader was near a tower (rejoin, not byTower: with the leader still near one, it
+    // brought new rocking at the door in 3 of 144 cases), with the leader close and between it and its
     // slot: round the leader's side first, outside the back-off ring. Mates may stop in front of player 1 by a tower; player 1
     // turning round and walking on past one left it ahead with its slot behind player 1, out in the open, and it walked at
     // player 1, backed off at the ring and came on again for good (held there, before: 12 m off its slot)
     let side = false;
-    if (rejoin && !via) {
+    if (rejoin && !byTower && !via) {
       const px = lead.pos.x - r.pos.x, pz = lead.pos.z - r.pos.z, along = (px * dx + pz * dz) / (dist * dist), cr = (dx * pz - dz * px) / dist;
       if (along > 0 && along < 1 && Math.abs(cr) < ring + 0.5 && Math.hypot(px, pz) < ring + 4) {
         const s = -Math.sign(cr) || Math.sign(sx) || 1;
