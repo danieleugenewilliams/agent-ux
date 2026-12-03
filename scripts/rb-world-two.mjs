@@ -586,7 +586,9 @@ const RUNS = {
     ok("the friend's glitched robots here are this page's own now, and their beaten ones are gone", b0h.peer.puppets.every((p) => p.state === 'down' ? !b.own.some((q) => q.id === p.id) : b0g.includes(p.id) || b.own.some((q) => q.id === p.id)) && b.own.some((q) => q.type === 'bouncer'), { was: b0h.peer.puppets, b0g, now: b.own.map((q) => [q.id, q.type, q.state]) });
     const p0 = await B.js(`return G.robots.filter((q) => q.type === 'bouncer').map((q) => [q.pos.x, q.pos.z]);`); await B.js(`R.step(400); return 1;`); const p1 = await B.js(`return G.robots.filter((q) => q.type === 'bouncer').map((q) => [q.pos.x, q.pos.z]);`);
     ok('and they move on their own', p0.some((q, i) => p1[i] && Math.hypot(q[0] - p1[i][0], q[1] - p1[i][1]) > 1), { p0, p1 });
-    r = await B.js(`const x = m0().pos.x, z = m0().pos.z; R.hold('KeyW', true); R.step(120); R.hold('KeyW', false); R.step(20); return Math.hypot(m0().pos.x - x, m0().pos.z - z);`); ok(`and it drives on (${r.toFixed(0)} m)`, r > 3, r);
+    // (what was round the mech, so a short drive says why: once in 8 runs it went 1 m, not caught again)
+    r = await B.js(`const x = m0().pos.x, z = m0().pos.z, near = G.robots.filter((q) => Math.hypot(q.pos.x - x, q.pos.z - z) < 12).map((q) => [q.type, q.state, !!q.net, Math.round(q.pos.x - x), Math.round(q.pos.z - z)]); R.hold('KeyW', true); R.step(120); R.hold('KeyW', false); R.step(20); return { d: Math.hypot(m0().pos.x - x, m0().pos.z - z), x, z, now: [m0().pos.x, m0().pos.z], st: m0().state, hd: m0().legHeading, near, ui: R.state().ui };`);
+    ok(`and it drives on (${r.d.toFixed(0)} m)`, r.d > 3, r);
     ok('it says so calmly', /two player game stopped/.test(await B.ev(`document.getElementById('twToast').textContent`)), 0);
     await B.js(`T.join(${JSON.stringify(code)}); return 1;`); ok('and joins again with the same pictures', await run(6000, together), [await A.st(), await B.st()]);
     const [a2, b2] = [await A.js('const p = m0().pos; return [p.x, p.z];'), await B.js('const p = m0().pos; return [p.x, p.z];')]; ok('beside the friend', Math.hypot(a2[0] - b2[0], a2[1] - b2[1]) < 12, { a2, b2 });
