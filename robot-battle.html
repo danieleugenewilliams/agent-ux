@@ -13031,9 +13031,10 @@ const WORLD = {
   // flat (Daniel's 2026-12-02 choice 2 B): a post stands only on ground no steeper than climb.steep (the clamber slope),
   // its grade the steepest of four ways across it over climb.span m each side; a steeper spot is skipped for the next
   // nearest, and a chunk with no flat spot out to `out` m gets no post. safe (choice 1 C): m: a safe zone round each
-  // post: a glitched robot's own step (a walk, a Ninja's dash) that would take it nearer a post inside this is undone and
-  // it picks somewhere else to go, as keepOut keeps roaming robots out of a tower's door (a chasing robot stops at the
-  // edge); a Bouncer's hop stops at the edge; none comes out in one, and none roams to a spot in one
+  // post: a glitched robot's step (a walk, a Ninja's dash) that would take it nearer a post inside this loses its inward
+  // part (cpKeep: it slides round the edge; a chasing robot stops there), as keepOut keeps roaming robots out of a tower's
+  // door; one that's in there anyway walks straight out (cpLeave); a Bouncer's hop stops at the edge; none comes out in
+  // one, and none roams to a spot in one
   checkpoints: { grid: 2, scan: 6, out: 36, from: 60, clear: 8, reach: 6, post: 4.4, toast: 2600, back: 3, flat: true, safe: 15 },
 };
 const PLACES = ['mountains', 'city', 'junkyard', 'desert', 'snow', 'cave'];
@@ -14324,17 +14325,49 @@ const World = {
     for (const c of this.cps.values()) if (Math.hypot(x - c.x, z - c.z) < S) return c;
     return null;
   },
-  // #271 (choice 1 C): a glitched robot's own step from (x0, z0) that ends inside a post's safe zone, nearer the post than it
-  // started, is undone and it picks somewhere else to go (keepOut's way at a tower's door): so none walks in, a chasing one
-  // stops at the edge, and one that's in there (came out before the post's chunk loaded, or pushed in) can only go out.
-  // Never a squadmate, a puppet (the friend's page runs it) or a downed robot. true if it was put back. (Not a push in
-  // separate(): a player driving to the post would be held off it by a robot put back in front of them.)
+  // #271 (choice 1 C): a glitched robot's step from (x0, z0) that ends inside a post's safe zone, nearer the post than it
+  // started (or than the zone's edge, from outside it), loses only its inward part: it's put back out at that distance on
+  // its new bearing from the post, so it slides round the zone rather than going in, and keeps turning and walking (a chasing
+  // one stops at the edge). Its waypoint is dropped only when that's in a zone. An obstacle's push wins: when the spot it'd
+  // go back to is in a rock or wall, it's left where mechTick put it, up to 1.5 m in (else a robot pressed on a rock by the
+  // edge was put back into it every tick, for good); cpLeave walks it out from there. Never a squadmate, a puppet (the friend's page runs it)
+  // or a downed robot. true if it was put back. (Not a push in separate(): a player driving to the post would be held off
+  // it by a robot put back in front of them; cpLeave walks a robot pushed in back out.)
   cpKeep(r, x0, z0) {
     if (r.state !== 'glitched' || r.net || Game.squad.includes(r)) return false;
-    const c = this.cpIn(r.pos.x, r.pos.z); if (!c || Math.hypot(r.pos.x - c.x, r.pos.z - c.z) >= Math.hypot(x0 - c.x, z0 - c.z)) return false;
-    r.pos.x = x0; r.pos.z = z0; r.pos.y = groundH(x0, z0); r.speed = 0;
-    if (r.ai) r.ai.wp = null; if (r.swarm != null && Game.swarms[r.swarm]) Game.swarms[r.swarm].wp = null;
+    const c = this.cpIn(r.pos.x, r.pos.z); if (!c) return false;
+    const d = Math.hypot(r.pos.x - c.x, r.pos.z - c.z), d0 = Math.min(Math.hypot(x0 - c.x, z0 - c.z), WORLD.checkpoints.safe);
+    if (d >= d0 - 1e-6) return false;
+    let ux = r.pos.x - c.x, uz = r.pos.z - c.z, u = d;
+    if (u < 1e-6) { ux = x0 - c.x; uz = z0 - c.z; u = Math.hypot(ux, uz) || 1; }
+    let k = d0, x = c.x + ux / u * k, z = c.z + uz / u * k;
+    if (obstacles.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + r.spec.radius - 1e-3)) {
+      // (the obstacle wins, but only so far: never more than 1.5 m in past the edge that way, so a robot walking along a
+      // rock's face by the edge can't edge in a push at a time)
+      const floor = Math.min(d0, WORLD.checkpoints.safe - 1.5); if (d >= floor) return false;
+      k = floor; x = c.x + ux / u * k; z = c.z + uz / u * k;
+    }
+    r.pos.x = x; r.pos.z = z; r.pos.y = groundH(x, z);
+    if (r.ai?.wp && this.cpIn(r.ai.wp.x, r.ai.wp.z)) r.ai.wp = null;
+    const sw = r.swarm != null && Game.swarms[r.swarm]; if (sw?.wp && this.cpIn(sw.wp.x, sw.wp.z)) sw.wp = null;
     r.cpKept = (r.cpKept || 0) + 1;
+    return true;
+  },
+  // #271 (choice 1 C): a glitched robot inside a post's safe zone (pushed in, tunnelled in, or there before the post's chunk
+  // loaded) walks straight out, to a few m past the edge on its bearing from the post, as leave() walks one out of a tower;
+  // it doesn't attack on its way out (a Sniper pushed in by the post doesn't camp it), and its brain has it again once it's
+  // out. true while it's walking out (its brain is skipped). A hair inside the edge, where cpKeep and cpHopStop leave one,
+  // doesn't count
+  cpLeave(r) {
+    if (r.state !== 'glitched' || r.net || Game.squad.includes(r) || r.air || !r.ai) return false;
+    const c = this.cpIn(r.pos.x, r.pos.z, -1e-3); if (!c) return false;
+    let dx = r.pos.x - c.x, dz = r.pos.z - c.z, d = Math.hypot(dx, dz);
+    if (d < 1e-3) { dx = -Math.sin(r.legHeading); dz = -Math.cos(r.legHeading); d = 1; }
+    const S = WORLD.checkpoints.safe + 3, to = { x: c.x + dx / d * S, z: c.z + dz / d * S };
+    r.ai.wp = to; r.ai.wpT = 25; if (r.ai.aimT) r.ai.aimT = 0;
+    steer(r, to.x, to.z, 0.8);
+    r.input.boost = false; r.input.attack = false; r.input.aimYaw = r.legHeading;
+    r.cpLeft = (r.cpLeft || 0) + 1;
     return true;
   },
   // #271 (choice 1 C): a glitched Bouncer's hop from (x0, z0) to (x1, z1) that goes into a post's safe zone: the spot at its
@@ -14460,7 +14493,14 @@ function cpToast() {
   const el = $('cpToast'); clearTimeout(cpToast.t);
   el.innerHTML = `<span class="ic">${icon('flag')}</span><span>Checkpoint!</span>`;
   el.classList.add('on'); cpToast.t = setTimeout(() => el.classList.remove('on'), WORLD.checkpoints.toast);
-  cpToast.n = (cpToast.n || 0) + 1;
+  cpToast.n = (cpToast.n || 0) + 1; cpPlace();
+}
+// #271: the checkpoint toast sits just below the aim reticle; while the friend's toast is up and reaches down that far (a
+// long two-line message on a short or narrow screen), it sits just below that instead, so the two never cover each other
+function cpPlace() {
+  const el = $('cpToast'), tw = $('twToast'); if (!el) return; el.style.top = '';
+  if (!el.classList.contains('on') || !tw?.classList.contains('on')) return;
+  const b = Math.ceil(tw.getBoundingClientRect().bottom) + 8; if (el.getBoundingClientRect().top < b) el.style.top = b + 'px';
 }
 const foundText = () => Game.world ? String(World.foundN()) : `${Hidden.list.filter((q) => q.found).length}/${Hidden.list.length}`;
 
@@ -14765,7 +14805,7 @@ function tick(dt) {
   for (const r of Game.robots) {
     if (r.net || r.state === 'down' || r.ringWait || ringHeld(r)) continue;   // (#167 slice 3: a ring's champion stands still till its fight starts; #230: and a won one's while its ring is away)
     r.ai.think -= dt;
-    if (r.ai.think <= 0) { const T = ROBOT_TYPES[r.type]; r.ai.think = 0.05; r.ai.alert = Math.max(0, (r.ai.alert || 0) - 0.05); if (r.state === 'ally') T.ally(r, 0.05); else if (!(Game.world && World.leave(r))) T.ai(r, 0.05); }   // (#217: out of a tower first)
+    if (r.ai.think <= 0) { const T = ROBOT_TYPES[r.type]; r.ai.think = 0.05; r.ai.alert = Math.max(0, (r.ai.alert || 0) - 0.05); if (r.state === 'ally') T.ally(r, 0.05); else if (!(Game.world && (World.leave(r) || World.cpLeave(r)))) T.ai(r, 0.05); }   // (#217: out of a tower first; #271: out of a checkpoint's safe zone)
   }
   // a repair holds only while the player stays by the robot
   for (const h of Game.humans) { const rp = h.repair; if (rp && (rp.r.state !== 'down' || flatDist(rp.r, h.mech) > REPAIR.keepRange)) cancelRepair(h); }
@@ -17878,7 +17918,7 @@ const Two = {
   toast(a, b2, av) {
     const el = $('twToast'); clearTimeout(this.toastT);
     el.innerHTML = `<span class="tf2">${this.face(av || this.peer?.av || this.av())}</span><span>${esc(a)}${b2 ? `<small>${esc(b2)}</small>` : ''}</span>`;
-    el.classList.add('on'); this.toastT = setTimeout(() => el.classList.remove('on'), 4500);
+    el.classList.add('on'); this.toastT = setTimeout(() => el.classList.remove('on'), 4500); cpPlace();   // (#271)
   },
   // ---- together, and parting ----
   av() { const C = Game.child || GUEST; return { icon: Object.hasOwn(ICONS, C.ic) ? C.ic : 'smile', color: twHex(C.hex) ? C.hex : '#c9d2e3' }; },

@@ -308,7 +308,7 @@ async function runLogic(C) {
     // player 1 kept topped up: a knock-down would reboot it (and the squad with it) at the post, right by the robot
     const full = () => { m0().health = m0().maxHealth; };
     const park = () => { for (const m of G.squad) { m.pos.x = P.x + 300; m.pos.z = P.z + 300; } };
-    const run = (q, secs) => { let min = Infinity, start = near(q.id); for (let i = 0; i < secs * 4; i++) { calm(); full(); park(); R.step(15); const d = near(q.id); if (d != null) min = Math.min(min, d); } return { start: Math.round(start * 10) / 10, min: Math.round(min * 10) / 10, kept: q.cpKept || 0 }; };
+    const run = (q, secs) => { let min = Infinity, start = near(q.id), rock = null; for (let i = 0; i < secs * 4; i++) { calm(); full(); park(); R.step(15); const d = near(q.id); if (d != null && d < min) { min = d; rock = R.obstacles.filter((o) => Math.hypot(o.x - q.pos.x, o.z - q.pos.z) < o.r + q.spec.radius + 0.3).length; } } return { start: Math.round(start * 10) / 10, min: Math.round(min * 10) / 10, kept: q.cpKept || 0, left: q.cpLeft || 0, rock }; };
     const gone = (q) => { const i = G.robots.indexOf(q); if (i >= 0) R.damage(q.id, 1e6, 'gun'); q.pos.x += 9000; };
     // roaming: home at the post, player 1 110 m off (out of notice), 60 s
     R.teleport(0, P.x + 110, P.z); R.step(2); out.loaded = W.cps ? W.cps.has(P.key) : null;
@@ -321,13 +321,84 @@ async function runLogic(C) {
     // chasing: player 1 at the post, a charger 30 m off comes for them, 30 s
     R.teleport(0, P.x + 1.5, P.z); R.step(2); q = drop('charger', 30, 4.0); out.chase = run(q, 30); out.chaseMode = q.ai?.mode; gone(q);
     // a Bouncer hopping at player 1 at the post, 30 s
-    R.teleport(0, P.x + 1.5, P.z); R.step(2); q = drop('bouncer', 26, 5.2); out.hop = run(q, 30); gone(q);
+    R.teleport(0, P.x + 1.5, P.z); R.step(2); q = drop('bouncer', 26, 5.2);
+    { const dd = (x, z) => Math.round(Math.hypot(x - P.x, z - P.z) * 100) / 100; let tr = null, prev = null, min = Infinity;
+      for (let f = 0; f < 30 * 60; f++) { if (f % 15 === 0) { calm(); full(); park(); } const A = q.air; const pv = { f, d: dd(q.pos.x, q.pos.z), air: A ? { from: dd(A.from.x, A.from.z), to: dd(A.to.x, A.to.z), u: Math.round(A.u * 100) / 100, stopped: A.stopped, body: !!A.body } : null, mode: q.ai?.mode, kept: q.cpKept || 0, left: q.cpLeft || 0, sp: Math.round((q.speed || 0) * 10) / 10, push: Math.round(Math.hypot(q.push?.x || 0, q.push?.z || 0) * 10) / 10 };
+        R.step(1); const d = dd(q.pos.x, q.pos.z); min = Math.min(min, d); if (!tr && d < SAFE - 0.5) tr = { prev2: prev, prev: pv, d, air: !!q.air, mode: q.ai?.mode }; prev = pv; }
+      out.hop = { start: 26, min: Math.round(min * 10) / 10, kept: q.cpKept || 0, left: q.cpLeft || 0, tr }; } gone(q);
     out.mech = m0().state; out.safe = SAFE;
     return out; })()`);
   ok(`a roaming robot whose home is the post keeps out of its safe zone (closest ${r.roam?.min} m of ${r.safe})`, r.loaded !== false && r.roam && r.roam.min >= r.safe - 0.5, r);
   ok(`a robot that came out inside the safe zone only goes out (from ${r.inside?.start} m, closest ${r.inside?.min} m)`, r.inside && r.inside.min >= r.inside.start - 0.3, r);
   ok(`a robot chasing player 1 at the post stops at the safe zone's edge (closest ${r.chase?.min} m)`, r.chase && r.chase.min >= r.safe - 1, r);
   ok(`a Bouncer hopping at player 1 at the post comes down outside the safe zone (closest ${r.hop?.min} m)`, r.hop && r.hop.min >= r.safe - 1.5, r);
+  // ---- #271 (first review): a robot in the zone is never frozen there. Pushed in by player 1's mech (separate(), its home
+  // not the post), pressed on a rock at the zone's edge, dropped inside (four types), and a Sniper by player 1 at the post:
+  // each walks out, and none stands still. Distances every 5 s
+  r = await C.ev(String.raw`(() => { ${H} R.worldGo(150, 150); calm(); const out = { safe: SAFE };
+    const posts = cps().sort((a, b) => d2(a, at()) - d2(b, at())).slice(0, 2);
+    const full = () => { m0().health = m0().maxHealth; };
+    const park = () => { for (const m of G.squad) { m.pos.x = m0().pos.x + 300; m.pos.z = m0().pos.z + 300; } };
+    const dist = (q, P) => Math.round(Math.hypot(q.pos.x - P.x, q.pos.z - P.z) * 10) / 10;
+    const gone = (q) => { if (G.robots.includes(q)) R.damage(q.id, 1e6, 'gun'); q.pos.x += 9000; };
+    const mk = (type, x, z) => { const s = [].concat(R.spawn(type, x, z))[0]; return G.robots.find((r) => r.id === s.id); };
+    // player 1 110 m off the post, its squad parked; secs of steps; the distance every 5 s, the path walked, the frames undone
+    const away = (P) => { full(); if (Math.hypot(m0().pos.x - P.x, m0().pos.z - P.z) < 100) R.teleport(0, P.x + 110, P.z); };
+    const watch = (q, P, secs, keep = () => away(P)) => { const ds = [dist(q, P)]; let walk = 0, px = q.pos.x, pz = q.pos.z, k0 = q.cpKept || 0, outAt = null;
+      for (let i = 1; i <= secs * 4; i++) { calm(); keep(); park(); R.step(15); walk += Math.hypot(q.pos.x - px, q.pos.z - pz); px = q.pos.x; pz = q.pos.z;
+        if (outAt == null && dist(q, P) >= SAFE - 0.5) outAt = i / 4; if (i % 20 === 0) ds.push(dist(q, P)); }
+      return { type: q.type, ds, walk: Math.round(walk * 10) / 10, kept: (q.cpKept || 0) - k0, outAt }; };
+    // pushed in: a charger just outside the edge, player 1's mech driven into it from outside, towards the post, a step at a time
+    out.pushed = [];
+    for (const P of posts) for (const a of [0.4, 1.9, 3.5, 5.0]) {
+      const ux = Math.cos(a), uz = Math.sin(a); R.teleport(0, P.x + ux * 140, P.z + uz * 140); R.step(2);
+      const q = mk('charger', P.x + ux * (SAFE + 1), P.z + uz * (SAFE + 1)); q.home = { x: P.x + ux * 60, z: P.z + uz * 60 };
+      for (let s = SAFE + 1 + MR + q.spec.radius - 1; s > 8; s -= 0.5) { m0().pos.x = P.x + ux * s; m0().pos.z = P.z + uz * s; full(); park(); R.step(1); }
+      const d0 = dist(q, P); R.teleport(0, P.x + 110, P.z); R.step(1);
+      out.pushed.push({ post: P.key, a, d0, ...watch(q, P, 60) }); gone(q);
+    }
+    // a rock by the zone's edge: a charger touching it on the post's side, its push out of the rock towards the post
+    out.rock = [];
+    for (const P of posts) for (const o of R.obstacles.filter((o) => { const D = Math.hypot(o.x - P.x, o.z - P.z); return o.r > 1 && D - o.r > SAFE - 1 && D - o.r < SAFE + 2.5; }).slice(0, 3)) {
+      const D = Math.hypot(o.x - P.x, o.z - P.z), ux = (o.x - P.x) / D, uz = (o.z - P.z) / D;
+      R.teleport(0, P.x - ux * 110, P.z - uz * 110); R.step(2);
+      const s0 = Math.max(SAFE + 0.3, D - o.r - 1); const q = mk('charger', P.x + ux * s0, P.z + uz * s0); q.pos.x = P.x + ux * s0; q.pos.z = P.z + uz * s0; q.home = { x: o.x + ux * 40, z: o.z + uz * 40 };
+      const touch = Math.hypot(q.pos.x - o.x, q.pos.z - o.z) < o.r + q.spec.radius;
+      out.rock.push({ post: P.key, rock: [Math.round(o.x * 10) / 10, Math.round(o.z * 10) / 10, Math.round(o.r * 10) / 10], touch, ...watch(q, P, 30, () => { full(); }) }); gone(q);
+    }
+    // dropped 5 to 11 m from the post, player 1 away: four types
+    out.dropped = [];
+    for (const P of posts) for (const [k, type] of ['charger', 'sniper', 'bouncer', 'ninja'].entries()) for (const d of [5, 11]) {
+      const a = k * 1.6 + d * 0.3; R.teleport(0, P.x + 110, P.z); R.step(2);
+      const q = mk(type, P.x + Math.cos(a) * d, P.z + Math.sin(a) * d);
+      out.dropped.push({ post: P.key, d, ...watch(q, P, 20) }); gone(q);
+    }
+    // a Sniper 5 m off player 1 stood at the post: it walks out, and the damage it does player 1 while it's in the zone
+    out.sniper = [];
+    for (const P of posts) for (const a of [0.8, 2.6, 4.4]) {
+      R.teleport(0, P.x + 1.5, P.z); R.step(2); const q = mk('sniper', P.x + Math.cos(a) * 5, P.z + Math.sin(a) * 5); let hurtIn = 0, wasIn = true; const at0 = [];
+      // (the shots it fires counted at the gun, Bullets.fire, while it's in the zone; the damage player 1 takes meanwhile, from
+      // anything, shown too)
+      const B = R.Bullets, fire0 = B.fire; let shotsIn = 0; B.fire = function (from, dir, owner, ...rest) { if (owner === q && dist(q, P) < SAFE) shotsIn++; return fire0.call(this, from, dir, owner, ...rest); };
+      const w = watch(q, P, 20, () => { if (wasIn && m0().health < m0().maxHealth) { hurtIn += m0().maxHealth - m0().health; at0.push(dist(q, P)); } wasIn = dist(q, P) < SAFE; if (Math.hypot(m0().pos.x - P.x, m0().pos.z - P.z) > 3) R.teleport(0, P.x + 1.5, P.z); full(); });
+      B.fire = fire0; w.shotsIn = shotsIn;
+      out.sniper.push({ post: P.key, hurtIn: Math.round(hurtIn), hurtAt: at0, ...w }); gone(q); for (let i = 0; i < 12; i++) { full(); R.step(15); }   // (its shots still in the air land before the next)
+    }
+    out.mech = m0().state;
+    return out; })()`);
+  {
+    const p = r.pushed || [], inn = p.filter((x) => x.d0 < r.safe - 1);
+    ok(`a robot pushed into the safe zone by player 1's mech walks out within 20 s and doesn't stand still (${inn.length} of ${p.length} pushed in, to ${inn.map((x) => x.d0)} m; out after ${inn.map((x) => x.outAt)} s)`,
+      inn.length >= 3 && inn.every((x) => x.outAt != null && x.outAt <= 20 && x.walk > 5), r.pushed);
+    ok(`a robot pushed against the zone's edge but not in (${p.length - inn.length}) isn't frozen there: it walks more than 5 m in 60 s`, p.filter((x) => x.d0 >= r.safe - 1).every((x) => x.walk > 5), r.pushed);
+    const k = r.rock || [];
+    ok(`a robot pressed on a rock at the zone's edge (${k.filter((x) => x.touch).length} touching) isn't held in it: it walks more than 5 m in 30 s, and isn't put back every frame (${k.map((x) => x.kept)} of 1800)`,
+      k.filter((x) => x.touch).length >= 1 && k.every((x) => x.walk > 5 && x.kept < 900 && Math.min(...x.ds) >= r.safe - 3), r.rock);
+    const d = r.dropped || [];
+    ok(`robots dropped 5 to 11 m from a post (${d.length}: charger, sniper, bouncer, ninja) all walk out within 20 s (out after ${d.map((x) => x.outAt)} s)`, d.length >= 8 && d.every((x) => x.outAt != null && x.walk > 0.5), r.dropped);
+    const s = r.sniper || [];
+    ok(`a Sniper dropped 5 m from player 1 at the post walks out of the zone within 10 s (${s.map((x) => x.outAt)} s) without firing on its way (shots in the zone ${s.map((x) => x.shotsIn)}; player 1's damage meanwhile from anything ${s.map((x) => x.hurtIn)}), its distances ${s.map((x) => x.ds.join('/')).join(', ')}`, s.length >= 3 && s.every((x) => x.outAt != null && x.outAt <= 10 && x.shotsIn === 0), r.sniper);
+  }
   return out;
 }
 
@@ -353,7 +424,7 @@ async function runTouch(C) {
 }
 
 // #271: the checkpoint toast at each of the 7 sizes the suites use (rb-no-names' SIZES), with touch: it shows inside the
-// screen and covers neither the aim reticle, the friend's toast (#twToast, shown with a sample in it) nor a touch button
+// screen and covers neither the aim reticle, the friend's toast (#twToast, shown with its longest real messages) nor a touch button
 // plus the other sizes the rb-* suites open (390x844, 412x915, 1024x768, 1280x800), and 1280x800 without touch too (a desktop)
 const SIZES = ['360x740', '568x320', '740x360', '844x390', '667x375', '768x1024', '820x1180', '390x844', '412x915', '1024x768', '1280x800', '1280x800 desktop'];
 async function runSizes(C) {
@@ -366,13 +437,22 @@ async function runSizes(C) {
       const box = (e) => { if (!e || !e.getClientRects().length || getComputedStyle(e).display === 'none') return null; const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.right), Math.round(b.bottom)]; };
       const hit = (a, b) => !!a && !!b && a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
       const toast = box(document.querySelector('#cpToast.on')), ret = box(document.querySelector('#hud .reticle'));
-      const tw = document.getElementById('twToast'); let twb = null;
-      if (tw) { const was = tw.innerHTML, on = tw.classList.contains('on'); tw.innerHTML = '<span class="tf2"></span><span>Friend here<small>sample</small></span>'; tw.classList.add('on'); twb = box(tw); tw.innerHTML = was; if (!on) tw.classList.remove('on'); }
-      const btns = [...document.querySelectorAll('.tp-btn')].map(box).filter(Boolean);
-      return { A: A.key, fake: !!A.fake, cp: cp?.key, toast, ret, tw: twb, onRet: hit(toast, ret), onTw: hit(toast, twb), onBtn: btns.filter((b) => hit(toast, b)), w: innerWidth, h: innerHeight }; })()`);
+      const btns = () => [...document.querySelectorAll('.tp-btn')].map(box).filter(Boolean);
+      const inside = (b) => !!b && b[0] >= 0 && b[1] >= 0 && b[2] <= innerWidth && b[3] <= innerHeight;
+      // (#271 first review: the friend's toast with the game's own longest two-line messages, shown by its own toast(), as
+      // a friend leaving, the game stopping or Battle turned on while the checkpoint toast is up)
+      const tw = []; const T2 = R.two;
+      for (const [a, b] of [['Your friend left', 'Keep exploring! They can join again with the same pictures.'], ['The two player game stopped', 'Keep playing on your own. Nothing is lost!'], ['Battle on!', 'FIRE hits your friend\'s mech now. Robots leave you both alone.']]) {
+        if (!T2?.toast) break;
+        T2.toast(a, b); const t = box(document.querySelector('#cpToast.on')), f = box(document.getElementById('twToast'));
+        tw.push({ msg: a, toast: t, tw: f, on: hit(t, f), in: inside(t), onRet: hit(t, ret), onBtn: btns().filter((x) => hit(t, x)).length });
+        clearTimeout(T2.toastT); document.getElementById('twToast').classList.remove('on');
+      }
+      return { A: A.key, fake: !!A.fake, cp: cp?.key, toast, ret, tw, onRet: hit(toast, ret), onBtn: btns().filter((b) => hit(toast, b)), w: innerWidth, h: innerHeight }; })()`);
     ok(`${sz}: the toast shows inside the screen`, !r.fake && r.toast && r.toast[0] >= 0 && r.toast[1] >= 0 && r.toast[2] <= r.w && r.toast[3] <= r.h, r);
     ok(`${sz}: the toast doesn't cover the aim reticle (toast ${r.toast}, reticle ${r.ret})`, r.toast && r.ret && !r.onRet, r);
-    ok(`${sz}: nor the friend's toast or a touch button`, r.toast && !r.onTw && r.onBtn.length === 0, r);
+    ok(`${sz}: nor a touch button`, r.toast && r.onBtn.length === 0, r);
+    ok(`${sz}: with the friend's toast up (its 3 longest real messages) the two don't overlap, and the checkpoint toast stays on screen, off the reticle and the touch buttons`, r.tw.length === 3 && r.tw.every((x) => x.toast && x.tw && !x.on && x.in && !x.onRet && !x.onBtn), r.tw);
   }
   return out;
 }
