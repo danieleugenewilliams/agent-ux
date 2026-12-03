@@ -12668,21 +12668,17 @@ function separate(dt = 1 / 60) {
     // #259: put back, it gives way sideways along the doorstep instead (its push in turned along the door face), so a mech
     // driving straight in at a robot dead centre on the doorstep slides past it: the push there had nothing sideways in it,
     // the robot was put back every tick and the mech never got in. Away from whatever pushed it, else away from the
-    // doorway's middle. The spot must be outside every tower, clear of the wall circles (a 12 m tower's doorway corners)
-    // and no further into any other body than where it was put back (#278's review: three robots in a row on a doorstep,
-    // the middle one gave way into its neighbour, was pushed back off it, and buzzed sideways every tick; one slid into a
-    // corner circle); else a half or a quarter of the way, else it stays put back. (Not a two-player peer's robot: its host moves it)
+    // doorway's middle. The spot must be outside every tower and no further into a mech than where it was put back; else
+    // a half or a quarter of the way, else it stays put back. #283 (Daniel's pick B): a crowd across the doorstep let it
+    // through too. It was moved only to a spot no further into any other body or wall circle (#278's review), so three or
+    // four downed robots side by side boxed the middle one in and player 1 was still outside after 10 s. Now the robot it
+    // gives way into is shoved on along the door face ahead of it (and the one beyond that), and one that meets a wall
+    // circle slides round the outside of it, away from the tower, instead of stopping (giveWay). (Not a two-player peer's
+    // robot: its host moves it)
     const ux = -t.nz, uz = t.nx, dx = px - B.pos.x, dz = pz - B.pos.z, inw = -(dx * t.nx + dz * t.nz), side = dx * ux + dz * uz;
     if (!B.net && inw > 1e-6) {
-      const s = Math.sign(side) || Math.sign((B.pos.x - t.x) * ux + (B.pos.z - t.z) * uz) || 1, k = side + s * inw, x0 = B.pos.x, z0 = B.pos.z;
-      const near = [...obstacles.filter((o) => o.wall && Math.hypot(o.x - x0, o.z - z0) < o.r + rb + Math.abs(k) + 1).map((o) => [o, o.r]),
-        ...bodies.filter((_, j) => j !== i).map(([o, r]) => [o.pos || o, r])];
-      const over = (x, z) => near.map(([o, r]) => Math.max(0, r + rb - Math.hypot(o.x - x, o.z - z)));
-      const o0 = over(x0, z0);
-      for (const f of [1, 0.5, 0.25]) {
-        const x = x0 + ux * k * f, z = z0 + uz * k * f;
-        if (!World.inTower(x, z, 0) && over(x, z).every((v, j) => v <= o0[j] + 1e-6)) { B.pos.x = x; B.pos.z = z; B.pos.y = groundH(x, z); break; }
-      }
+      const s = Math.sign(side) || Math.sign((B.pos.x - t.x) * ux + (B.pos.z - t.z) * uz) || 1, k = side + s * inw;
+      for (const f of [1, 0.5, 0.25]) if (giveWay(bodies, i, k * f, t)) break;
     }
     B.pos.y += rise(B);
   });
@@ -12697,6 +12693,55 @@ function separate(dt = 1 / 60) {
     if (w > 1e-3 && d > 1e-3 && c > 1e-9) { J.pos.x += dx / d * c; J.pos.z += dz / d * c; J.pos.y = groundH(J.pos.x, J.pos.z) + rise(J); took.set(J, (took.get(J) || 0) + c); o -= c; }
     if (J.eased?.has(Y)) J.eased.set(Y, Math.max(0, o));
   }
+}
+// #283 (Daniel's pick B): body bodies[i] (a robot put back off tower t's doorway) gives way k m along t's door face
+// (separate()). A downed world robot it would go further into is shoved on along the face ahead of it, just clear, and
+// that one shoves the next the same way; each slides round the outside of a wall circle it meets (rollWalls). None may end
+// in a tower, go further into any other body (a mech, a robot that's up, a squadmate, a two-player peer's robot, a flier)
+// or be shoved twice; else nothing moves and it returns false
+function giveWay(bodies, i, k, t) {
+  const ux = -t.nz, uz = t.nx, moved = [], seen = new Set();
+  const go = (j, k) => {
+    const [B, rb] = bodies[j], x0 = B.pos.x, z0 = B.pos.z;
+    if (seen.has(B)) return false; seen.add(B);
+    const p = rollWalls(x0, z0, x0 + ux * k, z0 + uz * k, rb, t); if (!p || World.inTower(p[0], p[1], 0)) return false;
+    moved.push([B, x0, z0, B.pos.y]); B.pos.x = p[0]; B.pos.z = p[1]; B.pos.y = groundH(p[0], p[1]) + (j === i ? 0 : rise(B));
+    for (let c = 0; c < bodies.length; c++) {
+      const [C, rc] = bodies[c], min = rb + rc; if (c === j) continue;
+      const ex = C.pos.x - p[0], ez = C.pos.z - p[1], d = Math.hypot(ex, ez);
+      if (d >= min - 1e-6 || min - d <= min - Math.hypot(C.pos.x - x0, C.pos.z - z0) + 1e-6) continue;   // (no further into it)
+      if (!C.type || C.net || C.state !== 'down' || Game.squad.includes(C) || ROBOT_TYPES[C.type].flies) return false;
+      const a = ex * ux + ez * uz, b = ex * t.nx + ez * t.nz, dir = Math.sign(a) || Math.sign(k), need = dir * Math.sqrt(Math.max(0, min * min - b * b)) - a;
+      if (need * dir > 1e-6 && !go(c, need)) return false;
+    }
+    return true;
+  };
+  if (go(i, k)) return true;
+  for (let j = moved.length - 1; j >= 0; j--) { const [B, x, z, y] = moved[j]; B.pos.x = x; B.pos.z = z; B.pos.y = y; }
+  return false;
+}
+// #283 (Daniel's pick B): a robot of radius rb stepping from (x0, z0) to (x, z) along tower t's door face: where it ends,
+// sliding round the outside of a wall circle it would go into (round its curve as far as the step was long, the way away
+// from the tower) instead of stopping, then out of any other wall circle straight away from its middle; null if it can't
+function rollWalls(x0, z0, x, z, rb, t) {
+  const L = Math.hypot(x - x0, z - z0), near = obstacles.filter((o) => o.wall && Math.hypot(o.x - x0, o.z - z0) < o.r + rb + L + 2);
+  for (const o of near) {
+    const min = o.r + rb;
+    if (Math.hypot(x - o.x, z - o.z) >= min - 1e-9) continue;
+    const ax = x0 - o.x, az = z0 - o.z, a0 = Math.hypot(ax, az); if (a0 < 1e-6) return null;
+    let best = null;
+    for (const sg of [1, -1]) {
+      const th = sg * L / min, c = Math.cos(th), s = Math.sin(th), qx = o.x + (ax * c - az * s) / a0 * min, qz = o.z + (ax * s + az * c) / a0 * min;
+      const out = (qx - t.x) * t.nx + (qz - t.z) * t.nz;
+      if (!best || out > best[2]) best = [qx, qz, out];
+    }
+    x = best[0]; z = best[1]; break;
+  }
+  for (let pass = 0; pass < 2; pass++) for (const o of near) {
+    const dx = x - o.x, dz = z - o.z, d = Math.hypot(dx, dz), min = o.r + rb;
+    if (d < min - 1e-9) { if (d < 1e-6) return null; x = o.x + dx / d * min; z = o.z + dz / d * min; }
+  }
+  return [x, z];
 }
 // #280: how high body b is over the ground under it: a drone's or satellite's lift, plus a jump's height (a mech's or a
 // clone's hop; a two-player peer's mech carries its friend's hop)
