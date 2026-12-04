@@ -538,6 +538,67 @@ async function runLogic(C) {
     const wl = r.walled;
     ok(`with no way out of the zone clear at all, a Knight is given each way in turn, not one spot over and over (${r.walled?.ways} different ways in 12 tries)`, r.walled?.in && r.walled.ways >= 6, r.walled);
   }
+  // ---- #271 (fourth review): with player 1 standing at the post, a robot inside a tower whose corner reaches into the
+  // zone isn't held there. leave() (out of a tower, its foe outside) ran before cpLeave, so cpLeave's door way never came,
+  // nor cpKeep's let-off for it, and cpKeep put it back nearly every frame: the review's Sniper at 1286.5, 326 in the tower
+  // at post 13,3 never got out, and a Minion at 13.5 m took 43.75 s. Player 1 held at the post + 2 m on x, kept up; robots
+  // at the review's Sniper spot and spread over the tower's part inside the zone (Minion, Sniper, Ninja), the deepest
+  // (13.5 to 14 m) included. Each must be out within 20 s, having walked, and not put back on most of the frames till then
+  r = await C.ev(String.raw`(() => { ${H} calm(); const out = { safe: SAFE };
+    const full = () => { m0().health = m0().maxHealth; };
+    const park = () => { for (const m of G.squad) { m.pos.x = m0().pos.x + 300; m.pos.z = m0().pos.z + 300; } };
+    const dist = (q, P) => Math.round(Math.hypot(q.pos.x - P.x, q.pos.z - P.z) * 10) / 10;
+    const gone = (q) => { if (G.robots.includes(q)) R.damage(q.id, 1e6, 'gun'); q.pos.x += 9000; };
+    const mk = (type, x, z) => { const s = [].concat(R.spawn(type, x, z))[0]; const q = G.robots.find((r) => r.id === s.id); q.pos.x = x; q.pos.z = z; q.pos.y = W.h(x, z); return q; };
+    const post = (key) => { const [cx, cz] = key.split(',').map(Number); R.worldGo((cx + 0.5) * C + 110, (cz + 0.5) * C); calm(); R.step(2); return cps().find((c) => c.key === key) || null; };
+    // (player 1 held at the post + 2 m on x and kept up, every 15 frames)
+    const hold = (P) => { full(); if (Math.hypot(m0().pos.x - P.x - 2, m0().pos.z - P.z) > 0.5) R.teleport(0, P.x + 2, P.z); };
+    const watch = (q, P, secs) => { let walk = 0, px = q.pos.x, pz = q.pos.z, k0 = q.cpKept || 0, outAt = null, n = 0;
+      // (put back counted only till it's out: past the edge, chasing player 1, it's meant to be held at the edge)
+      let kIn = 0, nIn = 0;
+      for (let i = 1; i <= secs * 4 && (outAt == null || i / 4 < outAt + 5); i++) { calm(); park(); hold(P); R.step(15); n = i; walk += Math.hypot(q.pos.x - px, q.pos.z - pz); px = q.pos.x; pz = q.pos.z;
+        if (outAt == null && dist(q, P) >= SAFE - 0.5) { outAt = i / 4; kIn = (q.cpKept || 0) - k0; nIn = i * 15; } }
+      if (outAt == null) { kIn = (q.cpKept || 0) - k0; nIn = n * 15; }
+      return { type: q.type, end: dist(q, P), walk: Math.round(walk * 10) / 10, kept: kIn, frames: nIn, outAt, at: [Math.round(q.pos.x * 100) / 100, Math.round(q.pos.z * 100) / 100] }; };
+    out.robots = []; out.towers = []; out.post = null;
+    const P = post('13,3');
+    if (P) {
+      out.post = { x: Math.round(P.x * 10) / 10, z: Math.round(P.z * 10) / 10 };
+      const ts = new Set();
+      for (let x = -SAFE; x <= SAFE; x += 1) for (let z = -SAFE; z <= SAFE; z += 1) { if (Math.hypot(x, z) >= SAFE) continue; const t = W.inTower(P.x + x, P.z + z, 0); if (t) ts.add(t); }
+      out.towers = [...ts].map((t) => ({ x: t.x, z: t.z, w: t.w }));
+      const spots = [];
+      // the review's Sniper spot
+      out.sniperSpot = { inTower: !!W.inTower(1286.5, 326, 0), d: Math.round(Math.hypot(1286.5 - P.x, 326 - P.z) * 10) / 10 };
+      if (out.sniperSpot.inTower && out.sniperSpot.d < SAFE - 1) spots.push({ type: 'sniper', X: 1286.5, Z: 326, review: true });
+      for (const type of ['minion', 'sniper', 'ninja']) {
+        const rad = R.ROBOT_TYPES[type]?.spec?.radius ?? 1.5, l = [];
+        for (const t of ts) for (let x = -t.w / 2; x <= t.w / 2; x += 0.5) for (let z = -t.w / 2; z <= t.w / 2; z += 0.5) {
+          const X = t.x + x, Z = t.z + z, D = Math.hypot(X - P.x, Z - P.z);
+          if (D < SAFE - 1 && D > 3 && W.inTower(X, Z, rad + 1) === t && !R.obstacles.some((o) => Math.hypot(o.x - X, o.z - Z) < o.r + rad + 0.3)) l.push({ type, X, Z, D });
+        }
+        l.sort((a, b) => a.D - b.D);
+        const n = Math.min(4, l.length);
+        for (let j = 0; j < n; j++) spots.push(l[Math.floor(j * (l.length - 1) / Math.max(1, n - 1))]);
+        // (the deepest band, 13.5 m and up, where the review's Minion was: its nearest spot to 13.5 m)
+        const deep = l.filter((s) => s.D >= 13.5).sort((a, b) => a.D - b.D)[0]; if (deep) spots.push({ ...deep, deep: true });
+      }
+      for (const sp of spots) {
+        R.teleport(0, P.x + 2, P.z); calm(); R.step(1);
+        const q = mk(sp.type, sp.X, sp.Z); if (!W.inTower(q.pos.x, q.pos.z, 0)) { out.robots.push({ type: sp.type, notIn: true, at: [sp.X, sp.Z] }); gone(q); continue; }
+        // (left on the heading it spawns with: turned to face the post, the review's Sniper got out on 3596954 too)
+        out.robots.push({ key: '13,3', review: !!sp.review, deep: !!sp.deep, d0: dist(q, P), ...watch(q, P, 20) }); gone(q);
+      }
+    }
+    out.mech = m0().state;
+    return out; })()`);
+  {
+    const good = (x) => !x.notIn && x.outAt != null && x.outAt <= 20 && x.walk > 0.5 && x.kept < x.frames / 2;
+    const bad = (l) => l.filter((x) => !good(x)).map((x) => ({ type: x.type, d: x.d0, end: x.end, walk: x.walk, kept: x.kept, frames: x.frames, at: x.at, notIn: x.notIn }));
+    const rb = r.robots || [], rv = rb.filter((x) => x.review), dp = rb.filter((x) => x.deep);
+    ok(`with player 1 standing at post 13,3, robots inside the tower whose corner reaches into its zone (${rb.length}: the review's Sniper spot ${r.sniperSpot?.d} m from the post, and Minion, Sniper and Ninja spots ${rb.map((x) => x.d0)} m) all walk out within 20 s, not put back on most frames till they're out (out after ${rb.map((x) => x.outAt)} s; put back ${rb.map((x) => x.kept + '/' + x.frames)})`,
+      r.post && r.towers.length >= 1 && rv.length === 1 && dp.length >= 2 && dp.some((x) => x.d0 >= 13.4) && rb.length >= 10 && rb.every(good), { post: r.post, towers: r.towers, sniperSpot: r.sniperSpot, bad: bad(rb) });
+  }
   return out;
 }
 
