@@ -88,7 +88,7 @@ async function kill(S) {
 }
 process.on('exit', () => { killSync(shared); });
 for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(sig, () => { kill(shared).finally(() => process.exit(code)); });
-const HARD_TIMEOUT_MS = 15 * 60 * 1000;   // 
+const HARD_TIMEOUT_MS = 25 * 60 * 1000;   // (25 min: #271 third review's checks, under load) 
 setTimeout(() => { console.error(`hard timeout: over ${HARD_TIMEOUT_MS / 60000} min; closing Chrome`); kill(shared).finally(() => process.exit(124)); }, HARD_TIMEOUT_MS).unref();
 
 async function connect(S) {
@@ -525,7 +525,7 @@ async function runLogic(C) {
     { const P = post('1,1');
       if (P) { R.teleport(0, P.x + 110, P.z); R.step(1); const q = mk('knight', P.x - 4, P.z + 6), c = W.cpIn(q.pos.x, q.pos.z), room = W.cpRoom, seen = new Set();
         W.cpRoom = function (px, pz, x, z, Rr) { return room.call(this, px, pz, x, z, Rr) - 1000; };
-        try { let o = W.cpWay(q, c, 0); for (let i = 0; i < 12; i++) { seen.add(Math.round(o.x) + ',' + Math.round(o.z)); o = W.cpWay(q, c, o.k + 1); } } finally { W.cpRoom = room; }
+        try { let o = W.cpWay(q, c, 0); for (let i = 0; i < 12; i++) { seen.add(Math.round(o.x) + ',' + Math.round(o.z)); o = W.cpWay(q, c, o.k + 1, o.m); } } finally { W.cpRoom = room; }
         out.walled = { ways: seen.size, in: !!c }; gone(q); } }
     return out; })()`);
   {

@@ -14449,7 +14449,7 @@ const World = {
     let o = ai.cpOut;
     if (out) { if (!o?.door || o.c !== c || Math.hypot(o.x - out.x, o.z - out.z) > 0.1) o = { c, k: -1, x: out.x, z: out.z, best: Math.hypot(out.x - r.pos.x, out.z - r.pos.z), t: 2.5, door: true }; }
     else if (o && (o.c !== c || o.door)) o = null;
-    if (o) { const g = Math.hypot(o.x - r.pos.x, o.z - r.pos.z); o.t -= 0.05; if (g < o.best - 0.5) { o.best = g; o.t = 1.5; } else if (o.t <= 0) { if (o.door) ai.cpNoDoor = true; o = this.cpWay(r, c, o.k + 1); } }
+    if (o) { const g = Math.hypot(o.x - r.pos.x, o.z - r.pos.z); o.t -= 0.05; if (g < o.best - 0.5) { o.best = g; o.t = 1.5; } else if (o.t <= 0) { if (o.door) ai.cpNoDoor = true; o = this.cpWay(r, c, o.k + 1, o.m); } }
     if (!o) o = this.cpWay(r, c, 0);
     ai.cpOut = o; ai.wp = null; if (ai.aimT) ai.aimT = 0;
     const dx = o.x - r.pos.x, dz = o.z - r.pos.z, err = wrapAngle(Math.atan2(-dx, -dz) - r.legHeading);
@@ -14462,7 +14462,7 @@ const World = {
   // out from the post, then 30 degrees either side, 60, 90, and on round) whose line from r to safe + 3 m out on it misses every
   // obstacle by r's radius plus half a metre (cpRoom: any it's already that close to only if the line doesn't take it any
   // closer) and doesn't end in a tower or cave. Past the last clear one it starts again from the first; none clear, the clearest
-  cpWay(r, c, from) {
+  cpWay(r, c, from, was) {
     const S = WORLD.checkpoints.safe + 3, R = r.spec.radius + 0.5, px = r.pos.x, pz = r.pos.z;
     let ux = px - c.x, uz = pz - c.z; const u = Math.hypot(ux, uz);
     if (u < 1e-3) { ux = -Math.sin(r.legHeading); uz = -Math.cos(r.legHeading); } else { ux /= u; uz /= u; }
@@ -14478,9 +14478,11 @@ const World = {
     // slides round the zone; only when nothing outwards is clear. None clear at all: every bearing in turn, the clearest
     // first (third review: it took the clearest one alone, every time, and a Knight among rocks, or a robot behind a
     // tower's wall, leaned on the same spot for good))
+    // (coming to that from a clear way, it starts at the clearest, not at the count it had got to)
     all.sort((a, b) => b.g - a.g);
-    const W = ways.length ? ways : back.length ? back : all, k = from % W.length, w = W[k];
-    return { c, k, x: w.x, z: w.z, best: Math.hypot(w.x - px, w.z - pz), t: 2.5 };
+    const m = ways.length ? 'ways' : back.length ? 'back' : 'all', W = m === 'ways' ? ways : m === 'back' ? back : all;
+    const k = (m === 'all' && was !== 'all' ? 0 : from) % W.length, w = W[k];
+    return { c, k, m, x: w.x, z: w.z, best: Math.hypot(w.x - px, w.z - pz), t: 2.5 };
   },
   // #271 (second review): how clear the line from (px, pz) to (x, z) is for a body R m round: under 0 when it comes within R
   // of an obstacle, or nearer one it's already that close to than it is now, or ends in a tower or cave
