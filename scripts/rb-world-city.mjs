@@ -62,7 +62,10 @@
 //              door's line, is outside every tower; and so it is, 4 m clear, for a player inside any loaded tower;
 //            * #296: with a test rock out from each corner of a 12, 16 or 20 m tower's doorway, the #283 (B) doorstep
 //              crowds (three or four Bouncers; at 12 m four only with the rock further out) never pushed into it and player
-//              1 in within 6 s; a Copier clone
+//              1 in within 6 s; (Daniel's pick C) no rock or prop within 8 m of any doorway over 30 city visits (chunks
+//              loaded either way round), the four-Bouncer test rock spots refused, nothing else in the world moved; (Daniel's
+//              pick) a downed Knight or Charger squeezed between a rock and a corner circle ends out of the wall circle; a
+//              Copier clone
 //              coming down onto a downed robot by a 16 m tower's back wall (a second robot behind that one) never left in a
 //              wall circle or the tower;
 //            * the storage keys the same, nothing new in the record;
@@ -509,7 +512,7 @@ async function runLogic(C) {
           let inAt = null, qIn = 0, minQ = Infinity, wallQ = Infinity;
           R.hold('KeyW', true);
           for (let i = 0; i < 600 && inAt == null; i++) {
-            R.step(1); for (const o of G.robots) if (o !== q && o.wkey && o.state === 'glitched') o.pos.x += 5000; m.health = m.maxHealth;
+            R.step(1); for (const o of G.robots) if (o !== q && o.state === 'glitched') o.pos.x += 5000; m.health = m.maxHealth;
             if (W.inTower(q.pos.x, q.pos.z, 0)?.key === t.key) qIn++; minQ = Math.min(minQ, loc(t, q.pos.x, q.pos.z).b); wallQ = Math.min(wallQ, wallGap(t, q));
             const pm = loc(t, m.pos.x, m.pos.z); if (W.inTower(m.pos.x, m.pos.z, 0)?.key === t.key && pm.b < h - 4) inAt = +((i + 1) / 60).toFixed(2);
           }
@@ -548,7 +551,7 @@ async function runLogic(C) {
           let inAt = null, qIn = 0, wallQ = Infinity, flips = 0, dir = 0, lastA = loc(t, mid.pos.x, mid.pos.z).a, path = [];
           R.hold('KeyW', true);
           for (let i = 0; i < 600; i++) {
-            R.step(1); for (const o of G.robots) if (!qs.includes(o) && o.wkey && o.state === 'glitched') o.pos.x += 5000; m.health = m.maxHealth;
+            R.step(1); for (const o of G.robots) if (!qs.includes(o) && o.state === 'glitched') o.pos.x += 5000; m.health = m.maxHealth;
             for (const q of qs) { if (W.inTower(q.pos.x, q.pos.z, 0)?.key === t.key) qIn++; wallQ = Math.min(wallQ, wallGap(t, q)); }
             const a = loc(t, mid.pos.x, mid.pos.z).a, da = a - lastA;
             if (Math.abs(da) >= 0.02) { const d = Math.sign(da); if (dir && d !== dir) flips++; dir = d; lastA = a; }
@@ -592,7 +595,7 @@ async function runLogic(C) {
           let inAt = null, qIn = 0, wallQ = Infinity, minB = Infinity, downAll = qs.every((q) => q.state === 'down');
           R.hold('KeyW', true);
           for (let i = 0; i < 600 && inAt == null; i++) {
-            R.step(1); for (const o of G.robots) if (!qs.includes(o) && o.wkey && o.state === 'glitched') o.pos.x += 5000; m.health = m.maxHealth;
+            R.step(1); for (const o of G.robots) if (!qs.includes(o) && o.state === 'glitched') o.pos.x += 5000; m.health = m.maxHealth;
             qs.forEach((q, j) => {
               if (q.state !== 'down') downAll = false;
               if (W.inTower(q.pos.x, q.pos.z, 0)?.key === t.key) qIn++; wallQ = Math.min(wallQ, wallGap(t, q));
@@ -614,16 +617,20 @@ async function runLogic(C) {
   }
 
   // ---- #296 (#295's review): the doorstep slide holds robots off rocks and props, as off wall circles. It checked only a
-  // tower's wall circles, so with a test rock beside a door corner (none of today's maps has a prop within ~6 m of a
-  // doorstep) downed robots slid along the door face were pushed 0.14 to 0.37 m into it, back and forth. A 1 m test rock
+  // tower's wall circles, so with a test rock beside a door corner (Daniel's pick C now keeps every rock and prop 8 m
+  // clear of a doorway, so this is a made-up layout; the check after this one shows no generated world has one) downed
+  // robots slid along the door face were pushed 0.14 to 0.37 m into it, back and forth. A 1 m test rock
   // out from each corner of a 12 m tower's doorway (`ra` m across past the corner's wall circle, `rb` m out from the door's
   // line: 0 and 2.5, 0.4 m clear of the circle; 1 and 3), and the #283 (B) crowds (three or four downed Bouncers 2.2 or 3 m
   // apart, player 1 straight or 25 degrees either side, the drive held for up to 10 s): no Bouncer ever more than 0.05 m
   // into a rock after a tick (mechTick moves a robot out of one at the start of each tick; this is what separate() leaves),
   // none inside the tower or into a wall circle, and player 1 in within 6 s as #283 (B) asks. (Main: 0.37 to 0.89 m in,
   // for 13 to 28 ticks.) Four Bouncers 2.2 m apart at 16 and 20 m towers too (#303's first review: up to 0.11 m into a
-  // rock). At 12 m, four Bouncers only with the rock at 1, 3: at 0, 2.5 they keep player 1 out (#303's first review), which
-  // waits on Daniel's pick in #296
+  // rock). At 12 m, four Bouncers only with the rock at 1, 3: at 0, 2.5 they keep player 1 out (#303's first review); Daniel
+  // picked C in #296 (world generation keeps rocks and props 8 m clear of every doorway), so no generated world has a
+  // rock there, and the check below shows those spots are refused. Every roaming robot but the crowd is moved off each
+  // tick, a Copier's clone too (it has no world key, so it was left: in full runs one wandering by the doorway kept player 1
+  // out past 6 s, a different row each run; the #283 (B) checks above and the #296 checks below the same)
   r = await C.ev(String.raw`(() => { ${H} ${WALLGAP} const P = {};
     for (let k = 0; k < 30 && !(P[12] && P[16] && P[20]); k++) { if (!goCity(k)) break; for (const w of [12, 16, 20]) { const t = !P[w] && R.worldTowers().find((q) => q.w === w); if (t) P[w] = { k, key: t.key }; } }
     if (!P[12] || !P[16] || !P[20]) return { none: true };
@@ -641,7 +648,7 @@ async function runLogic(C) {
         let rockQ = 0, rockN = 0, qIn = 0, wallQ = Infinity, inAt = null;
         R.hold('KeyW', true);
         for (let i = 0; i < 600 && inAt == null; i++) {
-          R.step(1); for (const o of G.robots) if (!qs.includes(o) && o.wkey && o.state === 'glitched') o.pos.x += 5000; m.health = m.maxHealth;
+          R.step(1); for (const o of G.robots) if (!qs.includes(o) && o.state === 'glitched') o.pos.x += 5000; m.health = m.maxHealth;
           for (const q of qs) { for (const o of rocks.slice(-2)) { const d = o.r + q.spec.radius - Math.hypot(q.pos.x - o.x, q.pos.z - o.z); if (d > rockQ) rockQ = d; if (d > 0.05) rockN++; }
             if (W.inTower(q.pos.x, q.pos.z, 0)?.key === t.key) qIn++; wallQ = Math.min(wallQ, wallGap(t, q)); }
           const pm = loc(t, m.pos.x, m.pos.z); if (W.inTower(m.pos.x, m.pos.z, 0)?.key === t.key && pm.b < h - 4) inAt = +((i + 1) / 60).toFixed(2);
@@ -657,6 +664,93 @@ async function runLogic(C) {
     const good = (q) => q.loaded && q.rockQ <= 0.05 && q.qIn === 0 && q.wallQ >= -0.01 && q.inAt != null && q.inAt <= 6;
     ok(`#296: a test rock beside each corner of a tower's doorway: the #283 (B) doorstep crowds never pushed into it, none inside or into a wall circle, player 1 in within 6 s (${(r.rows || []).map((q) => q.w + ' m, ' + q.n + ' Bouncers ' + q.gap + ' m apart, rock ' + q.ra + ',' + q.rb + ', ' + (q.ang ? q.ang + ' deg' : 'straight') + ': ' + q.rockQ + ' m in, ' + (q.inAt == null ? 'out after 10 s' : 'in at ' + q.inAt + ' s')).join('; ')})`,
       !r.none && r.rows.length === 30 && r.rows.every(good), (r.rows || []).filter((q) => !good(q)).length ? { keys: r.keys, bad: r.rows.filter((q) => !good(q)) } : r);
+  }
+
+  // ---- #296 (Daniel's pick C): world generation keeps rocks and props clear of every doorstep, so a downed robot slid
+  // along the door face (#283) never has one to be pushed into. No rock, tree, cactus or junk pile within 8 m of a doorway
+  // (the opening between its corner circles, out in front and round its ends: the #283 (B) crowds reached 5.5 m with four
+  // Bouncers, 7.5 m with four Chargers). On main and before pick C, real maps had a rock 3.3 m from a 12 m doorway.
+  //   * every tower loaded on 30 city visits spread out over the rings of chunks, and again with each visit's chunks loaded in
+  //     the reverse order (the rule reads the seeded tower spots, not the loaded towers): no prop circle within 8 m;
+  //   * the test rock spots #303's first review stalled player 1 with (four Bouncers, a rock at 0, 2.5 or 1, 3 past each
+  //     corner circle) are refused at 12, 16 and 20 m, so that layout can't come out of the world (the rock check above
+  //     keeps its four-Bouncer rows at 12 m to the rock at 1, 3 for that reason);
+  //   * nothing else moves: with the rule turned off and on, the same props (key and spot) less the ones taken out (each
+  //     within 8 m of a doorway), and the same part and kit spots; some props taken out over the visits
+  r = await C.ev(String.raw`(() => { ${H} const CLR = 8;
+    const gapOf = (t, o) => { const a = (o.x - t.x) * -t.door.nz + (o.z - t.z) * t.door.nx, b = (o.x - t.x) * t.door.nx + (o.z - t.z) * t.door.nz - t.w / 2;
+      return Math.hypot(Math.max(0, Math.abs(a) - t.door.width / 2), b) - o.r; };
+    const scan = (bad, seen) => { for (const t of R.worldTowers()) { if (seen) { if (seen.has(t.key)) continue; seen.add(t.key); }
+      for (const o of R.obstacles) if (!o.wall && o.prop) { const g = gapOf(t, o); if (g < CLR - 1e-6 && bad.length < 12) bad.push([t.key, t.w, o.prop.kind, o.prop.wkey, +g.toFixed(2)]); } } };
+    const sig = () => { const chs = [...W.chunks.values()];
+      return { props: new Map(chs.flatMap((ch) => ch.props.map((p) => [p.wkey, p.x.toFixed(3) + ',' + p.z.toFixed(3)]))),
+        circles: new Map(chs.flatMap((ch) => ch.props.map((p) => [p.wkey, p.obs.map((o) => [o.x, o.z, o.r])]))),
+        spots: JSON.stringify(chs.map((ch) => [ch.key, ch.partSpots, ch.kits.map((k) => [k.x, k.z])]).sort((a, b) => a[0] < b[0] ? -1 : 1)) }; };
+    const seen = new Set(), bad = [], badRev = [], drift = []; let visits = 0, dropped = 0, notNear = 0;
+    const clr0 = WI.doorClear;
+    for (let k = 0; k < 300; k += 10) {
+      if (!goCity(k)) break; visits++; scan(bad, seen);
+      // the same chunks loaded again in the reverse order
+      const ks = [...W.chunks.values()].map((ch) => [ch.cx, ch.cz]).reverse(); W.sweep(); for (const key of [...W.chunks.keys()]) W.unload(key);
+      for (const [cx, cz] of ks) W.load(cx, cz); scan(badRev, null);
+      if (k % 30) continue;
+      // the rule off, then on: the same world less the props taken out
+      WI.doorClear = -1e9; reload(); const A = sig(); WI.doorClear = clr0; reload(); const B = sig();
+      for (const [key, at] of B.props) if (A.props.get(key) !== at) drift.push(['moved or new', key]);
+      for (const [key] of A.props) if (!B.props.has(key)) { dropped++; if (!(typeof W.nearDoor === 'function' && A.circles.get(key).some(([x, z, rr]) => W.nearDoor(x, z, rr)))) notNear++; }
+      if (A.spots !== B.spots) drift.push(['part or kit spots differ', k]);
+    }
+    WI.doorClear = clr0;
+    // the four-Bouncer layouts' test rock spots (1 m rocks), refused at every size
+    const spots = [];
+    for (let k = 0; k < 30 && spots.length < 12; k++) { if (!goCity(k)) break;
+      for (const w of [12, 16, 20]) { if (spots.some((s) => s.w === w)) continue; const t = R.worldTowers().find((q) => q.w === w); if (!t) continue;
+        const h = t.w / 2, D = t.door.width, nx = t.door.nx, nz = t.door.nz, at = (a, b) => ({ x: t.x - nz * a + nx * b, z: t.z + nx * a + nz * b });
+        for (const [ra, rb] of [[0, 2.5], [1, 3]]) for (const s of [1, -1]) { const p = at(s * (D / 2 + WI.wallR + ra), h + rb); spots.push({ w, ra, rb, s, refused: typeof W.nearDoor === 'function' && W.nearDoor(p.x, p.z, 1) }); } } }
+    return { visits, towers: seen.size, bad, badRev, dropped, notNear, drift: drift.slice(0, 8), spots, refused: spots.filter((s) => s.refused).length }; })()`);
+  ok(`#296 (Daniel's pick C): no rock or prop within 8 m of a doorway on ${r.towers} towers over ${r.visits} city visits, chunks loaded either way round (${r.bad.length + r.badRev.length} too close)`,
+    r.visits >= 25 && r.towers >= 100 && !r.bad.length && !r.badRev.length, { bad: r.bad, badRev: r.badRev });
+  ok(`#296 (Daniel's pick C): the four-Bouncer test rock spots by a 12, 16 and 20 m doorway are refused by world generation (${r.refused}/${r.spots.length})`,
+    r.spots.length === 12 && r.refused === 12, r.spots);
+  ok(`#296 (Daniel's pick C): nothing else moves: the same props less the ${r.dropped} taken out (each by a doorway), the same part and kit spots`,
+    r.dropped > 0 && !r.notNear && !r.drift.length, { dropped: r.dropped, notNear: r.notNear, drift: r.drift });
+
+  // ---- #296 (Daniel's pick): a downed Knight or Charger squeezed between a rock and a door's corner circle with no room:
+  // the tower's wall wins. It ends out of the wall circle (in the rock if it must) and never inside the tower. A 1.5 m test
+  // rock out from a 12 or 16 m doorway's corner circle, 30 degrees off the door's line away from the doorway, the gap
+  // between them 0.3 or 1.3 m short of the robot's width; the downed robot in it, touching the corner circle; player 1
+  // driving into it from 9 m out for 120 ticks: never more than 0.01 m into a wall circle after a tick. (413ee36: the rock
+  // won, and at 12 m it stayed the whole shortfall, 0.3 or 1.3 m, in the wall circle)
+  r = await C.ev(String.raw`(() => { ${H} ${WALLGAP} const P = {};
+    for (let k = 0; k < 30 && !(P[12] && P[16]); k++) { if (!goCity(k)) break; for (const w of [12, 16]) { const t = !P[w] && R.worldTowers().find((q) => q.w === w); if (t) P[w] = { k, key: t.key }; } }
+    if (!P[12] || !P[16]) return { none: true };
+    const rows = []; let rock = null;
+    try {
+      for (const w of [12, 16]) for (const type of ['knight', 'charger']) for (const short of [0.3, 1.3]) {
+        goCity(P[w].k); calm(); R.step(2); const t = tw(P[w].key), h = t.w / 2, D = t.door.width, nx = t.door.nx, nz = t.door.nz, at = (a, b) => ({ x: t.x - nz * a + nx * b, z: t.z + nx * a + nz * b });
+        const s = R.spawn(type, t.x + 60, t.z + 60), q = G.robots.find((o) => o.id === s?.id); if (!q) return { none: type };
+        const rb = q.spec.radius, A = 30 * Math.PI / 180, ua = Math.sin(A), ub = Math.cos(A), ca = D / 2 + WI.wallR, kd = WI.wallR + rb, rd = WI.wallR + 2 * rb + 1.5 - short;
+        const kp = at(ca + ua * kd, h + ub * kd), rp = at(ca + ua * rd, h + ub * rd);
+        q.pos.x = kp.x; q.pos.z = kp.z; q.pos.y = W.h(kp.x, kp.z); q.speed = 0; R.damage(q.id, 1e6, 'gun'); q.downT = 99;
+        rock = { x: rp.x, z: rp.z, r: 1.5, h: 3, kind: 'rock', prop: null }; R.obstacles.push(rock);
+        const m = m0(), pd = kd + rb + R.MECH.radius + 9, pp = at(ca + ua * 0.3 * pd, h + pd); ready(); pose(pp.x, pp.z, kp.x - pp.x, kp.z - pp.z); R.step(1);
+        let wall = 0, inRock = 0, inT = 0;
+        R.hold('KeyW', true);
+        for (let i = 0; i < 120; i++) {
+          const hd = Math.atan2(-(q.pos.x - m.pos.x), -(q.pos.z - m.pos.z)); m.legHeading = m.torsoYaw = hd; q.downT = 99;
+          R.step(1); for (const o of G.robots) if (o !== q && o.state === 'glitched') o.pos.x += 5000; m.health = m.maxHealth;
+          wall = Math.max(wall, -wallGap(t, q)); inRock = Math.max(inRock, rock.r + rb - Math.hypot(q.pos.x - rock.x, q.pos.z - rock.z)); if (W.inTower(q.pos.x, q.pos.z, 0)) inT++;
+        }
+        R.hold('KeyW', false);
+        rows.push({ w, type, short, down: q.state === 'down', wall: +wall.toFixed(3), inRock: +inRock.toFixed(3), inT, loaded: !!real(P[w].key) });
+        R.obstacles.splice(R.obstacles.indexOf(rock), 1); rock = null; q.pos.x += 5000;
+      }
+      return { rows };
+    } finally { R.hold('KeyW', false); if (rock) { const j = R.obstacles.indexOf(rock); if (j >= 0) R.obstacles.splice(j, 1); } } })()`);
+  {
+    const good = (q) => q.loaded && q.down && q.wall <= 0.01 && q.inT === 0;
+    ok(`#296 (Daniel's pick): a downed Knight or Charger squeezed between a rock and a door's corner circle: the wall wins, out of the wall circle, never inside (${(r.rows || []).map((q) => q.w + ' m ' + q.type + ' ' + q.short + ' m short: ' + q.wall + ' m in the wall, ' + q.inRock + ' m in the rock').join('; ')})`,
+      !r.none && r.rows.length === 8 && r.rows.every(good), r);
   }
 
   // ---- #296 (#288's review): a jumping Copier clone isn't left in a tower's walls. separate()'s last pass (#280: the
@@ -684,7 +778,7 @@ async function runLogic(C) {
       let worst = -Infinity, inT = 0, eased = false;
       for (let i = 0; i < 12; i++) {
         if (J.hop && J.hop.y <= 0) break;
-        R.step(1); for (const o of G.robots) if (![J, Y, Z].includes(o) && o.wkey && o.state === 'glitched') o.pos.x += 5000; m.health = m.maxHealth;
+        R.step(1); for (const o of G.robots) if (![J, Y, Z].includes(o) && o.state === 'glitched') o.pos.x += 5000; m.health = m.maxHealth;
         worst = Math.max(worst, -wallGap(t, J)); if (W.inTower(J.pos.x, J.pos.z, 0)) inT++; if (J.eased?.size) eased = true;
       }
       rows.push({ ov, a0, worst: +worst.toFixed(3), inT, eased, loaded: !!real(P.key) });
