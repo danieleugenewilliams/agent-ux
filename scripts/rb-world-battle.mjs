@@ -11,6 +11,7 @@
 //            4 b: a robot leaves both fighting mechs alone (it does hurt them with Battle off) and a squadmate stays out;
 //            2 b: a knockdown: "I win!" on both screens, then both mechs reboot where they stand with full energy;
 //            3 a: the storage the same on both pages (keys and every record); off on either: no more hits; leave: off
+//            #293: a cannon round and a rail shot at the friend in mid-jump aim at the mech where it is in the air, and hit there
 //   reach  - #275: keyboard and pad reach both toggles on the desktop pause screen: B and the pad's B turn Battle on and off,
 //            P and the pad's Back open 2 Players (Esc and the pad's B close it; with no pad, P shows the panel's cursor); paused,
 //            the bag's B hint steps aside; with no friend, B does nothing
@@ -414,6 +415,28 @@ const RUNS = {
     ok('a squadmate stays out: 3 s beside the fight, neither mech hurt', sq === 1 && qa.h === qa.max && qb.h === qb.max && !qa.paused, { sq, qa, qb });
     await A.js(`for (const r of [...G.squad]) R.sendHome(r.id), R.sendHome(r.id); return 1;`); await run(800);
     trace('squad');
+
+    // #293: a shot at the friend in mid-jump goes where the mech is in the air. A mech's pos.y carries its jump (mechTick's
+    // pos.y += hop.y, sent in the st), so the lock and the hit shape (MECH_HIT: the hull's middle 4.8 m up, 2.8 m round) rise
+    // with it. The friend jumps (spring legs, 4.2 m); once this page sees it 3 m or more up (more than MECH_HIT's 2.8, so a
+    // shot aimed at the ground spot would miss), only this page runs on and fires: the hit lands nearer the hull's middle in
+    // the air than on the ground, within its 2.8 m, and the friend's page takes it off its energy
+    await A.js(`G.unlocked.add('rail'); return 1;`);
+    for (const w of ['gun', 'rail']) {
+      await full(); await face(15);
+      const g0 = await A.js(`return T.peer.m.pos.y;`), b0 = await me(B);
+      const jumped = await B.js(`const m = m0(), s = m.upg.spring; m.upg.spring = 2; const j = R.jump(0); m.upg.spring = s; return j.ok;`);
+      const up = await steps(60, async () => { const y = await A.js(`return T.peer.m.pos.y;`); return y - g0 >= 3 ? y - g0 : 0; });
+      const s = await A.js(`const f = T.peer.m, d0 = T.dealt, o = T.strike; let at = null;
+        T.strike = function (q, dmg, k, dx, dz, p) { if (q === f && !at && p) at = { y: p.y, fy: f.pos.y }; return o.apply(this, arguments); };
+        try { R.fire(0, '${w}'); R.step(80); } finally { T.strike = o; } return { at, fy: f.pos.y, dealt: T.dealt - d0 };`);
+      await run(4000, async () => s.dealt > 0 && (await me(B)).h < b0.h - 1); const b1 = await me(B);
+      const air = s.at ? s.at.fy + 4.8 : null, ground = g0 + 4.8;
+      ok(`a jumping friend: the ${w} aims where the mech is in the air (${up ? up.toFixed(1) : '?'} m up; hit at ${s.at ? s.at.y.toFixed(1) : 'none'}, hull's middle ${air ? air.toFixed(1) : '?'} up there, ${ground.toFixed(1)} on the ground), and the friend's page takes it (${b0.h} to ${Math.round(b1.h)})`,
+        jumped && up >= 3 && s.dealt > 0 && s.at && Math.abs(s.at.y - air) <= 2.8 && Math.abs(s.at.y - air) < Math.abs(s.at.y - ground) && b1.h < b0.h - 1, { jumped, up, g0, s, air, ground, b0, b1 });
+      await run(6000, async () => !(await B.js(`return !!m0().hop;`)));
+    }
+    trace('jump');
 
     // off on either: no more hits; the host's desktop button turns it off
     await full(); await A.js(`G.paused = true; return 1;`);
