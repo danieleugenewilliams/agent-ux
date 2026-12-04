@@ -633,6 +633,8 @@ const RUNS = {
     const fit = (C, sel) => C.ev(`(() => { const W = innerWidth, H = innerHeight, out = [], L = [...document.querySelectorAll(${JSON.stringify(sel)})].filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden'); for (const e of L) { const b = e.getBoundingClientRect(); if (b.left < -1 || b.top < -1 || b.right > W + 1 || b.bottom > H + 1) out.push([e.id || e.className, Math.round(b.left), Math.round(b.top), Math.round(b.right), Math.round(b.bottom)]); } const bx = L.map((e) => [e, e.getBoundingClientRect()]), over = [];
       const G = [...document.querySelectorAll('#parentB, #start button')].filter((e) => !L.includes(e) && !e.closest('#two') && e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden'); if (L[0]?.classList.contains('tm')) for (const g of G) { const b = g.getBoundingClientRect(); for (const [e, r] of bx) if (b.left < r.right - 1 && b.right > r.left + 1 && b.top < r.bottom - 1 && b.bottom > r.top + 1) over.push([g.id || g.className, e.id]); }
       return { n: L.length, out, over, scroll: document.documentElement.scrollWidth - W }; })()`);
+    // f() until it gives something, every 100 ms, for up to ms (#282; #292: the size loop's code waits on it too)
+    const until = async (f, ms = 8000) => { const t0 = Date.now(); let v; while (!(v = await f()) && Date.now() - t0 < ms) await sleep(100); return v; };
     for (const [w, h] of sizes) {
       await A.size(w, h, true); await sleep(300); await A.js(`window.dispatchEvent(new Event('resize')); return 1;`);
       await A.ev(`(() => { const p = [...document.querySelectorAll('.tp-pause')].find((e) => e.getClientRects().length); window.__pb = p ? (() => { const b = p.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })() : null; return 1; })()`);
@@ -641,7 +643,10 @@ const RUNS = {
       const tapped = await A.tapEl('#tmTwo'); await sleep(300); const on = (await A.st()).on; const p1 = await fit(A, '#twPanel, #twPanel button, #twPanel .tw-msg'); await A.shot(`two-panel-${w}`);
       ok(`${w} x ${h}: a tap opens the panel (HOST, JOIN), and it fits`, tapped && on && p1.n >= 4 && !p1.out.length, { tapped, on, p1 });
       await A.tapEl('#twPanel [data-a="join"]'); await sleep(200); const p2 = await fit(A, '#twPanel, #twPanel button, #twPanel .tw-slot'); await A.shot(`two-join-${w}`); ok(`${w} x ${h}: the 8 pictures fit`, p2.n >= 14 && !p2.out.length, p2);
-      await A.tapEl('#twPanel [data-a="x"]'); await A.tapEl('#twPanel [data-a="host"]'); await sleep(400); const p3 = await fit(A, '#twPanel, #twPanel button, #twPanel .tw-code span'); await A.shot(`two-host-${w}`); ok(`${w} x ${h}: the code's 4 pictures fit`, (await A.st()).page === 'wait' && p3.n >= 6 && !p3.out.length, p3);
+      // (#292) the code comes back over the wire: wait for its 4 pictures, not a fixed 400 ms (LEAVE below clears the code, so the
+      // wait can't pass on the last size's)
+      await A.tapEl('#twPanel [data-a="x"]'); await A.tapEl('#twPanel [data-a="host"]'); const shown = await until(async () => { const s = await A.st(); return s.page === 'wait' && (s.code || []).length === 4 && await A.ev(`document.querySelectorAll('#twPanel .tw-code span').length >= 4`); });
+      const p3 = await fit(A, '#twPanel, #twPanel button, #twPanel .tw-code span'); await A.shot(`two-host-${w}`); ok(`${w} x ${h}: the code's 4 pictures fit`, shown && (await A.st()).page === 'wait' && p3.n >= 6 && !p3.out.length, { shown, p3 });
       await A.tapEl('#twPanel [data-a="leave"]'); await sleep(300); await A.tapEl('#twPanel [data-a="x"]'); await A.js(`document.getElementById('go')?.click(); return 1;`); await sleep(300);
     }
     // a touch-only round
@@ -649,8 +654,7 @@ const RUNS = {
     for (const C of [A, B]) { await C.js(`R.manual(false); return 1;`); const p = await C.ev(`(() => { const e = [...document.querySelectorAll('.tp-pause')].find((q) => q.getClientRects().length); if (!e) return null; const b = e.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()`); if (p) await C.tap(p.x, p.y); await sleep(300); await C.tapEl('#tmTwo'); await sleep(250); }
     // (#282) each step waits for what it needs, not a fixed time: the host's code comes back over the relay in two round
     // trips through a page that is playing, which took over 500 ms on a loaded machine, and a joiner given no code taps no
-    // pictures (it stayed on JOIN, net off). `stuck` names the step that never came.
-    const until = async (f, ms = 8000) => { const t0 = Date.now(); let v; while (!(v = await f()) && Date.now() - t0 < ms) await sleep(100); return v; };
+    // pictures (it stayed on JOIN, net off). `stuck` names the step that never came. (`until` is defined above the size loop.)
     let stuck = '', code = [];
     await A.tapEl('#twPanel [data-a="host"]');
     if (!(await until(async () => (code = (await A.st()).code || []).length === 4))) stuck = "the host's 4 pictures never showed";
@@ -658,8 +662,10 @@ const RUNS = {
     for (const [k, n] of code.entries()) {
       if (stuck) break;
       let tapped = false;   // (one tap per picture: a second tap before the first is seen would put the picture in twice)
-      const went = await until(async () => { const s = await B.st(); if (s.entry.length > k || s.page !== 'join') return true; tapped ||= await B.tapEl(`#twPanel [data-i="${n}"]`); return false; });
-      if (!went) stuck = `picture ${k + 1} never went in`;
+      let left = null;   // (#292: the joiner off JOIN before its code is in, an error page say, is named as the step it left at)
+      const went = await until(async () => { const s = await B.st(); if (s.entry.length > k) return true; if (s.page !== 'join' && k < code.length - 1) { left = s; return true; } if (s.page !== 'join') return true; tapped ||= await B.tapEl(`#twPanel [data-i="${n}"]`); return false; });
+      if (left) stuck = `the joiner left JOIN at picture ${k + 1} (page ${left.page}, net ${left.net}, ${JSON.stringify(left.msg || '')})`;
+      else if (!went) stuck = `picture ${k + 1} never went in`;
     }
     let t = false; if (!stuck) for (let i = 0; i < 40 && !t; i++) { await sleep(150); t = await together(); }
     ok('by touch alone: pause, 2 players, HOST; pause, 2 players, JOIN, the 4 pictures: together', t, { stuck, code, st: [await A.st(), await B.st()].map((s) => [s.page, s.net, s.msg, s.entry]) });

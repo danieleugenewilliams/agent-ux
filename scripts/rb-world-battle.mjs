@@ -141,10 +141,12 @@ const INJECT = `(() => {
 })();`;
 
 const shared = new Set();
+// (#301's review) Under load both pages were seen going document.hidden, each then saw its friend paused and Battle
+// stopped. Chrome's backgrounding of occluded windows is turned off too, as ww-two does
 function launch() {
   const prof = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-world-battle-'));
   const chrome = spawn(chromeBin, ['--headless=new', '--mute-audio', '--remote-debugging-port=0', '--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--no-first-run', '--no-default-browser-check',
-    '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--allow-file-access-from-files', '--window-size=1280,800', '--user-data-dir=' + prof, 'about:blank'], { stdio: 'ignore' });
+    '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--allow-file-access-from-files', '--window-size=1280,800', '--user-data-dir=' + prof, 'about:blank'], { stdio: 'ignore' });
   chrome.on('error', () => {});
   const S = { chrome, prof, exited: false, ws: null, cleaned: false };
   chrome.on('exit', () => { S.exited = true; });
@@ -262,6 +264,16 @@ async function run(ms, f) {
     await sleep(25);
   }
 }
+// as run(), bounded by n steps of game time (4 ticks each) instead of wall-clock ms, with a hang guard of `guard` ms
+async function steps(n, f, guard = 300000) {
+  const t0 = Date.now(); let v;
+  for (let i = 0; i < n && Date.now() - t0 < guard; i++) {
+    await Promise.all([A, B].map((C) => C.ev(`(() => { const R = window.__rb; R.Game.paused || R.step(4); R.render(); const m = R.Game.humans[0]?.mech; if (m && !window.__hurts) m.health = m.maxHealth; return 1; })()`)));
+    if ((v = await f())) return v;
+    await sleep(25);
+  }
+  return v;
+}
 const together = () => Promise.all([A.st(), B.st()]).then(([a, b]) => a.net === 'together' && b.net === 'together' && a.peer?.hi && b.peer?.hi && a.peer.m && b.peer.m);
 async function meet(x = 60, z = 60) {
   await Promise.all([A.world('tester'), B.world('robo')]);
@@ -285,17 +297,39 @@ const T0 = Date.now(), trace = (s) => process.env.RB_TRACE && console.error(`[${
 async function face(d = 6) {
   const a = await A.js(`const m = m0(); return { x: m.pos.x, z: m.pos.z };`);
   await B.js(`R.teleport(0, ${a.x}, ${a.z - d}); R.aim(0, Math.PI, 0); return 1;`); await A.js(`R.aim(0, 0, 0); return 1;`);
-  await run(5000, async () => { const [f, b] = [await A.js('return T.peer?.m ? { x: T.peer.m.pos.x, z: T.peer.m.pos.z } : null;'), await me(B)]; return f && Math.hypot(f.x - b.x, f.z - b.z) < 0.5; });
+  await run(8000, async () => { const [f, b] = [await A.js('return T.peer?.m ? { x: T.peer.m.pos.x, z: T.peer.m.pos.z } : null;'), await me(B)]; return f && Math.hypot(f.x - b.x, f.z - b.z) < 0.5; });
 }
+// C's reliable line is empty: every event it sent (a Battle hit among them) has been taken by the friend's page, which acks
+// it in its own st only after it is applied (#292)
+const drained = (C) => C.js(`const P = T.peer; return !P || (!P.fly && !P.q.length);`);
 // C uses weapon w n times, through the same attack code as the keys; each waits for its hit to be sent (if it lands) and
-// then for the wire to carry it
+// then for the wire to carry it. (#292: these were fixed times, 1.6 s for the hit and 0.9 s for the wire. On a loaded
+// machine the hit reached the friend's page after its energy was read, so a hit that landed read as "150 to 150", and
+// then it hurt that mech in the next check, "a robot near goes for neither". Now each waits for what it needs: the hit
+// counted on the hitter's page, then the hitter's line drained, i.e. the friend's page has the hit.)
 async function hit(C, w = 'gun', n = 3) {
   for (let i = 0; i < n; i++) {
     const d0 = (await BT(C)).dealt ?? 0; await C.js(`R.fire(0, '${w}'); return 1;`);
-    await run(1600, async () => ((await BT(C)).dealt ?? 0) > d0);
+    await run(4000, async () => ((await BT(C)).dealt ?? 0) > d0);
   }
-  await run(900);
+  await run(10000, () => drained(C)); await run(300);
 }
+// C hits D's mech with weapon w (n uses), facing it from d m: up to `tries` times, each from a fresh face(), but aimed
+// again only when nothing landed (C's dealt didn't rise: a miss, as a player would aim again). A try whose hit landed is
+// the one judged, so a hit sent but lost on the way is a failure, not a retry (#301's review). good: D's energy went down,
+// by just what C's page says it dealt in that try (r2 rounding on the wire; a doubled or dropped hit shows here)
+async function land(C, D, w, n, d, tries = 3) {
+  let r;
+  for (let k = 1; k <= tries; k++) {
+    await face(d); const h0 = await me(D), d0 = (await BT(C)).dealt ?? 0; await hit(C, w, n); const h1 = await me(D), d1 = (await BT(C)).dealt ?? 0;
+    const rise = +(d1 - d0).toFixed(3), drop = +(h0.h - h1.h).toFixed(3);
+    r = { h0, h1, tries: k, d0, d1, rise, drop, good: h1.h < h0.h - 1 && Math.abs(drop - Math.min(rise, h0.h)) < 0.05 * n + 0.01 };
+    if (rise > 0) break;
+  }
+  return r;
+}
+// each page sees the other's Battle switch as it is (it goes in the st, so it comes over the wire)
+const seen = () => run(8000, async () => { const [a, b] = [await BT(A), await BT(B)]; return !!a.me === !!b.friend && !!b.me === !!a.friend; });
 // every key and record (a prop a stray round smashes is kept in the world's record as it always is: world.broken is left out)
 const snap = (C) => C.ev(`JSON.stringify(Object.keys(localStorage).sort().map((k) => { let v = localStorage.getItem(k); if (/^robotbattle\\.facts\\./.test(k)) try { const o = JSON.parse(v); if (o?.world) { delete o.world.broken; if (!Object.keys(o.world).length) delete o.world; } v = JSON.stringify(o); } catch {} return [k, v]; }))`);
 const hurts = (on) => Promise.all([A, B].map((C) => C.ev(`(window.__hurts = ${on}, 1)`)));
@@ -318,26 +352,26 @@ const RUNS = {
     // 1 b: neither on, only the host on, only the joiner on: no hits
     await full(); await face(6); let b0 = await me(B); await hit(A, 'gun'); let b1 = await me(B);
     ok('neither has Battle on: the gun does not hurt the friend', b1.h === b0.h && b0.h === b0.max, { b0, b1 });
-    const hostOn = await setB(A, true); await run(600); let [ba, bb] = [await BT(A), await BT(B)];
+    const hostOn = await setB(A, true); await seen(); await run(300); let [ba, bb] = [await BT(A), await BT(B)];
     const tagA = await A.ev(`(() => { const e = document.getElementById('battleTag'); return e ? { on: e.classList.contains('on'), live: e.classList.contains('live'), txt: e.textContent } : null; })()`);
     const toastB = await B.ev(`document.getElementById('twToast').textContent`);
     ok('only the host turns it on: the badge says it waits; the friend is told how to join in', hostOn === true && ba.me && !ba.armed && bb.friend && !bb.me && tagA?.on && !tagA.live && /waiting/.test(tagA.txt) && /Battle/.test(toastB), { hostOn, ba, bb, tagA, toastB });
     b0 = await me(B); await hit(A, 'gun'); b1 = await me(B); let a1 = await me(A); await hit(B, 'gun'); let a2 = await me(A);
     ok('only the host on: no hits either way', b1.h === b0.h && a2.h === a1.h, { b0, b1, a1, a2 });
-    await setB(A, false); await setB(B, true); await run(600); await face(6);
+    await setB(A, false); await setB(B, true); await seen(); await run(300); await face(6);
     b0 = await me(B); await hit(A, 'gun'); b1 = await me(B); a1 = await me(A); await hit(B, 'gun'); a2 = await me(A);
     ok('only the joiner on: no hits either way', b1.h === b0.h && a2.h === a1.h && !(await BT(B)).armed, { b0, b1, a1, a2 });
     trace('one on');
 
     // both on: hits land, both ways; the badge is lit on both
-    await setB(A, true); await run(600); [ba, bb] = [await BT(A), await BT(B)];
+    await setB(A, true); await seen(); await run(300); [ba, bb] = [await BT(A), await BT(B)];
     ok('both on: armed on both pages, the badge lit on both', ba.armed && bb.armed && ba.fight && bb.fight && ba.badge && ba.live && bb.badge && bb.live, { ba, bb });
-    await face(6); b0 = await me(B); await hit(A, 'gun'); b1 = await me(B);
-    ok(`both on: the host's gun hits the friend's mech (${b0.h} to ${Math.round(b1.h)})`, b1.h < b0.h - 1 && b1.st === 'up', { b0, b1, dealt: (await BT(A)).dealt });
-    a1 = await me(A); await hit(B, 'gun'); a2 = await me(A);
-    ok(`and the joiner's gun hits the host's (${a1.h} to ${Math.round(a2.h)})`, a2.h < a1.h - 1, { a1, a2 });
-    await full(); await face(4); b0 = await me(B); await hit(A, 'punch', 1); b1 = await me(B);
-    ok(`the punch lands too (${b0.h} to ${Math.round(b1.h)})`, b1.h < b0.h - 1, { b0, b1 });
+    let L = await land(A, B, 'gun', 3, 6); ({ h0: b0, h1: b1 } = L);
+    ok(`both on: the host's gun hits the friend's mech (${b0.h} to ${Math.round(b1.h)})`, L.good && b1.st === 'up', L);
+    L = await land(B, A, 'gun', 3, 6); ({ h0: a1, h1: a2 } = L);
+    ok(`and the joiner's gun hits the host's (${a1.h} to ${Math.round(a2.h)})`, L.good, L);
+    await full(); L = await land(A, B, 'punch', 1, 4); ({ h0: b0, h1: b1 } = L);
+    ok(`the punch lands too (${b0.h} to ${Math.round(b1.h)})`, L.good, L);
     trace('both on');
 
     // 4 b: a robot leaves both fighting mechs alone
@@ -359,11 +393,13 @@ const RUNS = {
     const mid = await run(1500, async () => (await me(B)).st !== 'down'); const kb2 = await BT(B);
     ok('the knocked-down mech waits for the winner screen (no early reboot)', !mid && kb2.screen, { mid, kb2 });
     // (the winner screen is BATTLE.show s of game time: a few times that here, where each step of 4 ticks takes a render)
-    const up = await run(40000, async () => { const [x, y] = [await BT(A), await BT(B)]; return !x.round && !y.round; });
+    // (#301's review: bounded by game time, not a wall-clock cap: up to 3 x BATTLE.show of steps, with a 5-minute hang guard)
+    const up = await steps(3 * 4 * 60 / 4, async () => { const [x, y] = [await BT(A), await BT(B)]; return !x.round && !y.round; });
     const [ea, eb, fa, fb] = [await me(A), await me(B), await BT(A), await BT(B)];
-    ok('then both reboot with full energy, where they stand (no checkpoint reached), the screens gone, Battle still on', up && ea.st === 'up' && eb.st === 'up' && ea.h === ea.max && eb.h === eb.max && Math.hypot(eb.x - pre.x, eb.z - pre.z) < 1.5 && Math.hypot(ea.x - ma.x, ea.z - ma.z) < 1.5 && !fa.screen && !fb.screen && fa.armed && fb.armed, { ea, eb, fa, fb, pre, ma });
-    await face(6); b0 = await me(B); await hit(A, 'gun', 1); b1 = await me(B);
-    ok('and the next round goes on: hits land again', b1.h < b0.h - 1, { b0, b1 });
+    const rebooted = ok('then both reboot with full energy, where they stand (no checkpoint reached), the screens gone, Battle still on', up && ea.st === 'up' && eb.st === 'up' && ea.h === ea.max && eb.h === eb.max && Math.hypot(eb.x - pre.x, eb.z - pre.z) < 1.5 && Math.hypot(ea.x - ma.x, ea.z - ma.z) < 1.5 && !fa.screen && !fb.screen && fa.armed && fb.armed, { ea, eb, fa, fb, pre, ma });
+    // (only once both have rebooted: a hit aimed during the winner screen would be aimed again until the round ended)
+    L = rebooted ? await land(A, B, 'gun', 1, 6) : { notRun: 'the reboot check failed' };
+    ok('and the next round goes on: hits land again', rebooted && L.good, L);
     trace('knockdown');
     // 3 a: nothing saved (checked before the squad below: a world squadmate is saved, as always)
     const s1 = [await snap(A), await snap(B)];
@@ -382,11 +418,12 @@ const RUNS = {
     // off on either: no more hits; the host's desktop button turns it off
     await full(); await A.js(`G.paused = true; return 1;`);
     const btn = await A.ev(`(() => { const e = document.getElementById('battleB'); if (!e) return null; const was = e.getAttribute('aria-pressed'); e.click(); return { was, now: e.getAttribute('aria-pressed') }; })()`);
-    await A.js(`G.paused = false; return 1;`); await run(600); [ba, bb] = [await BT(A), await BT(B)];
+    await A.js(`G.paused = false; return 1;`); await seen(); await run(300); [ba, bb] = [await BT(A), await BT(B)];
     ok('the pause button turns it off: not armed on either page', btn?.was === 'true' && btn.now === 'false' && !ba.me && !ba.armed && !bb.armed && !ba.badge, { btn, ba, bb });
     await face(6); b0 = await me(B); await hit(A, 'gun', 2); b1 = await me(B); a1 = await me(A); await hit(B, 'gun', 2); a2 = await me(A);
     ok('off on one side: no hits either way', b1.h === b0.h && a2.h === a1.h, { b0, b1, a1, a2 });
-    await setB(A, true); await run(500); await B.js(`T.leave(); return 1;`); await run(800); [ba, bb] = [await BT(A), await BT(B)];
+    await setB(A, true); await seen(); await B.js(`T.leave(); return 1;`);
+    await run(8000, async () => { const [x, y] = [await BT(A), await BT(B)]; return !x.me && !y.me && !x.badge && !y.badge; }); [ba, bb] = [await BT(A), await BT(B)];   // (#292: the leave goes over the wire)
     ok('a leave: Battle off on both, no badge', !ba.me && !bb.me && !ba.badge && !bb.badge, { ba, bb });
     trace('off'); await hurts(false);
 
