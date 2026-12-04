@@ -14328,11 +14328,14 @@ const World = {
   // #271 (choice 1 C): a glitched robot's step from (x0, z0) that ends inside a post's safe zone, nearer the post than it
   // started (or than the zone's edge, from outside it), loses only its inward part: it's put back out at that distance on
   // its new bearing from the post, so it slides round the zone rather than going in, and keeps turning and walking (a chasing
-  // one stops at the edge). Its waypoint is dropped only when that's in a zone. An obstacle's push wins: when the spot it'd
-  // go back to is in a rock or wall, it's left where mechTick put it, up to 1.5 m in (else a robot pressed on a rock by the
-  // edge was put back into it every tick, for good); cpLeave walks it out from there. Never a squadmate, a puppet (the friend's page runs it)
-  // or a downed robot. true if it was put back. (Not a push in separate(): a player driving to the post would be held off
-  // it by a robot put back in front of them; cpLeave walks a robot pushed in back out.)
+  // one stops at the edge). Its waypoint is dropped only when that's in a zone; roaming, it heads round the zone when its
+  // way there crosses it. An obstacle's push wins when the spot it'd go back to is in a rock or wall: it's left where mechTick put it. From
+  // outside (or within 1.5 m of the edge) only up to 1.5 m in, so a robot walking along a rock's face by the edge can't edge in a push at a time; from deeper in at any depth
+  // (second review: one walking out pressed on a rock between it and the edge was put back into that rock every tick, for
+  // good; in there its brain is off, so only a push moves it inwards, and cpLeave takes it round the rock). Never a
+  // squadmate, a puppet (the friend's page runs it) or a downed robot. true if it was put back. (Not a push in separate(): a
+  // player driving to the post would be held off it by a robot put back in front of them; cpLeave walks a robot pushed in
+  // back out.)
   cpKeep(r, x0, z0) {
     if (r.state !== 'glitched' || r.net || Game.squad.includes(r)) return false;
     const c = this.cpIn(r.pos.x, r.pos.z); if (!c) return false;
@@ -14344,31 +14347,84 @@ const World = {
     if (obstacles.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + r.spec.radius - 1e-3)) {
       // (the obstacle wins, but only so far: never more than 1.5 m in past the edge that way, so a robot walking along a
       // rock's face by the edge can't edge in a push at a time)
-      const floor = Math.min(d0, WORLD.checkpoints.safe - 1.5); if (d >= floor) return false;
-      k = floor; x = c.x + ux / u * k; z = c.z + uz / u * k;
+      const edge = WORLD.checkpoints.safe - 1.5; if (d0 < edge || d >= edge) return false;
+      k = edge; x = c.x + ux / u * k; z = c.z + uz / u * k;
     }
     r.pos.x = x; r.pos.z = z; r.pos.y = groundH(x, z);
-    if (r.ai?.wp && this.cpIn(r.ai.wp.x, r.ai.wp.z)) r.ai.wp = null;
-    const sw = r.swarm != null && Game.swarms[r.swarm]; if (sw?.wp && this.cpIn(sw.wp.x, sw.wp.z)) sw.wp = null;
+    // (a roaming one whose way to its waypoint lies across the zone heads round the zone instead, to a spot 6 m past the edge
+    // 0.8 rad on round towards that waypoint's side (or the nearest such spot that it has a clear line to, a rock on the
+    // edge in the way; that way round first): else it slid on round the edge, pressed on it, for the 25 s it gives a
+    // waypoint, and its next one, round its home on the far side, was across too)
+    const across = (w) => { const sx = w.x - x, sz = w.z - z, L2 = sx * sx + sz * sz || 1, t = clamp(((c.x - x) * sx + (c.z - z) * sz) / L2, 0, 1); return Math.hypot(x + sx * t - c.x, z + sz * t - c.z) < WORLD.checkpoints.safe; };
+    const round = (w) => {
+      const a = Math.atan2(z - c.z, x - c.x), s = wrapAngle(Math.atan2(w.z - c.z, w.x - c.x) - a) < 0 ? -1 : 1, S = WORLD.checkpoints.safe;
+      let first = null;
+      for (const side of [s, -s]) for (const [b, R] of [[0.8, S + 6], [0.6, S + 9], [1.1, S + 6], [0.4, S + 12]]) {
+        const p = { x: c.x + Math.cos(a + side * b) * R, z: c.z + Math.sin(a + side * b) * R }; first ||= p;
+        if (this.cpRoom(x, z, p.x, p.z, r.spec.radius + 1) >= 0) return p;
+      }
+      return first;
+    };
+    const roaming = r.ai?.mode === 'roam';
+    if (r.ai?.wp) { if (roaming && across(r.ai.wp)) { r.ai.wp = round(r.ai.wp); r.ai.wpT = 25; } else if (this.cpIn(r.ai.wp.x, r.ai.wp.z)) r.ai.wp = null; }
+    const sw = r.swarm != null && Game.swarms[r.swarm]; if (sw?.wp) { if (roaming && across(sw.wp)) sw.wp = round(sw.wp); else if (this.cpIn(sw.wp.x, sw.wp.z)) sw.wp = null; }
     r.cpKept = (r.cpKept || 0) + 1;
     return true;
   },
   // #271 (choice 1 C): a glitched robot inside a post's safe zone (pushed in, tunnelled in, or there before the post's chunk
-  // loaded) walks straight out, to a few m past the edge on its bearing from the post, as leave() walks one out of a tower;
-  // it doesn't attack on its way out (a Sniper pushed in by the post doesn't camp it), and its brain has it again once it's
-  // out. true while it's walking out (its brain is skipped). A hair inside the edge, where cpKeep and cpHopStop leave one,
-  // doesn't count
+  // loaded) walks out, to a few m past the edge, as leave() walks one out of a tower; it doesn't attack on its way out (a
+  // Sniper pushed in by the post doesn't camp it), and its brain has it again once it's out. true while it's walking out
+  // (its brain is skipped). A hair inside the edge, where cpKeep and cpHopStop leave one, doesn't count. Its way out (second
+  // review): the nearest bearing to straight out whose line to past the edge clears every rock and wall (cpWay), kept till
+  // it's out; when it's got no nearer that way's end in 1.5 s (2.5 s for a new way, to turn; wedged between two rocks), the
+  // next clear bearing round from that. Steered straight at it, not bent by avoid() (its bends cancel out between two rocks)
   cpLeave(r) {
     if (r.state !== 'glitched' || r.net || Game.squad.includes(r) || r.air || !r.ai) return false;
-    const c = this.cpIn(r.pos.x, r.pos.z, -1e-3); if (!c) return false;
-    let dx = r.pos.x - c.x, dz = r.pos.z - c.z, d = Math.hypot(dx, dz);
-    if (d < 1e-3) { dx = -Math.sin(r.legHeading); dz = -Math.cos(r.legHeading); d = 1; }
-    const S = WORLD.checkpoints.safe + 3, to = { x: c.x + dx / d * S, z: c.z + dz / d * S };
-    r.ai.wp = to; r.ai.wpT = 25; if (r.ai.aimT) r.ai.aimT = 0;
-    steer(r, to.x, to.z, 0.8);
+    const ai = r.ai, c = this.cpIn(r.pos.x, r.pos.z, -1e-3);
+    if (!c) { if (ai.cpOut) { ai.cpOut = null; ai.wp = null; } return false; }   // (out: its brain picks where to go next)
+    let o = ai.cpOut;
+    if (o && o.c !== c) o = null;
+    if (o) { const g = Math.hypot(o.x - r.pos.x, o.z - r.pos.z); o.t -= 0.05; if (g < o.best - 0.5) { o.best = g; o.t = 1.5; } else if (o.t <= 0) o = this.cpWay(r, c, o.k + 1); }
+    if (!o) o = this.cpWay(r, c, 0);
+    ai.cpOut = o; ai.wp = null; if (ai.aimT) ai.aimT = 0;
+    const dx = o.x - r.pos.x, dz = o.z - r.pos.z, err = wrapAngle(Math.atan2(-dx, -dz) - r.legHeading);
+    r.input.throttle = Math.abs(err) > 1.2 ? 0.15 : 0.8; r.input.turn = clamp(-err * 2.5, -1, 1);
     r.input.boost = false; r.input.attack = false; r.input.aimYaw = r.legHeading;
     r.cpLeft = (r.cpLeft || 0) + 1;
     return true;
+  },
+  // #271 (second review): robot r's way out of post c's safe zone: the from-th clear bearing (from 0, the nearest to straight
+  // out from the post, then 30 degrees either side, 60, 90, and on round) whose line from r to safe + 3 m out on it misses every
+  // obstacle by r's radius plus half a metre (cpRoom: any it's already that close to only if the line doesn't take it any
+  // closer) and doesn't end in a tower or cave. Past the last clear one it starts again from the first; none clear, the clearest
+  cpWay(r, c, from) {
+    const S = WORLD.checkpoints.safe + 3, R = r.spec.radius + 0.5, px = r.pos.x, pz = r.pos.z;
+    let ux = px - c.x, uz = pz - c.z; const u = Math.hypot(ux, uz);
+    if (u < 1e-3) { ux = -Math.sin(r.legHeading); uz = -Math.cos(r.legHeading); } else { ux /= u; uz /= u; }
+    const ways = [], back = []; let most = null;
+    for (let i = 0; i < 12; i++) {
+      const a = (i % 2 ? 1 : -1) * Math.ceil(i / 2) * Math.PI / 6, ca = Math.cos(a), sa = Math.sin(a), wx = ux * ca - uz * sa, wz = ux * sa + uz * ca;
+      // (the spot S m out from the post along that bearing's line from the robot)
+      const b = (px - c.x) * wx + (pz - c.z) * wz, q = (px - c.x) ** 2 + (pz - c.z) ** 2, t = -b + Math.sqrt(Math.max(0, b * b - q + S * S));
+      const x = px + wx * t, z = pz + wz * t, g = this.cpRoom(px, pz, x, z, R);
+      if (g >= 0) (i < 7 ? ways : back).push({ x, z }); if (!most || g > most.g) most = { x, z, g };
+    }
+    // (a bearing more than 90 degrees off straight out takes it nearer the post: cpKeep keeps only its sideways part, so it
+    // slides round the zone; only when nothing outwards is clear. None clear at all: the clearest)
+    const W = ways.length ? ways : back.length ? back : [most], k = from % W.length, w = W[k];
+    return { c, k, x: w.x, z: w.z, best: Math.hypot(w.x - px, w.z - pz), t: 2.5 };
+  },
+  // #271 (second review): how clear the line from (px, pz) to (x, z) is for a body R m round: under 0 when it comes within R
+  // of an obstacle, or nearer one it's already that close to than it is now, or ends in a tower or cave
+  cpRoom(px, pz, x, z, R) {
+    if (this.inTower(x, z, -1) || this.inCave(x, z, -1)) return -100;
+    const sx = x - px, sz = z - pz, L2 = sx * sx + sz * sz || 1, L = Math.sqrt(L2); let g = Infinity;
+    for (const o of obstacles) {
+      const ox = o.x - px, oz = o.z - pz; if (Math.abs(ox) > L + o.r + R || Math.abs(oz) > L + o.r + R) continue;
+      const t = clamp((ox * sx + oz * sz) / L2, 0, 1), m = Math.hypot(ox - sx * t, oz - sz * t);
+      g = Math.min(g, m - Math.min(o.r + R, Math.hypot(ox, oz) - 0.05));
+    }
+    return g;
   },
   // #271 (choice 1 C): a glitched Bouncer's hop from (x0, z0) to (x1, z1) that goes into a post's safe zone: the spot at its
   // edge where it comes down instead (hopStop's way at a tower); one that starts in a zone comes down where it is unless the

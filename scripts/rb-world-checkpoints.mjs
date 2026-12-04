@@ -399,6 +399,74 @@ async function runLogic(C) {
     const s = r.sniper || [];
     ok(`a Sniper dropped 5 m from player 1 at the post walks out of the zone within 10 s (${s.map((x) => x.outAt)} s) without firing on its way (shots in the zone ${s.map((x) => x.shotsIn)}; player 1's damage meanwhile from anything ${s.map((x) => x.hurtIn)}), its distances ${s.map((x) => x.ds.join('/')).join(', ')}`, s.length >= 3 && s.every((x) => x.outAt != null && x.outAt <= 10 && x.shotsIn === 0), r.sniper);
   }
+  // ---- #271 (second review): a robot walking out of the zone with a rock (or two) between it and the edge isn't held
+  // there: it goes round. The review's own spots (a Ninja wedged between two rocks at post 1,1, 6 m out on bearing 5.85 rad;
+  // a Sniper pressed on a rock at post 6,2, 7 m out on 3.7 rad), a Charger shoved in by player 1's mech from 16 bearings at
+  // post 1,1, a Charger pressed square on each rock in three posts' zones (on the post's side, touching), and 72 robots
+  // dropped 5 to 11 m in round three posts (four types). Each must be out within 20 s, having walked, and not put back on
+  // most of the frames watched (to 5 s after it's out)
+  r = await C.ev(String.raw`(() => { ${H} calm(); const out = { safe: SAFE };
+    const full = () => { m0().health = m0().maxHealth; };
+    const park = () => { for (const m of G.squad) { m.pos.x = m0().pos.x + 300; m.pos.z = m0().pos.z + 300; } };
+    const dist = (q, P) => Math.round(Math.hypot(q.pos.x - P.x, q.pos.z - P.z) * 10) / 10;
+    const gone = (q) => { if (G.robots.includes(q)) R.damage(q.id, 1e6, 'gun'); q.pos.x += 9000; };
+    const mk = (type, x, z) => { const s = [].concat(R.spawn(type, x, z))[0]; const q = G.robots.find((r) => r.id === s.id); q.pos.x = x; q.pos.z = z; q.pos.y = W.h(x, z); return q; };
+    const away = (P) => { full(); if (Math.hypot(m0().pos.x - P.x, m0().pos.z - P.z) < 100) R.teleport(0, P.x + 110, P.z); };
+    // (watched until 5 s after it's out, or secs: the frames it was put back by cpKeep, out of all the frames watched)
+    const watch = (q, P, secs) => { let walk = 0, px = q.pos.x, pz = q.pos.z, k0 = q.cpKept || 0, outAt = null, n = 0;
+      for (let i = 1; i <= secs * 4 && (outAt == null || i / 4 < outAt + 5); i++) { calm(); away(P); park(); R.step(15); n = i; walk += Math.hypot(q.pos.x - px, q.pos.z - pz); px = q.pos.x; pz = q.pos.z;
+        if (outAt == null && dist(q, P) >= SAFE - 0.5) outAt = i / 4; }
+      return { type: q.type, end: dist(q, P), walk: Math.round(walk * 10) / 10, kept: (q.cpKept || 0) - k0, frames: n * 15, outAt, at: [Math.round(q.pos.x * 100) / 100, Math.round(q.pos.z * 100) / 100] }; };
+    const post = (key) => { const [cx, cz] = key.split(',').map(Number); R.worldGo((cx + 0.5) * C + 110, (cz + 0.5) * C); calm(); R.step(2); return cps().find((c) => c.key === key) || null; };
+    const KEYS = ['1,1', '6,2', '7,1'];
+    out.posts = KEYS.map((k) => { const P = post(k); return P && { key: k, x: Math.round(P.x * 10) / 10, z: Math.round(P.z * 10) / 10 }; });
+    // the review's two spots
+    out.spots = [];
+    for (const [key, type, d, a] of [['1,1', 'ninja', 6, 5.85], ['6,2', 'sniper', 7, 3.7]]) {
+      const P = post(key); if (!P) { out.spots.push({ key, none: true }); continue; }
+      const q = mk(type, P.x + Math.cos(a) * d, P.z + Math.sin(a) * d);
+      out.spots.push({ key, d, a, ...watch(q, P, 20) }); gone(q);
+    }
+    // shoved in: a charger 16 m from post 1,1, player 1's mech driven into it from outside, towards the post, from 16 bearings
+    out.shoved = [];
+    { const P = post('1,1');
+      for (let j = 0; P && j < 16; j++) {
+        const a = j * Math.PI / 8, ux = Math.cos(a), uz = Math.sin(a); R.teleport(0, P.x + ux * 140, P.z + uz * 140); R.step(2);
+        const q = mk('charger', P.x + ux * 16, P.z + uz * 16); q.home = { x: P.x + ux * 60, z: P.z + uz * 60 };
+        for (let s = 16 + MR + q.spec.radius - 1; s > 6; s -= 0.5) { m0().pos.x = P.x + ux * s; m0().pos.z = P.z + uz * s; full(); park(); R.step(1); }
+        const d0 = dist(q, P); R.teleport(0, P.x + 110, P.z); R.step(1);
+        out.shoved.push({ a: Math.round(a * 100) / 100, d0, ...watch(q, P, 20) }); gone(q);
+      } }
+    // pressed square on a rock inside a zone, on the post's side of it, touching: the rock is between it and the edge
+    out.rocks = [];
+    for (const key of KEYS) { const P = post(key); if (!P) continue;
+      for (const o of R.obstacles.filter((o) => { const D = Math.hypot(o.x - P.x, o.z - P.z); return !o.wall && o.r > 0.8 && D - o.r > 4 && D + o.r < SAFE + 1; })) {
+        const D = Math.hypot(o.x - P.x, o.z - P.z), ux = (o.x - P.x) / D, uz = (o.z - P.z) / D;
+        const q = mk('charger', o.x - ux * (o.r + 1.6), o.z - uz * (o.r + 1.6)); const s0 = D - o.r - q.spec.radius; q.pos.x = P.x + ux * s0; q.pos.z = P.z + uz * s0;
+        q.legHeading = Math.atan2(-ux, -uz); q.home = { x: P.x + ux * 50, z: P.z + uz * 50 };
+        out.rocks.push({ key, rock: [Math.round(o.x * 10) / 10, Math.round(o.z * 10) / 10, Math.round(o.r * 10) / 10], d0: dist(q, P), ...watch(q, P, 20) }); gone(q);
+      } }
+    // dropped: three posts, four types, six spots 5 to 11 m in
+    out.dropped = [];
+    for (const key of KEYS) { const P = post(key); if (!P) continue;
+      for (const [k, type] of ['charger', 'sniper', 'bouncer', 'ninja'].entries()) for (const [j, d] of [5, 6, 7, 8, 10, 11].entries()) {
+        const a = j * 1.05 + k * 0.4; const q = mk(type, P.x + Math.cos(a) * d, P.z + Math.sin(a) * d);
+        const w = watch(q, P, 20); out.dropped.push({ key, d, a: Math.round(a * 100) / 100, ...w }); gone(q);
+      } }
+    out.mech = m0().state;
+    return out; })()`);
+  {
+    const good = (x) => x.outAt != null && x.outAt <= 20 && x.walk > 0.5 && x.kept < x.frames / 2;
+    const bad = (l) => l.filter((x) => !good(x)).map((x) => ({ key: x.key, type: x.type, d: x.d ?? x.d0, a: x.a, end: x.end, walk: x.walk, kept: x.kept, at: x.at, rock: x.rock }));
+    const sp = r.spots || [];
+    ok(`the review's two spots: a Ninja between two rocks at post 1,1 and a Sniper on a rock at post 6,2 walk out within 20 s (out after ${sp.map((x) => x.outAt)} s, put back ${sp.map((x) => x.kept + ' of ' + x.frames)} frames)`, sp.length === 2 && sp.every((x) => !x.none && good(x)), r.spots);
+    const sh = r.shoved || [], shIn = sh.filter((x) => x.d0 < r.safe - 1);
+    ok(`a Charger shoved into the zone by player 1's mech from 16 bearings at post 1,1 (${shIn.length} pushed in, to ${shIn.map((x) => x.d0)} m) all walk out within 20 s (out after ${sh.map((x) => x.outAt)} s)`, sh.length === 16 && shIn.length >= 8 && sh.every(good), bad(sh));
+    const rk = r.rocks || [];
+    ok(`a Charger pressed square on a rock inside a zone, the rock between it and the edge (${rk.length} rocks round 3 posts) walks out round it within 20 s (out after ${rk.map((x) => x.outAt)} s)`, rk.length >= 3 && rk.every(good), bad(rk));
+    const dr = r.dropped || [];
+    ok(`72 robots dropped 5 to 11 m in round 3 posts (charger, sniper, bouncer, ninja) all walk out within 20 s (the slowest after ${Math.max(...dr.map((x) => x.outAt ?? 99))} s)`, dr.length === 72 && dr.every(good), bad(dr));
+  }
   return out;
 }
 
