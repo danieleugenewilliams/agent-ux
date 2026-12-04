@@ -17780,6 +17780,8 @@ const Net = {
 const twN = (v, d = 0, lo = -1e6, hi = 1e6) => (typeof v === 'number' && Number.isFinite(v) ? clamp(v, lo, hi) : d);
 const twId = (v) => typeof v === 'string' && /^[01]:\d{1,9}$/.test(v);
 const twKey = (v) => typeof v === 'string' && /^[-\w,:.]{1,48}$/.test(v);
+// #298: a robot's own mark across drops (Two.from): the page it first came out on, digits only, then its id there
+const twFrom = (v) => typeof v === 'string' && /^\d{9}\.\d{1,9}$/.test(v);
 const twHex = (v) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
 const r2 = (v) => Math.round(v * 100) / 100;
 
@@ -17794,6 +17796,10 @@ const Two = {
   dealt: 0,              // (for the hooks: Battle damage this page sent)
   partAsks: new Map(),   // a world part the joiner stands on: its key -> when the host's page was asked for it
   hostTook: new Set(),   // the host's page: world parts its own players took while together this time (the only ones the joiner is told no)
+  // #298: this page's mark, made once a load (digits only: no word in it). A robot is marked with it and its id the first time
+  // it's told to the friend (r.twFrom), and keeps the mark through a drop and on the friend's page, so the copy a drop leaves
+  // and its original are known as one robot when the two join again
+  tag: String(100000000 + Math.floor(Math.random() * 900000000)),
   // #256: a world part can land in both bags (a duplicate, never a loss) whenever a page shows a part the friend already took:
   // 1. The host takes it in the ~8 s before a silent drop is noticed. The joiner never hears 'part' and can take it after the
   //    drop, alone (askPart stops asking once peer is null) or together again (parted() clears hostTook, so a rejoin's ask is a yes).
@@ -17897,7 +17903,13 @@ const Two = {
       // #268 (Dad's B): a beaten one stays only on the page it belongs to, fix open or not (#252 had only the ones mid-fix), so it
       // goes from here. A drop never makes two of one, a rejoin finds just the one, and a fix the friend opened just before the
       // drop is theirs even if word of it never got here. (One the line drops in the middle of handing over: on neither page.)
-      for (const r of [...P.robots.values()]) { if (r.state === 'down') { P.robots.delete(r.nid); this.drop(r); } else this.adopt(r, P, true); }
+      const downKeys = [];
+      for (const r of [...P.robots.values()]) { if (r.state === 'down') { if (r.wkey && !r.ring) downKeys.push(r.wkey); P.robots.delete(r.nid); this.drop(r); } else this.adopt(r, P, true); }
+      // #298: a world robot beaten on the friend's page (theirs, so it went from here just now) doesn't come out here again when
+      // its chunk loads again: its key is gone here for this session (as the friend's fix is, EV.gone; nothing saved). After
+      // the glitched ones are this page's, so the rest of its group still glitched here is kept (sweep's "what's left doesn't
+      // come back whole"). A ring's champion needs nothing: its ring is won here too once it went down (ringTick)
+      for (const k of downKeys) World.gone.add(k);
       for (const r of Game.robots) r.nid = null;
       for (const k of Kits.list) k.nid = null;
       for (const r of this.mates.values()) freeModel(r.model);
@@ -17997,6 +18009,8 @@ const Two = {
     Net.send(s);
   },
   nid(r) { return (r.nid ||= `${Net.you}:${r.id}`); },
+  // #298: robot r's mark across drops (see tag)
+  from(r) { return (r.twFrom ||= `${this.tag}.${r.id}`); },
   // a robot's pose: numbers, then what its own animation needs
   pose(r) {
     const ai = r.ai || {}, x = {};
@@ -18014,7 +18028,7 @@ const Two = {
   },
   // what a robot is, said once as it comes into the friend's sight
   stat(r) {
-    const s = { n: this.nid(r), y: r.type, k: r.wkey || null, H: r.maxHealth, l: r.wlevel || 1, g: r.glowColor, p: this.pose(r), z: r.downs, hm: r.home ? [r2(r.home.x), r2(r.home.z)] : null };
+    const s = { n: this.nid(r), u: this.from(r), y: r.type, k: r.wkey || null, H: r.maxHealth, l: r.wlevel || 1, g: r.glowColor, p: this.pose(r), z: r.downs, hm: r.home ? [r2(r.home.x), r2(r.home.z)] : null };
     if (r.swarm != null) s.s = r.swarm;
     if (r.crew != null) { const L = Game.robots.find((q) => q.id === r.crew); if (L) s.c = this.nid(L); }
     if (r.ring) s.rg = r.ring;
@@ -18107,6 +18121,12 @@ const Two = {
       if (W && !this.isStopped()) chooseFor(h, r, W.choice, W.name, W.picks);
     },
     no(o) { if (this.wants.delete(o.n) && o.y === 1) this.toast('Your friend is fixing that one'); },
+    // #298: the host's page has this robot already (a copy a drop left there): this page's goes, unless it's one it keeps
+    dup(o) {
+      if (Net.you !== 1) return;
+      const r = this.mine(o.n); if (!r || this.keeps(r)) return;
+      this.peer.known.delete(r.nid); this.unlist(r); this.away(r);
+    },
     // fixed or taken apart by the friend: gone here too, for this session (nothing goes in this child's record)
     gone(o, P) {
       if (twKey(o.k)) { World.gone.add(o.k); }
@@ -18177,6 +18197,14 @@ const Two = {
       if (pre === '1' && own.some((q) => this.nid(q)[0] === '0')) return null;
       if (pre === '0') for (const q of own) if (this.nid(q)[0] === '1') { this.unlist(q); this.away(q); }
     }
+    // #298: this page has its own copy of the robot already (one a drop left, by its mark): the host's stays, as for a chunk's
+    // robots above. The host's page says no to the joiner's ('dup', so the joiner's copy goes); the joiner's page lets its
+    // copy go for the host's. A copy beaten, being fixed or in the squad is never taken away: then each page keeps its own
+    if (twFrom(o.u)) {
+      const q = Game.robots.find((c) => !c.net && c.twFrom === o.u);
+      if (q && Net.you === 0) { this.say({ e: 'dup', n: o.n }); return null; }
+      if (q) { if (this.keeps(q)) return null; this.unlist(q); this.away(q); }
+    }
     const p = Array.isArray(o.p) ? o.p : [], x = twN(p[0]), z = twN(p[2]);
     r = o.y === 'clone' ? spawnClone({ mech: P.m, idx: 0 }, x, z) : spawnRobot(o.y, x, z); if (!r) return null;
     r.net = { snaps: [], seen: P.clock || 0, aim: null }; r.nid = o.n; P.robots.set(o.n, r);
@@ -18193,6 +18221,7 @@ const Two = {
   },
   fill(r, o) {
     if (twKey(o.k)) r.wkey = o.k;
+    if (twFrom(o.u)) r.twFrom = o.u;
     r.maxHealth = twN(o.H, r.maxHealth, 1, 1e5); r.wlevel = twN(o.l, 1, 1, 1000) | 0; r.downs = twN(o.z, 0, 0, 1000) | 0;
     if (twHex(o.g) && o.g !== r.glowColor) setGlowColor(r, o.g);
     if (Array.isArray(o.hm)) r.home = { x: twN(o.hm[0]), z: twN(o.hm[1]) };
@@ -18294,6 +18323,8 @@ const Two = {
   },
   // a fix or a take-apart open here on r: it stays this page's, even while this page is paused or asleep (the board waits)
   fixingHere(r) { return Game.humans.some((h) => h.repair?.r === r); },
+  // #298: a copy this page never lets go for the friend's: beaten, being fixed, or a squadmate
+  keeps(r) { return r.state !== 'glitched' || !!r.repairBy || this.fixingHere(r) || Game.squad.includes(r); },
   giveNear() {
     const P = this.peer; if (!P?.m || P.paused) return;
     for (const r of [...Game.robots]) if (!r.net && r.state !== 'ally' && !Game.squad.includes(r) && !this.fixingHere(r) && flatDist(r, P.m) < TWO.reach) this.give(r);
