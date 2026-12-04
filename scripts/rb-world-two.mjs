@@ -16,8 +16,9 @@
 //   lines   - a pause, a dropped line (a beaten robot stays its owner's, fix open or not, and a rejoin finds one; a host who drops
 //             mid-fix gets the board back), a silent line, a reload: each plays on with nothing lost; a join again
 //   drops   - (#298) three drops and joins again, each page dropping in turn: each robot is there once on each page, never
-//             more; a chunk's robot beaten on the friend's page, then the line drops: it doesn't come out again here when
-//             its chunk loads again
+//             more, and after each join the host's page owns both; copies drifted apart (only the joiner's in reach): the
+//             joiner's goes; a chunk's robot beaten on the friend's page, then the line drops: it doesn't come out again here
+//             when its chunk loads again
 //   wire    - every frame sent: no name, id or record, at most 4096 bytes, inside the relay's caps; storage keys the same
 //   touch   - 844 x 390, 740 x 360, 667 x 375: the pause menu and each page of the panel fit, at most 4 touch buttons
 //
@@ -628,7 +629,9 @@ const RUNS = {
     // how many of each a page has, its own and the friend's copies, wherever they are (by type, never by place)
     const count = (C) => C.js(`const n = (t, net) => G.robots.filter((q) => q.type === t && q.state !== 'ally' && !!q.net === net).length; return { b: [n('bouncer', false), n('bouncer', true)], c: [n('charger', false), n('charger', true)] };`);
     const one = (k) => k.b[0] + k.b[1] === 1 && k.c[0] + k.c[1] === 1;
-    const seen = !!(await run(6000, async () => { const a = await count(A), b = await count(B); return one(a) && one(b) && a.c[1] === 1 && b.b[1] === 1; }));
+    // after a join the host's page owns both and the joiner's has both as copies (not each page its own: that sums to one too)
+    const split = ([a, b]) => a.b[0] === 1 && a.b[1] === 0 && a.c[0] === 1 && a.c[1] === 0 && b.b[0] === 0 && b.b[1] === 1 && b.c[0] === 0 && b.c[1] === 1;
+    const seen = !!(await run(8000, async () => { const a = await count(A), b = await count(B); return one(a) && one(b) && a.c[1] === 1 && b.b[1] === 1; }));
     const log = [{ start: [await count(A), await count(B)] }]; let good = seen;
     for (let i = 0; i < 3; i++) {
       const D = i % 2 ? A : B;
@@ -637,13 +640,30 @@ const RUNS = {
       const okDrop = dn.every((k) => k.b[0] === 1 && k.c[0] === 1 && k.b[1] + k.c[1] === 0);
       await D.js(`T.join(${JSON.stringify(code)}); return 1;`); const back = !!(await run(8000, together));
       // (a copy a drop left goes once the friend's word of the robot is in: given 8 s, as a pulse can be late under load)
-      await run(8000, async () => one(await count(A)) && one(await count(B)));
+      await run(8000, async () => split([await count(A), await count(B)]));
       await run(1500);   // and stays that way
       const up = [await count(A), await count(B)];
-      const okUp = back && up.every(one);
+      const okUp = back && up.every(one) && split(up);
       log.push({ drop: i % 2 ? 'host' : 'joiner', dn, okDrop, back, up, okUp }); good = good && okDrop && okUp;
     }
-    ok('three drops and joins again, each page dropping in turn: each robot is there once on each page after every drop and every join, never more', good, log);
+    ok("three drops and joins again, each page dropping in turn: each robot is there once on each page after every drop and every join, never more; after each join the host's page owns both and the joiner's has both as copies", good, log);
+    // copies that drifted apart: the joiner drops, and on the host's page its own bouncer goes 250 m off (out of the joiner's
+    // reach, so the host never tells of it), while the joiner's copy stays by the host. On the rejoin only the joiner's copy is
+    // told: the host's page has that robot already, so it says 'dup' and the joiner's copy goes; the host's page keeps its one
+    B.drop(); await run(600);
+    const moved = await A.js(`const r = G.robots.find((q) => q.type === 'bouncer' && !q.net && q.state === 'glitched'); if (!r) return null;
+      r.air = null; r.mv = null; r.dash = null; r.push.set(0, 0, 0);   // (no hop under way: a Bouncer's lands where it set off for)
+      r.pos.x += 250; r.home = { x: r.pos.x, z: r.pos.z }; r.ai.wp = null; return [r.pos.x, r.pos.z];`);
+    const f0 = Wire.frames.length;
+    await B.js(`T.join(${JSON.stringify(code)}); return 1;`); const back4 = !!(await run(8000, together));
+    const want = ([a, b]) => a.b[0] === 1 && a.b[1] === 0 && a.c[0] === 1 && a.c[1] === 0 && b.b[0] === 0 && b.b[1] === 0 && b.c[0] === 0 && b.c[1] === 1;
+    await run(8000, async () => want([await count(A), await count(B)]));
+    await run(1500);   // and stays that way
+    const up4 = [await count(A), await count(B)];
+    const farB = await A.js(`const r = G.robots.find((q) => q.type === 'bouncer' && !q.net), p = T.peer?.m?.pos; return r && p ? Math.hypot(r.pos.x - p.x, r.pos.z - p.z) : null;`);
+    const dupSent = Wire.frames.slice(f0).some((f) => f.includes('"e":"dup"'));
+    ok("copies drifted apart, only the joiner's in the host's reach: on the rejoin the joiner's copy goes ('dup') and the host's page still has exactly one",
+      !!moved && back4 && want(up4) && farB > 225 && dupSent, { moved, back4, up4, farB, dupSent });
     // a chunk's own robot on the host's page (one robot, not a group), beaten there; the friend sees it down; the line drops
     await A.js(QUIET + 'return 1;'); await B.js(QUIET + 'return 1;'); await run(1500);
     const ck = await A.js(`const P = T.peer.m.pos, me = m0().pos;
@@ -657,7 +677,7 @@ const RUNS = {
       return null;`);
     if (!ck) throw new Error('no chunk with one robot in reach of both was found');
     const seenK = !!(await run(5000, async () => (await B.st()).peer.puppets.some((q) => q.nid === ck.nid && q.key === ck.key && q.state === 'down')));
-        B.drop(); await run(600);
+    B.drop(); await run(600);
     const keyed = (C) => C.js(`return G.robots.filter((q) => q.wkey === '${ck.key}').map((q) => ({ id: q.id, own: !q.net, state: q.state }));`);
     const k0 = [await keyed(A), await keyed(B)];
     // on the friend's page, a quiet field (so the cap on roaming robots doesn't stop one coming out anyway), then that chunk goes
