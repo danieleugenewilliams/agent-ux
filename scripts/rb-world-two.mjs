@@ -15,6 +15,9 @@
 //   things  - ground parts, kits, smashed props, a summit's flag, a ring: the same on both; each record has only its own
 //   lines   - a pause, a dropped line (a beaten robot stays its owner's, fix open or not, and a rejoin finds one; a host who drops
 //             mid-fix gets the board back), a silent line, a reload: each plays on with nothing lost; a join again
+//   drops   - (#298) three drops and joins again, each page dropping in turn: each robot is there once on each page, never
+//             more; a chunk's robot beaten on the friend's page, then the line drops: it doesn't come out again here when
+//             its chunk loads again
 //   wire    - every frame sent: no name, id or record, at most 4096 bytes, inside the relay's caps; storage keys the same
 //   touch   - 844 x 390, 740 x 360, 667 x 375: the pause menu and each page of the panel fit, at most 4 touch buttons
 //
@@ -616,6 +619,56 @@ const RUNS = {
     for (const m of junk) B.peer.send(m);
     const n = await B.js(`return T.peer.inSeq;`); B.peer.send({ t: 'ev', n: n + 1, l: [null, { e: '__proto__' }, { e: 'new', n: '0:7', y: 'constructor' }, { e: 'new', n: '0:8', y: 'charger', p: 'x', g: 'red', ps: ['constructor'] }, { e: 'hurt', n: 'x' }, { e: 'me', a: 'x' }, { e: 'give', n: 3 }, { e: 'part', k: 4 }, { e: 'kit' }, { e: 'smash', k: {} }, { e: 'summit', k: 'nope' }, { e: 'gone' }, { e: 'no' }, { e: 'want', n: '1:99999' }] });
     await run(800); ok('nonsense off the wire does nothing bad', B.errs.length === 0 && await B.js(`return Number.isFinite(m0().pos.x) && T.peer.av.color !== 'red' && T.peer.av.icon !== '<img>';`), B.errs);
+  },
+  async drops(ok) {
+    const code = await meet(); await quiet();
+    // one glitched robot of each page's own, by type: the host's a bouncer, the joiner's a charger
+    const pa = await A.js(`const p = m0().pos; return [p.x, p.z];`), pb = await B.js(`const p = m0().pos; return [p.x, p.z];`);
+    await A.js(`R.spawn('bouncer', ${pa[0]} + 18, ${pa[1]} + 18); return 1;`); await B.js(`R.spawn('charger', ${pb[0]} - 18, ${pb[1]} + 18); return 1;`);
+    // how many of each a page has, its own and the friend's copies, wherever they are (by type, never by place)
+    const count = (C) => C.js(`const n = (t, net) => G.robots.filter((q) => q.type === t && q.state !== 'ally' && !!q.net === net).length; return { b: [n('bouncer', false), n('bouncer', true)], c: [n('charger', false), n('charger', true)] };`);
+    const one = (k) => k.b[0] + k.b[1] === 1 && k.c[0] + k.c[1] === 1;
+    const seen = !!(await run(6000, async () => { const a = await count(A), b = await count(B); return one(a) && one(b) && a.c[1] === 1 && b.b[1] === 1; }));
+    const log = [{ start: [await count(A), await count(B)] }]; let good = seen;
+    for (let i = 0; i < 3; i++) {
+      const D = i % 2 ? A : B;
+      D.drop(); await run(600);
+      const dn = [await count(A), await count(B)];
+      const okDrop = dn.every((k) => k.b[0] === 1 && k.c[0] === 1 && k.b[1] + k.c[1] === 0);
+      await D.js(`T.join(${JSON.stringify(code)}); return 1;`); const back = !!(await run(8000, together));
+      // (a copy a drop left goes once the friend's word of the robot is in: given 8 s, as a pulse can be late under load)
+      await run(8000, async () => one(await count(A)) && one(await count(B)));
+      await run(1500);   // and stays that way
+      const up = [await count(A), await count(B)];
+      const okUp = back && up.every(one);
+      log.push({ drop: i % 2 ? 'host' : 'joiner', dn, okDrop, back, up, okUp }); good = good && okDrop && okUp;
+    }
+    ok('three drops and joins again, each page dropping in turn: each robot is there once on each page after every drop and every join, never more', good, log);
+    // a chunk's own robot on the host's page (one robot, not a group), beaten there; the friend sees it down; the line drops
+    await A.js(QUIET + 'return 1;'); await B.js(QUIET + 'return 1;'); await run(1500);
+    const ck = await A.js(`const P = T.peer.m.pos, me = m0().pos;
+      for (const ch of [...W.chunks.values()]) {
+        const key = ch.key + ':r'; if (ch.ring || W.live.has(key) || W.gone.has(key)) continue;
+        W.robotsFor(ch); const L = W.live.get(key); if (!L) continue;
+        const r = L[0], far = Math.min(Math.hypot(r.home.x - P.x, r.home.z - P.z), Math.hypot(r.home.x - me.x, r.home.z - me.z));
+        if (L.length === 1 && far > 55 && Math.hypot(r.home.x - P.x, r.home.z - P.z) < 150) { R.damage(r.id, 1e7, 'gun'); r.downT = 300; return { key, chunk: ch.key, id: r.id, nid: T.nid(r), home: [r.home.x, r.home.z], down: r.state === 'down' }; }
+        for (const q of [...L]) { T.unlist(q); G.robots.includes(q) && T.away(q); }
+      }
+      return null;`);
+    if (!ck) throw new Error('no chunk with one robot in reach of both was found');
+    const seenK = !!(await run(5000, async () => (await B.st()).peer.puppets.some((q) => q.nid === ck.nid && q.key === ck.key && q.state === 'down')));
+        B.drop(); await run(600);
+    const keyed = (C) => C.js(`return G.robots.filter((q) => q.wkey === '${ck.key}').map((q) => ({ id: q.id, own: !q.net, state: q.state }));`);
+    const k0 = [await keyed(A), await keyed(B)];
+    // on the friend's page, a quiet field (so the cap on roaming robots doesn't stop one coming out anyway), then that chunk goes
+    // and loads again, where it stood (its player still more than 55 m from the robot's spot, which robotsFor wants)
+    await B.js(QUIET + 'return 1;');
+    const away = await B.js(`W.unload('${ck.chunk}'); return W.chunks.has('${ck.chunk}');`);
+    const back = await B.js(`const [cx, cz] = '${ck.chunk}'.split(',').map(Number); W.load(cx, cz); return W.chunks.has('${ck.chunk}') && Math.hypot(m0().pos.x - ${ck.home[0]}, m0().pos.z - ${ck.home[1]}) > 45;`);
+    await run(1500); const k1 = await keyed(B);
+    ok("a chunk's robot beaten on the friend's page, then the line drops: here it doesn't come out again when its chunk loads again",
+      ck.down && seenK && k0[0].length === 1 && k0[0][0].own && k0[0][0].state === 'down' && k0[1].length === 0 && !away && back && k1.length === 0, { ck, seenK, k0, away, back, k1 });
+    await B.js(`T.join(${JSON.stringify(code)}); return 1;`); ok('(and they join again)', await run(8000, together), [await A.st(), await B.st()]);
   },
   async wire(ok) {
     ok(`every frame fits the relay (${Wire.frames.length} frames, the longest ${Math.max(0, ...Wire.frames.map((f) => f.length))} bytes; none dropped by its caps)`, Wire.over === 0 && Wire.capped === 0, { over: Wire.over, capped: Wire.capped });
