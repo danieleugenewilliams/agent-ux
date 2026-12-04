@@ -60,6 +60,9 @@
 //              tower right ahead, is outside every tower;
 //            * #233: dropSpot's last fallback, every try round the player failed and the player inside a 12 m tower off its
 //              door's line, is outside every tower; and so it is, 4 m clear, for a player inside any loaded tower;
+//            * #296: with a test rock out from each corner of a 12 m tower's doorway, the #283 (B) doorstep crowds never
+//              pushed into it; a Copier clone coming down onto a downed robot by a 16 m tower's back wall (a second robot
+//              behind that one) never left in a wall circle or the tower;
 //            * the storage keys the same, nothing new in the record;
 //            * #283 (on a fresh page, after the saves check): a downed Charger, Copier clone, Knight, Satellite or drone 0.6 m
 //              out on a 12, 16 or 20 m tower's doorstep (dead centre and 1.5 m off), player 1 driving straight in on held
@@ -595,6 +598,86 @@ async function runLogic(C) {
     const good = (q) => q.loaded && q.downAll && q.inAt != null && q.inAt <= 6 && q.qIn === 0 && q.minB >= 0 && q.wallQ >= -0.01 && q.flips <= 3;
     ok(`#283 (B): three or four downed Bouncers across a ${W0} m tower's doorstep, player 1 driving in straight or at 25 degrees: in within 6 s every time (${(r.rows || []).map((q) => q.n + ' at ' + q.gap + ' m ' + (q.ang ? q.ang + ' deg' : 'straight') + ': ' + (q.inAt == null ? 'still out after 10 s, at ' + q.end : q.inAt + ' s')).join('; ')}), none inside, past the door's line or into a wall circle (closest ${Math.min(...(r.rows || []).map((q) => q.wallQ))} m), at most 3 reversals (most ${Math.max(...(r.rows || []).map((q) => q.flips))})`,
       !r.none && r.rows.length === 12 && r.rows.every(good), (r.rows || []).filter((q) => !good(q)).length ? { key: r.key, bad: r.rows.filter((q) => !good(q)) } : r);
+  }
+
+  // ---- #296 (#295's review): the doorstep slide holds robots off rocks and props, as off wall circles. It checked only a
+  // tower's wall circles, so with a test rock beside a door corner (none of today's maps has a prop within ~6 m of a
+  // doorstep) downed robots slid along the door face were pushed 0.14 to 0.37 m into it, back and forth. A 1 m test rock
+  // out from each corner of a 12 m tower's doorway (`ra` m across past the corner's wall circle, `rb` m out from the door's
+  // line: 0 and 2.5, 0.4 m clear of the circle; 1 and 3), and the #283 (B) crowds (three downed Bouncers 2.2 or 3 m apart,
+  // player 1 straight or 25 degrees either side, the drive held for up to 10 s): no Bouncer ever more than 0.05 m into a
+  // rock after a tick (mechTick moves a robot out of one at the start of each tick; this is what separate() leaves), none
+  // inside the tower or into a wall circle. (Main: 0.37 to 0.89 m in, for 13 to 28 ticks)
+  r = await C.ev(String.raw`(() => { ${H} ${WALLGAP} let P = null;
+    for (let k = 0; k < 30 && !P; k++) { if (!goCity(k)) break; const t = R.worldTowers().find((q) => q.w === 12); if (t) P = { k, key: t.key }; }
+    if (!P) return { none: true };
+    const rnd = Math.random; let sd = 2296; Math.random = () => ((sd = (sd * 16807) % 2147483647) / 2147483647); const rocks = [];
+    try { const rows = [];
+      for (const [ra, rb] of [[0, 2.5], [1, 3]]) for (const gap of [2.2, 3]) for (const ang of [0, 25, -25]) {
+        goCity(P.k); calm(); R.step(2); const t = tw(P.key), h = t.w / 2, D = t.door.width, nx = t.door.nx, nz = t.door.nz, at = (a, b) => ({ x: t.x - nz * a + nx * b, z: t.z + nx * a + nz * b }), m = m0();
+        for (const s of [1, -1]) { const p = at(s * (D / 2 + WI.wallR + ra), h + rb), o = { x: p.x, z: p.z, r: 1, h: 3, kind: 'rock', prop: null }; rocks.push(o); R.obstacles.push(o); }
+        const A = ang * Math.PI / 180, me = at(12 * Math.sin(A), h + 12 * Math.cos(A)), dc = at(0, h), fd = Math.hypot(dc.x - me.x, dc.z - me.z);
+        ready(); pose(me.x, me.z, (dc.x - me.x) / fd, (dc.z - me.z) / fd); R.step(2);
+        const qs = [-gap, 0, gap].map((a) => { const p = at(a, h + 0.6), s = R.spawn('bouncer', p.x + 30, p.z + 30), q = G.robots.find((o) => o.id === s.id);
+          q.pos.x = p.x; q.pos.z = p.z; q.pos.y = W.h(p.x, p.z); q.speed = 0; q.legHeading = q.torsoYaw = Math.atan2(-nx, -nz); q.ai.alert = 0;
+          R.damage(q.id, 1e6); q.downT = 60; return q; });
+        let rockQ = 0, rockN = 0, qIn = 0, wallQ = Infinity, inAt = null;
+        R.hold('KeyW', true);
+        for (let i = 0; i < 600 && inAt == null; i++) {
+          R.step(1); for (const o of G.robots) if (!qs.includes(o) && o.wkey && o.state === 'glitched') o.pos.x += 5000; m.health = m.maxHealth;
+          for (const q of qs) { for (const o of rocks.slice(-2)) { const d = o.r + q.spec.radius - Math.hypot(q.pos.x - o.x, q.pos.z - o.z); if (d > rockQ) rockQ = d; if (d > 0.05) rockN++; }
+            if (W.inTower(q.pos.x, q.pos.z, 0)?.key === t.key) qIn++; wallQ = Math.min(wallQ, wallGap(t, q)); }
+          const pm = loc(t, m.pos.x, m.pos.z); if (W.inTower(m.pos.x, m.pos.z, 0)?.key === t.key && pm.b < h - 4) inAt = +((i + 1) / 60).toFixed(2);
+        }
+        R.hold('KeyW', false);
+        rows.push({ ra, rb, gap, ang, rockQ: +rockQ.toFixed(3), rockN, qIn, wallQ: +wallQ.toFixed(2), inAt, loaded: !!real(P.key) });
+        for (const o of rocks.splice(0)) { const j = R.obstacles.indexOf(o); if (j >= 0) R.obstacles.splice(j, 1); }
+        for (const q of qs) { q.air = null; q.pos.x += 5000; }
+      }
+      return { key: P.key, rows };
+    } finally { Math.random = rnd; R.hold('KeyW', false); for (const o of rocks) { const j = R.obstacles.indexOf(o); if (j >= 0) R.obstacles.splice(j, 1); } } })()`);
+  {
+    const good = (q) => q.loaded && q.rockQ <= 0.05 && q.qIn === 0 && q.wallQ >= -0.01;
+    ok(`#296: a test rock beside each corner of a 12 m tower's doorway: the #283 (B) doorstep crowds never pushed into it (${(r.rows || []).map((q) => 'rock ' + q.ra + ',' + q.rb + ', ' + q.gap + ' m ' + (q.ang ? q.ang + ' deg' : 'straight') + ': ' + q.rockQ + ' m in, ' + (q.inAt == null ? 'out after 10 s' : 'in at ' + q.inAt + ' s')).join('; ')}), none inside or into a wall circle`,
+      !r.none && r.rows.length === 12 && r.rows.every(good), r);
+  }
+
+  // ---- #296 (#288's review): a jumping Copier clone isn't left in a tower's walls. separate()'s last pass (#280: the
+  // jumper takes the rest itself, at most SEP_EASE m/s) runs after the tower put-back, so a clone coming down onto a
+  // robot that can't give way (a third robot just behind it) was moved up to 0.2 m a tick with nothing putting it back
+  // off the walls behind it. A clone touching a tower's back wall, coming down (feet 2 m up, from a 4.2 m peak: over a
+  // Minion's 2.8 m head) onto a downed Minion beside it `ov` m deep, a downed Charger just behind that: over 12 ticks,
+  // the clone never ends a tick more than 0.01 m into a wall circle, nor inside the tower. (Main: 0.2 m in)
+  r = await C.ev(String.raw`(() => { ${H} ${WALLGAP} let P = null;
+    for (let k = 0; k < 30 && !P; k++) { if (!goCity(k)) break; const t = R.worldTowers().find((q) => q.w === 16); if (t) P = { k, key: t.key }; }
+    if (!P) return { none: true };
+    const rows = [];
+    for (const ov of [0.5, 1, 1.5]) for (const a0 of [0, 3]) {
+      goCity(P.k); calm(); R.step(2); const t = tw(P.key), h = t.w / 2, nx = t.door.nx, nz = t.door.nz, at = (a, b) => ({ x: t.x - nz * a + nx * b, z: t.z + nx * a + nz * b });
+      const m = m0(), me = at(a0, -h - 40); ready(); pose(me.x, me.z, nx, nz); R.step(1);
+      const mk = (type, p) => { const s = R.spawn(type, p.x + 30, p.z + 30), q = G.robots.find((o) => o.id === s?.id); if (!q) return null; q.pos.x = p.x; q.pos.z = p.z; q.pos.y = W.h(p.x, p.z); q.speed = 0; return q; };
+      const J = mk('clone', at(a0, -h - 4)); if (!J) return { none: 'clone' };
+      const g = wallGap(t, J) - 0.01; J.pos.x += nx * g; J.pos.z += nz * g;
+      const jl = loc(t, J.pos.x, J.pos.z), Y = mk('minion', at(jl.a, jl.b - J.spec.radius - 2)); if (!Y) return { none: 'minion' };
+      const yb = jl.b - (J.spec.radius + Y.spec.radius - ov), yp = at(jl.a, yb); Y.pos.x = yp.x; Y.pos.z = yp.z;
+      const Z = mk('charger', at(jl.a, yb - (Y.spec.radius + 2 - 0.4))); if (!Z) return { none: 'charger' };
+      const zp = at(jl.a, yb - (Y.spec.radius + Z.spec.radius - 0.4)); Z.pos.x = zp.x; Z.pos.z = zp.z;
+      for (const q of [Y, Z]) { R.damage(q.id, 1e6, 'gun'); q.downT = 99; }
+      J.hop = { y: 2, v: -2, peak: 4.2 };
+      let worst = -Infinity, inT = 0, eased = false;
+      for (let i = 0; i < 12; i++) {
+        if (J.hop && J.hop.y <= 0) break;
+        R.step(1); for (const o of G.robots) if (![J, Y, Z].includes(o) && o.wkey && o.state === 'glitched') o.pos.x += 5000; m.health = m.maxHealth;
+        worst = Math.max(worst, -wallGap(t, J)); if (W.inTower(J.pos.x, J.pos.z, 0)) inT++; if (J.eased?.size) eased = true;
+      }
+      rows.push({ ov, a0, worst: +worst.toFixed(3), inT, eased, loaded: !!real(P.key) });
+      for (const q of [J, Y, Z]) { q.hop = null; q.pos.x += 5000; }
+    }
+    return { key: P.key, rows }; })()`);
+  {
+    const good = (q) => q.loaded && q.eased && q.worst <= 0.01 && q.inT === 0;
+    ok(`#296: a Copier clone coming down onto a downed Minion beside a 16 m tower's back wall, a Charger behind it: never left in a wall circle or the tower (${(r.rows || []).map((q) => q.ov + ' m deep, ' + q.a0 + ' m along: ' + q.worst + ' m in at most').join('; ')})`,
+      !r.none && r.rows.length === 6 && r.rows.every(good), r);
   }
 
   // ---- #244: a Bouncer stopped at a tower's wall doesn't bounce on robots' heads in place. Seen: Chargers under the spot a

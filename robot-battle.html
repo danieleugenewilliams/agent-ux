@@ -12611,10 +12611,14 @@ function separate(dt = 1 / 60) {
     A.pos.x -= dx / d * o * sa; A.pos.z -= dz / d * o * sa; B.pos.x += dx / d * o * sb; B.pos.z += dz / d * o * sb;
     A.pos.y = groundH(A.pos.x, A.pos.z) + rise(A); B.pos.y = groundH(B.pos.x, B.pos.z) + rise(B);
   }
+  // #296: a robot a jump is coming down on (or landed in: eased) is held off rocks and props too, as off a tower's walls,
+  // so the jumper takes the rest itself (below): a Hopper 2 jump onto a downed Charger with a rock just behind it pushed it
+  // up to 1.15 m into the rock. (Away from a tower, a plain walk still leaves it where mechTick and the push put it)
+  const held = new Set(ease.map((e) => e[1]));
   if (was) bodies.forEach(([B, rb], i) => {
     if (!B.type) return;
     const px = B.pos.x, pz = B.pos.z, t = World.inTower(px, pz, 0);
-    if (!World.keepOut(B, was[i][0], was[i][1])) { offWalls(B, rb); return; }
+    if (!World.keepOut(B, was[i][0], was[i][1])) { offWalls(B, rb, held.has(B)); return; }
     // #259: put back, it gives way sideways along the doorstep instead (its push in turned along the door face), so a mech
     // driving straight in at a robot dead centre on the doorstep slides past it: the push there had nothing sideways in it,
     // the robot was put back every tick and the mech never got in. Away from whatever pushed it, else away from the
@@ -12631,7 +12635,7 @@ function separate(dt = 1 / 60) {
       for (const f of [1, 0.5, 0.25]) if (giveWay(bodies, i, k * f, t)) break;
     }
     B.pos.y += rise(B);
-  });
+  }); else for (const [B, rb] of bodies) if (B.type && held.has(B)) offWalls(B, rb, true);
   // #280 (#288's second review): an eased pair still further in than its push left it (the other was pushed back into it
   // by a third body, or put back off a tower's walls: a downed robot with another just behind it gave way ~0.08 m a tick
   // and the mech stood up to 3 m inside it for over a second): the jumper takes the rest itself, at most SEP_EASE·dt a
@@ -12640,7 +12644,17 @@ function separate(dt = 1 / 60) {
   for (const [J, Y, min, T, w] of ease) {
     const dx = J.pos.x - Y.pos.x, dz = J.pos.z - Y.pos.z, d = Math.hypot(dx, dz);
     let o = min - d; const c = Math.min(o - T, SEP_EASE * dt - (took.get(J) || 0));
-    if (w > 1e-3 && d > 1e-3 && c > 1e-9) { J.pos.x += dx / d * c; J.pos.z += dz / d * c; J.pos.y = groundH(J.pos.x, J.pos.z) + rise(J); took.set(J, (took.get(J) || 0) + c); o -= c; }
+    if (w > 1e-3 && d > 1e-3 && c > 1e-9) {
+      const x0 = J.pos.x, z0 = J.pos.z;
+      J.pos.x += dx / d * c; J.pos.z += dz / d * c; J.pos.y = groundH(J.pos.x, J.pos.z) + rise(J); took.set(J, (took.get(J) || 0) + c); o -= c;
+      // #296: a jumping robot (a Copier clone) is put back off a tower's walls and rocks after this move too, and never
+      // moved in through a door (this pass runs after keepOut and offWalls)
+      if (J.type && !J.net) {
+        offWalls(J, J.spec.radius, true);
+        if (Game.world && World.inTower(J.pos.x, J.pos.z, 0) && !World.inTower(x0, z0, 0)) { J.pos.x = x0; J.pos.z = z0; J.pos.y = groundH(x0, z0) + rise(J); }
+        o = min - Math.hypot(J.pos.x - Y.pos.x, J.pos.z - Y.pos.z);
+      }
+    }
     if (J.eased?.has(Y)) J.eased.set(Y, Math.max(0, o));
   }
 }
@@ -12672,9 +12686,11 @@ function giveWay(bodies, i, k, t) {
 }
 // #283 (Daniel's pick B): a robot of radius rb stepping from (x0, z0) to (x, z) along tower t's door face: where it ends,
 // sliding round the outside of a wall circle it would go into (round its curve as far as the step was long, the way away
-// from the tower) instead of stopping, then out of any other wall circle straight away from its middle; null if it can't
+// from the tower) instead of stopping, then out of any other wall circle straight away from its middle; null if it can't.
+// #296: a rock or a prop's circle the same as a wall circle (a test rock 1.5 m beside a door corner had downed robots
+// slid 0.14 to 0.37 m into it, back and forth)
 function rollWalls(x0, z0, x, z, rb, t) {
-  const L = Math.hypot(x - x0, z - z0), near = obstacles.filter((o) => o.wall && Math.hypot(o.x - x0, o.z - z0) < o.r + rb + L + 2);
+  const L = Math.hypot(x - x0, z - z0), near = obstacles.filter((o) => Math.hypot(o.x - x0, o.z - z0) < o.r + rb + L + 2);
   for (const o of near) {
     const min = o.r + rb;
     if (Math.hypot(x - o.x, z - o.z) >= min - 1e-9) continue;
@@ -12708,18 +12724,18 @@ const hopOver = (a, b) => { const J = a.hop; if (!(J?.y > 0)) return false; retu
 // #259 (#278's review): a world robot the pushing apart left in a tower's wall circle is moved straight out of it, unless
 // that puts it in a tower. A mech sliding past robots on a doorstep shoved a downed one aside into the doorway's corner circle
 // (0.13 to 0.16 m in), and a downed robot has no walk to take it back out. (Not a two-player peer's robot: its host moves
-// it; nor a flier)
-function offWalls(B, rb) {
-  if (B.net || ROBOT_TYPES[B.type].flies || !World.inTower(B.pos.x, B.pos.z, -(WORLD.inside.wallR + rb))) return;   // (near a tower's walls only)
+// it; nor a flier). #296: out of rocks' and props' circles there too (wedged between a rock and a door's corner circle it
+// was put back into the rock), as mechTick moves a robot out of them; and with `rocks`, anywhere (the meadow included)
+function offWalls(B, rb, rocks = false) {
+  if (B.net || ROBOT_TYPES[B.type].flies || !rocks && !World.inTower(B.pos.x, B.pos.z, -(WORLD.inside.wallR + rb))) return;   // (near a tower's walls only)
   const x0 = B.pos.x, z0 = B.pos.z;
   for (let pass = 0; pass < 2; pass++) for (const o of obstacles) {
-    if (!o.wall) continue;
     const dx = B.pos.x - o.x, dz = B.pos.z - o.z, d = Math.hypot(dx, dz), min = o.r + rb;
     if (d < min && d > 1e-6) { B.pos.x = o.x + dx / d * min; B.pos.z = o.z + dz / d * min; }
   }
   if (B.pos.x === x0 && B.pos.z === z0) return;
-  if (World.inTower(B.pos.x, B.pos.z, 0)) { B.pos.x = x0; B.pos.z = z0; return; }
-  B.pos.y = groundH(B.pos.x, B.pos.z) + (B.lift || 0);
+  if (Game.world && World.inTower(B.pos.x, B.pos.z, 0)) { B.pos.x = x0; B.pos.z = z0; return; }
+  B.pos.y = groundH(B.pos.x, B.pos.z) + rise(B);   // (#296: a jumping clone keeps its height)
 }
 
 // ===========================================================================
