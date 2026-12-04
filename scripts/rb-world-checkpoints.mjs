@@ -467,6 +467,77 @@ async function runLogic(C) {
     const dr = r.dropped || [];
     ok(`72 robots dropped 5 to 11 m in round 3 posts (charger, sniper, bouncer, ninja) all walk out within 20 s (the slowest after ${Math.max(...dr.map((x) => x.outAt ?? 99))} s)`, dr.length === 72 && dr.every(good), bad(dr));
   }
+  // ---- #271 (third review): with no way out clear at all, a robot isn't held on one spot. A Ninja or a Minion inside the
+  // tower whose corner reaches into post 4,4's zone (every bearing from there ends in the tower or hits its wall: it
+  // leaned on the wall for good) goes out by the tower's door; a Knight shoved in among the rocks at post 1,1 from 16
+  // bearings (all 12 bearings blocked: it steered at the clearest spot alone, for good) tries each way in turn. Each must
+  // be out within 20 s, having walked, and not put back on most of the frames watched
+  r = await C.ev(String.raw`(() => { ${H} calm(); const out = { safe: SAFE };
+    const full = () => { m0().health = m0().maxHealth; };
+    const park = () => { for (const m of G.squad) { m.pos.x = m0().pos.x + 300; m.pos.z = m0().pos.z + 300; } };
+    const dist = (q, P) => Math.round(Math.hypot(q.pos.x - P.x, q.pos.z - P.z) * 10) / 10;
+    const gone = (q) => { if (G.robots.includes(q)) R.damage(q.id, 1e6, 'gun'); q.pos.x += 9000; };
+    const mk = (type, x, z) => { const s = [].concat(R.spawn(type, x, z))[0]; const q = G.robots.find((r) => r.id === s.id); q.pos.x = x; q.pos.z = z; q.pos.y = W.h(x, z); return q; };
+    const away = (P) => { full(); if (Math.hypot(m0().pos.x - P.x, m0().pos.z - P.z) < 100) R.teleport(0, P.x + 110, P.z); };
+    const watch = (q, P, secs) => { let walk = 0, px = q.pos.x, pz = q.pos.z, k0 = q.cpKept || 0, outAt = null, n = 0;
+      for (let i = 1; i <= secs * 4 && (outAt == null || i / 4 < outAt + 5); i++) { calm(); away(P); park(); R.step(15); n = i; walk += Math.hypot(q.pos.x - px, q.pos.z - pz); px = q.pos.x; pz = q.pos.z;
+        if (outAt == null && dist(q, P) >= SAFE - 0.5) outAt = i / 4; }
+      return { type: q.type, end: dist(q, P), walk: Math.round(walk * 10) / 10, kept: (q.cpKept || 0) - k0, frames: n * 15, outAt, at: [Math.round(q.pos.x * 100) / 100, Math.round(q.pos.z * 100) / 100] }; };
+    const post = (key) => { const [cx, cz] = key.split(',').map(Number); R.worldGo((cx + 0.5) * C + 110, (cz + 0.5) * C); calm(); R.step(2); return cps().find((c) => c.key === key) || null; };
+    // in the tower: the spots inside it (clear of its walls by the robot's radius and a metre) and inside the zone, 5 spread out
+    out.tower = []; out.towers = [];
+    { const P = post('4,4');
+      if (P) {
+        const ts = new Set();
+        for (let x = -SAFE; x <= SAFE; x += 1) for (let z = -SAFE; z <= SAFE; z += 1) { if (Math.hypot(x, z) >= SAFE) continue; const t = W.inTower(P.x + x, P.z + z, 0); if (t) ts.add(t); }
+        out.towers = [...ts].map((t) => ({ x: t.x, z: t.z, w: t.w }));
+        for (const type of ['ninja', 'minion']) {
+          const rad = R.ROBOT_TYPES[type]?.spec?.radius ?? 1.5, spots = [];
+          for (const t of ts) for (let x = -t.w / 2; x <= t.w / 2; x += 0.5) for (let z = -t.w / 2; z <= t.w / 2; z += 0.5) {
+            const X = t.x + x, Z = t.z + z, D = Math.hypot(X - P.x, Z - P.z);
+            if (D < SAFE - 1 && D > 3 && W.inTower(X, Z, rad + 1) === t && !R.obstacles.some((o) => Math.hypot(o.x - X, o.z - Z) < o.r + rad + 0.3)) spots.push({ X, Z, D });
+          }
+          spots.sort((a, b) => a.D - b.D);
+          for (let j = 0; j < Math.min(5, spots.length); j++) {
+            const sp = spots[Math.floor(j * (spots.length - 1) / Math.max(1, Math.min(5, spots.length) - 1))];
+            const q = mk(type, sp.X, sp.Z); if (!W.inTower(q.pos.x, q.pos.z, 0)) { gone(q); continue; }
+            q.legHeading = Math.atan2(-(P.x - q.pos.x), -(P.z - q.pos.z));
+            out.tower.push({ key: '4,4', d0: dist(q, P), ...watch(q, P, 20) }); gone(q);
+          }
+        }
+      } }
+    // the Knight shoved in at post 1,1 from 16 bearings: player 1 driven at it (W held, facing the post) for 8 s, then off
+    out.knight = [];
+    { const P = post('1,1');
+      for (let j = 0; P && j < 16; j++) {
+        const a = j * Math.PI / 8, ux = Math.cos(a), uz = Math.sin(a); R.teleport(0, P.x + ux * 140, P.z + uz * 140); R.step(2);
+        const q = mk('knight', P.x + ux * (SAFE + 1), P.z + uz * (SAFE + 1)); const rad = q.spec.radius; q.pos.x = P.x + ux * (SAFE + rad); q.pos.z = P.z + uz * (SAFE + rad); q.home = { x: P.x + ux * 60, z: P.z + uz * 60 };
+        const s0 = SAFE + rad + MR + rad + 1; R.teleport(0, P.x + ux * s0, P.z + uz * s0); let min = 99;
+        R.hold('KeyW', true);
+        for (let i = 0; i < 480; i++) { const m = m0(); m.legHeading = Math.atan2(-(P.x - m.pos.x), -(P.z - m.pos.z)); full(); park(); R.step(1); min = Math.min(min, dist(q, P)); }
+        R.hold('KeyW', false); const d0 = dist(q, P); R.teleport(0, P.x + 110, P.z); R.step(1);
+        out.knight.push({ key: '1,1', a: Math.round(a * 100) / 100, min, d0, ...watch(q, P, 20) }); gone(q);
+      } }
+    // no way out clear at all (every line blocked, as among the rocks round post 1,1 or behind a tower's wall): the ways a
+    // Knight in the zone is given one after another (cpWay, each time the last got it no nearer) aren't one spot over and
+    // over (it took the clearest one alone, every time, and leaned on it for good)
+    out.walled = null;
+    { const P = post('1,1');
+      if (P) { R.teleport(0, P.x + 110, P.z); R.step(1); const q = mk('knight', P.x - 4, P.z + 6), c = W.cpIn(q.pos.x, q.pos.z), room = W.cpRoom, seen = new Set();
+        W.cpRoom = function (px, pz, x, z, Rr) { return room.call(this, px, pz, x, z, Rr) - 1000; };
+        try { let o = W.cpWay(q, c, 0); for (let i = 0; i < 12; i++) { seen.add(Math.round(o.x) + ',' + Math.round(o.z)); o = W.cpWay(q, c, o.k + 1); } } finally { W.cpRoom = room; }
+        out.walled = { ways: seen.size, in: !!c }; gone(q); } }
+    return out; })()`);
+  {
+    const good = (x) => x.outAt != null && x.outAt <= 20 && x.walk > 0.5 && x.kept < x.frames / 2;
+    const bad = (l) => l.filter((x) => !good(x)).map((x) => ({ key: x.key, type: x.type, d: x.d0, a: x.a, end: x.end, walk: x.walk, kept: x.kept, at: x.at }));
+    const tw = r.tower || [];
+    ok(`a Ninja or Minion inside the tower whose corner reaches into post 4,4's zone (${tw.length} spots, ${tw.map((x) => x.d0)} m from the post) walks out within 20 s (out after ${tw.map((x) => x.outAt)} s)`, tw.length >= 4 && tw.every(good), { towers: r.towers, bad: bad(tw) });
+    const kn = r.knight || [], knIn = kn.filter((x) => x.d0 < r.safe - 1);
+    ok(`a Knight shoved into the zone at post 1,1 by player 1's mech driven at it from 16 bearings (${knIn.length} pushed in, to ${knIn.map((x) => x.d0)} m) all walk out within 20 s (out after ${kn.map((x) => x.outAt)} s)`, kn.length === 16 && knIn.length >= 2 && kn.every(good), bad(kn));
+    const wl = r.walled;
+    ok(`with no way out of the zone clear at all, a Knight is given each way in turn, not one spot over and over (${r.walled?.ways} different ways in 12 tries)`, r.walled?.in && r.walled.ways >= 6, r.walled);
+  }
   return out;
 }
 

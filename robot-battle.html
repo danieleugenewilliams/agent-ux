@@ -14395,6 +14395,8 @@ const World = {
   // back out.)
   cpKeep(r, x0, z0) {
     if (r.state !== 'glitched' || r.net || Game.squad.includes(r)) return false;
+    // (third review: nor one cpLeave is walking out of a tower's door, on its way there: that way may lie nearer the post)
+    if (r.ai?.cpOut?.door && this.inTower(x0, z0, 0)) return false;
     const c = this.cpIn(r.pos.x, r.pos.z); if (!c) return false;
     const d = Math.hypot(r.pos.x - c.x, r.pos.z - c.z), d0 = Math.min(Math.hypot(x0 - c.x, z0 - c.z), WORLD.checkpoints.safe);
     if (d >= d0 - 1e-6) return false;
@@ -14438,10 +14440,16 @@ const World = {
   cpLeave(r) {
     if (r.state !== 'glitched' || r.net || Game.squad.includes(r) || r.air || !r.ai) return false;
     const ai = r.ai, c = this.cpIn(r.pos.x, r.pos.z, -1e-3);
-    if (!c) { if (ai.cpOut) { ai.cpOut = null; ai.wp = null; } return false; }   // (out: its brain picks where to go next)
+    if (!c) { if (ai.cpOut) { ai.cpOut = null; ai.wp = null; } ai.cpNoDoor = false; return false; }   // (out: its brain picks where to go next)
+    // (third review: one in a tower whose corner reaches into the zone heads out of the tower's door first, as leave() does;
+    // every bearing from in there ends in the tower or hits its wall, so it leaned on the wall for good. Once out of the
+    // tower, if it's still in the zone, it walks out of that as below. Getting no nearer the door's way as below (something
+    // in the doorway), it takes the ways out of the zone in turn instead, till it's out of the zone)
+    const out = !ai.cpNoDoor && this.inTower(r.pos.x, r.pos.z, 0) && this.wayOut(r.pos.x, r.pos.z, r.spec.radius);
     let o = ai.cpOut;
-    if (o && o.c !== c) o = null;
-    if (o) { const g = Math.hypot(o.x - r.pos.x, o.z - r.pos.z); o.t -= 0.05; if (g < o.best - 0.5) { o.best = g; o.t = 1.5; } else if (o.t <= 0) o = this.cpWay(r, c, o.k + 1); }
+    if (out) { if (!o?.door || o.c !== c || Math.hypot(o.x - out.x, o.z - out.z) > 0.1) o = { c, k: -1, x: out.x, z: out.z, best: Math.hypot(out.x - r.pos.x, out.z - r.pos.z), t: 2.5, door: true }; }
+    else if (o && (o.c !== c || o.door)) o = null;
+    if (o) { const g = Math.hypot(o.x - r.pos.x, o.z - r.pos.z); o.t -= 0.05; if (g < o.best - 0.5) { o.best = g; o.t = 1.5; } else if (o.t <= 0) { if (o.door) ai.cpNoDoor = true; o = this.cpWay(r, c, o.k + 1); } }
     if (!o) o = this.cpWay(r, c, 0);
     ai.cpOut = o; ai.wp = null; if (ai.aimT) ai.aimT = 0;
     const dx = o.x - r.pos.x, dz = o.z - r.pos.z, err = wrapAngle(Math.atan2(-dx, -dz) - r.legHeading);
@@ -14458,17 +14466,20 @@ const World = {
     const S = WORLD.checkpoints.safe + 3, R = r.spec.radius + 0.5, px = r.pos.x, pz = r.pos.z;
     let ux = px - c.x, uz = pz - c.z; const u = Math.hypot(ux, uz);
     if (u < 1e-3) { ux = -Math.sin(r.legHeading); uz = -Math.cos(r.legHeading); } else { ux /= u; uz /= u; }
-    const ways = [], back = []; let most = null;
+    const ways = [], back = [], all = [];
     for (let i = 0; i < 12; i++) {
       const a = (i % 2 ? 1 : -1) * Math.ceil(i / 2) * Math.PI / 6, ca = Math.cos(a), sa = Math.sin(a), wx = ux * ca - uz * sa, wz = ux * sa + uz * ca;
       // (the spot S m out from the post along that bearing's line from the robot)
       const b = (px - c.x) * wx + (pz - c.z) * wz, q = (px - c.x) ** 2 + (pz - c.z) ** 2, t = -b + Math.sqrt(Math.max(0, b * b - q + S * S));
       const x = px + wx * t, z = pz + wz * t, g = this.cpRoom(px, pz, x, z, R);
-      if (g >= 0) (i < 7 ? ways : back).push({ x, z }); if (!most || g > most.g) most = { x, z, g };
+      if (g >= 0) (i < 7 ? ways : back).push({ x, z }); all.push({ x, z, g });
     }
     // (a bearing more than 90 degrees off straight out takes it nearer the post: cpKeep keeps only its sideways part, so it
-    // slides round the zone; only when nothing outwards is clear. None clear at all: the clearest)
-    const W = ways.length ? ways : back.length ? back : [most], k = from % W.length, w = W[k];
+    // slides round the zone; only when nothing outwards is clear. None clear at all: every bearing in turn, the clearest
+    // first (third review: it took the clearest one alone, every time, and a Knight among rocks, or a robot behind a
+    // tower's wall, leaned on the same spot for good))
+    all.sort((a, b) => b.g - a.g);
+    const W = ways.length ? ways : back.length ? back : all, k = from % W.length, w = W[k];
     return { c, k, x: w.x, z: w.z, best: Math.hypot(w.x - px, w.z - pz), t: 2.5 };
   },
   // #271 (second review): how clear the line from (px, pz) to (x, z) is for a body R m round: under 0 when it comes within R
