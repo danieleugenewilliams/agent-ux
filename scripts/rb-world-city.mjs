@@ -60,9 +60,11 @@
 //              tower right ahead, is outside every tower;
 //            * #233: dropSpot's last fallback, every try round the player failed and the player inside a 12 m tower off its
 //              door's line, is outside every tower; and so it is, 4 m clear, for a player inside any loaded tower;
-//            * #296: with a test rock out from each corner of a 12 m tower's doorway, the #283 (B) doorstep crowds never
-//              pushed into it; a Copier clone coming down onto a downed robot by a 16 m tower's back wall (a second robot
-//              behind that one) never left in a wall circle or the tower;
+//            * #296: with a test rock out from each corner of a 12, 16 or 20 m tower's doorway, the #283 (B) doorstep
+//              crowds (three or four Bouncers; at 12 m four only with the rock further out) never pushed into it and player
+//              1 in within 6 s; a Copier clone
+//              coming down onto a downed robot by a 16 m tower's back wall (a second robot behind that one) never left in a
+//              wall circle or the tower;
 //            * the storage keys the same, nothing new in the record;
 //            * #283 (on a fresh page, after the saves check): a downed Charger, Copier clone, Knight, Satellite or drone 0.6 m
 //              out on a 12, 16 or 20 m tower's doorstep (dead centre and 1.5 m off), player 1 driving straight in on held
@@ -604,21 +606,25 @@ async function runLogic(C) {
   // tower's wall circles, so with a test rock beside a door corner (none of today's maps has a prop within ~6 m of a
   // doorstep) downed robots slid along the door face were pushed 0.14 to 0.37 m into it, back and forth. A 1 m test rock
   // out from each corner of a 12 m tower's doorway (`ra` m across past the corner's wall circle, `rb` m out from the door's
-  // line: 0 and 2.5, 0.4 m clear of the circle; 1 and 3), and the #283 (B) crowds (three downed Bouncers 2.2 or 3 m apart,
-  // player 1 straight or 25 degrees either side, the drive held for up to 10 s): no Bouncer ever more than 0.05 m into a
-  // rock after a tick (mechTick moves a robot out of one at the start of each tick; this is what separate() leaves), none
-  // inside the tower or into a wall circle. (Main: 0.37 to 0.89 m in, for 13 to 28 ticks)
-  r = await C.ev(String.raw`(() => { ${H} ${WALLGAP} let P = null;
-    for (let k = 0; k < 30 && !P; k++) { if (!goCity(k)) break; const t = R.worldTowers().find((q) => q.w === 12); if (t) P = { k, key: t.key }; }
-    if (!P) return { none: true };
+  // line: 0 and 2.5, 0.4 m clear of the circle; 1 and 3), and the #283 (B) crowds (three or four downed Bouncers 2.2 or 3 m
+  // apart, player 1 straight or 25 degrees either side, the drive held for up to 10 s): no Bouncer ever more than 0.05 m
+  // into a rock after a tick (mechTick moves a robot out of one at the start of each tick; this is what separate() leaves),
+  // none inside the tower or into a wall circle, and player 1 in within 6 s as #283 (B) asks. (Main: 0.37 to 0.89 m in,
+  // for 13 to 28 ticks.) Four Bouncers 2.2 m apart at 16 and 20 m towers too (#303's first review: up to 0.11 m into a
+  // rock). At 12 m, four Bouncers only with the rock at 1, 3: at 0, 2.5 they keep player 1 out (#303's first review), which
+  // waits on Daniel's pick in #296
+  r = await C.ev(String.raw`(() => { ${H} ${WALLGAP} const P = {};
+    for (let k = 0; k < 30 && !(P[12] && P[16] && P[20]); k++) { if (!goCity(k)) break; for (const w of [12, 16, 20]) { const t = !P[w] && R.worldTowers().find((q) => q.w === w); if (t) P[w] = { k, key: t.key }; } }
+    if (!P[12] || !P[16] || !P[20]) return { none: true };
     const rnd = Math.random; let sd = 2296; Math.random = () => ((sd = (sd * 16807) % 2147483647) / 2147483647); const rocks = [];
+    const cases = []; for (const n of [3, 4]) for (const gap of [2.2, 3]) for (const rk of n === 3 ? [[0, 2.5], [1, 3]] : [[1, 3]]) cases.push([12, n, gap, rk]); for (const w of [16, 20]) for (const rk of [[0, 2.5], [1, 3]]) cases.push([w, 4, 2.2, rk]);
     try { const rows = [];
-      for (const [ra, rb] of [[0, 2.5], [1, 3]]) for (const gap of [2.2, 3]) for (const ang of [0, 25, -25]) {
-        goCity(P.k); calm(); R.step(2); const t = tw(P.key), h = t.w / 2, D = t.door.width, nx = t.door.nx, nz = t.door.nz, at = (a, b) => ({ x: t.x - nz * a + nx * b, z: t.z + nx * a + nz * b }), m = m0();
+      for (const [w, n, gap, [ra, rb]] of cases) for (const ang of [0, 25, -25]) {
+        goCity(P[w].k); calm(); R.step(2); const t = tw(P[w].key), h = t.w / 2, D = t.door.width, nx = t.door.nx, nz = t.door.nz, at = (a, b) => ({ x: t.x - nz * a + nx * b, z: t.z + nx * a + nz * b }), m = m0();
         for (const s of [1, -1]) { const p = at(s * (D / 2 + WI.wallR + ra), h + rb), o = { x: p.x, z: p.z, r: 1, h: 3, kind: 'rock', prop: null }; rocks.push(o); R.obstacles.push(o); }
         const A = ang * Math.PI / 180, me = at(12 * Math.sin(A), h + 12 * Math.cos(A)), dc = at(0, h), fd = Math.hypot(dc.x - me.x, dc.z - me.z);
         ready(); pose(me.x, me.z, (dc.x - me.x) / fd, (dc.z - me.z) / fd); R.step(2);
-        const qs = [-gap, 0, gap].map((a) => { const p = at(a, h + 0.6), s = R.spawn('bouncer', p.x + 30, p.z + 30), q = G.robots.find((o) => o.id === s.id);
+        const qs = Array.from({ length: n }, (_, j) => (j - (n - 1) / 2) * gap).map((a) => { const p = at(a, h + 0.6), s = R.spawn('bouncer', p.x + 30, p.z + 30), q = G.robots.find((o) => o.id === s.id);
           q.pos.x = p.x; q.pos.z = p.z; q.pos.y = W.h(p.x, p.z); q.speed = 0; q.legHeading = q.torsoYaw = Math.atan2(-nx, -nz); q.ai.alert = 0;
           R.damage(q.id, 1e6); q.downT = 60; return q; });
         let rockQ = 0, rockN = 0, qIn = 0, wallQ = Infinity, inAt = null;
@@ -630,16 +636,16 @@ async function runLogic(C) {
           const pm = loc(t, m.pos.x, m.pos.z); if (W.inTower(m.pos.x, m.pos.z, 0)?.key === t.key && pm.b < h - 4) inAt = +((i + 1) / 60).toFixed(2);
         }
         R.hold('KeyW', false);
-        rows.push({ ra, rb, gap, ang, rockQ: +rockQ.toFixed(3), rockN, qIn, wallQ: +wallQ.toFixed(2), inAt, loaded: !!real(P.key) });
+        rows.push({ w, n, ra, rb, gap, ang, rockQ: +rockQ.toFixed(3), rockN, qIn, wallQ: +wallQ.toFixed(2), inAt, loaded: !!real(P[w].key) });
         for (const o of rocks.splice(0)) { const j = R.obstacles.indexOf(o); if (j >= 0) R.obstacles.splice(j, 1); }
         for (const q of qs) { q.air = null; q.pos.x += 5000; }
       }
-      return { key: P.key, rows };
+      return { keys: [P[12].key, P[16].key, P[20].key], rows };
     } finally { Math.random = rnd; R.hold('KeyW', false); for (const o of rocks) { const j = R.obstacles.indexOf(o); if (j >= 0) R.obstacles.splice(j, 1); } } })()`);
   {
-    const good = (q) => q.loaded && q.rockQ <= 0.05 && q.qIn === 0 && q.wallQ >= -0.01;
-    ok(`#296: a test rock beside each corner of a 12 m tower's doorway: the #283 (B) doorstep crowds never pushed into it (${(r.rows || []).map((q) => 'rock ' + q.ra + ',' + q.rb + ', ' + q.gap + ' m ' + (q.ang ? q.ang + ' deg' : 'straight') + ': ' + q.rockQ + ' m in, ' + (q.inAt == null ? 'out after 10 s' : 'in at ' + q.inAt + ' s')).join('; ')}), none inside or into a wall circle`,
-      !r.none && r.rows.length === 12 && r.rows.every(good), r);
+    const good = (q) => q.loaded && q.rockQ <= 0.05 && q.qIn === 0 && q.wallQ >= -0.01 && q.inAt != null && q.inAt <= 6;
+    ok(`#296: a test rock beside each corner of a tower's doorway: the #283 (B) doorstep crowds never pushed into it, none inside or into a wall circle, player 1 in within 6 s (${(r.rows || []).map((q) => q.w + ' m, ' + q.n + ' Bouncers ' + q.gap + ' m apart, rock ' + q.ra + ',' + q.rb + ', ' + (q.ang ? q.ang + ' deg' : 'straight') + ': ' + q.rockQ + ' m in, ' + (q.inAt == null ? 'out after 10 s' : 'in at ' + q.inAt + ' s')).join('; ')})`,
+      !r.none && r.rows.length === 30 && r.rows.every(good), (r.rows || []).filter((q) => !good(q)).length ? { keys: r.keys, bad: r.rows.filter((q) => !good(q)) } : r);
   }
 
   // ---- #296 (#288's review): a jumping Copier clone isn't left in a tower's walls. separate()'s last pass (#280: the

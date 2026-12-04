@@ -12613,12 +12613,13 @@ function separate(dt = 1 / 60) {
   }
   // #296: a robot a jump is coming down on (or landed in: eased) is held off rocks and props too, as off a tower's walls,
   // so the jumper takes the rest itself (below): a Hopper 2 jump onto a downed Charger with a rock just behind it pushed it
-  // up to 1.15 m into the rock. (Away from a tower, a plain walk still leaves it where mechTick and the push put it)
+  // up to 1.15 m into the rock. A downed robot is held off them too, anywhere in the world (#303's first review: it has no
+  // walk to take it back out, so a mech's push on a doorstep crowd left it 0.1 to 0.16 m into a rock beside the door)
   const held = new Set(ease.map((e) => e[1]));
   if (was) bodies.forEach(([B, rb], i) => {
     if (!B.type) return;
     const px = B.pos.x, pz = B.pos.z, t = World.inTower(px, pz, 0);
-    if (!World.keepOut(B, was[i][0], was[i][1])) { offWalls(B, rb, held.has(B)); return; }
+    if (!World.keepOut(B, was[i][0], was[i][1])) { offWalls(B, rb, held.has(B) || B.state === 'down'); return; }
     // #259: put back, it gives way sideways along the doorstep instead (its push in turned along the door face), so a mech
     // driving straight in at a robot dead centre on the doorstep slides past it: the push there had nothing sideways in it,
     // the robot was put back every tick and the mech never got in. Away from whatever pushed it, else away from the
