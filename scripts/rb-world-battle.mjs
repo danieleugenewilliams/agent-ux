@@ -141,10 +141,12 @@ const INJECT = `(() => {
 })();`;
 
 const shared = new Set();
+// (#301's review) Under load both pages were seen going document.hidden, each then saw its friend paused and Battle
+// stopped. Chrome's backgrounding of occluded windows is turned off too, as ww-two does
 function launch() {
   const prof = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-world-battle-'));
   const chrome = spawn(chromeBin, ['--headless=new', '--mute-audio', '--remote-debugging-port=0', '--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--no-first-run', '--no-default-browser-check',
-    '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--allow-file-access-from-files', '--window-size=1280,800', '--user-data-dir=' + prof, 'about:blank'], { stdio: 'ignore' });
+    '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--allow-file-access-from-files', '--window-size=1280,800', '--user-data-dir=' + prof, 'about:blank'], { stdio: 'ignore' });
   chrome.on('error', () => {});
   const S = { chrome, prof, exited: false, ws: null, cleaned: false };
   chrome.on('exit', () => { S.exited = true; });
