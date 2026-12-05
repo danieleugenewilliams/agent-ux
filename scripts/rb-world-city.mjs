@@ -91,6 +91,10 @@
 //              in their slots, player 1 turning on the spot by 0.5 to 3 rad either way: each mate idle after 15 s, no
 //              throttle flip in the last 7; once player 1 walks on 2 m (or, for a mate parked off its slot, turns on
 //              0.6 rad), back in its slot within 20 s.
+//            * #304: player 1 standing 0 or 3 m out from a 12 or 20 m tower's door facing it (a lone Ninja in slot 0 or 1; a
+//              Ninja, Charger and Bouncer), then turning round and walking out, stopping 4, 8 and 11 m out (15 s each): once
+//              player 1 has walked 1.5 m since turning, no mate is held more than 6 m off its slot, and none rocks at the 8 or
+//              11 m stop (no throttle flip in a stop's last 7 s).
 //   touch  - at 844 x 390 with touch: a world run, player 1 inside a tower: at most 4 touch buttons, no sideways scroll.
 //
 // Usage:
@@ -1418,6 +1422,68 @@ async function runLogic(C) {
         ok(`#270: ${set === 'C' ? 'a fixed Charger' : set === 'B' ? 'a fixed Bouncer in slot 0' : 'a fixed Bouncer in slot 0 and a Charger in slot 1'}, player 1 walking out of a ${W0} m tower's door and stopping ${gap} m out facing ${face === 'toward' ? 'the tower' : face}, ${rs.length > 1 ? 'each settles' : 'settles'} within 12 s (${rs.map((q) => q.idleAt ?? 'never').join('/')}) and stays settled, throttle flips at most 4 in 20 s (${rs.map((q) => q.flips).join('/')}); once player 1 walks on, back in ${rs.length > 1 ? 'their slots' : 'its slot'} within 10 s (${x?.backAt ?? 'never'})`,
           !r.none && !r.notMate && rs.length === def.length && rs.every(good) && x.backAt != null, { none: r.none, notMate: r.notMate, key: r.key, x });
       }
+    }
+  }
+  // ---- #304 (PR #294's last review): player 1 stands gap m out from a tower's door facing the tower, the mates in their
+  // slots (standing there `st` s), then turns to face away and walks out (5.5 m/s), stopping 4, 8 and 11 m out from the
+  // door, 15 s each. A Ninja rocked at the 8 m stop (still by the tower) and was held there 11-15 m off its slot, alone and
+  // with a Charger and a Bouncer, though player 1 had walked on well past 1.5 m since turning round. Decision (a) only
+  // accepts a mate parked off its slot until player 1 moves 1.5 m after turning round: from then on, no mate is held more
+  // than 6 m off its slot, and at the 8 and 11 m stops no mate rocks (no throttle flip in the stop's last 7 s). The lone
+  // Ninja is in slot 1 on the second 12 m tower that fits (the one place a lone Ninja was held there in a sweep of four
+  // towers and three slots), and in slot 0 on the first; `ti` picks the tower
+  {
+    const CASES = [[12, 'N', 3, 1, 1, 15], [12, 'N', 3, 0, 0, 15], [12, 'NCB', 3, 0, 0, 15], [12, 'NCB', 0, 0, 0, 3], [20, 'NCB', 0, 0, 0, 15], [20, 'NCB', 3, 0, 0, 15]];
+    for (const [W0, set, gap, ti, slot, st] of CASES) {
+      const def = { N: [['ninja', slot]], NCB: [['ninja', 0], ['charger', 1], ['bouncer', 2]] }[set];
+      await C.ev(`localStorage.clear()`); await C.open(1280, 800, false);
+      await C.ev(String.raw`(() => { ${H} R.player('tester'); R.world(true); R.start(0); R.manual(true); R.step(2); return true; })()`);
+      r = await C.ev(String.raw`(() => { ${H} ${SOLVE}
+        const DEF = ${JSON.stringify(def)}, GAP = ${gap}; let P = null, nth = 0;
+        const fits = (t) => { const h = t.w / 2, nx = t.door.nx, nz = t.door.nz, ax = -nz, az = nx, sp = [];
+          for (let b = 2; b <= 30; b += 4) for (const a of [-12, -6, 0, 6, 12]) sp.push([a, b]);
+          return sp.every(([a, b]) => !W.inTower(t.x + ax * a + nx * (h + b), t.z + az * a + nz * (h + b), -2)); };
+        for (let k = 0; k < 40 && !P; k++) { if (!goCity(k)) break; for (const t of R.worldTowers().filter((q) => q.w === ${W0})) if (!P && fits(t) && nth++ === ${ti}) P = { k, key: t.key }; }
+        if (!P) return { none: true };
+        const rnd = Math.random; let sd = 304; Math.random = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
+        try {
+          for (const o of [...G.squad]) R.sendHome(o.id); R.step(2);
+          goCity(P.k); calm(); R.step(2); const t = tw(P.key), h = t.w / 2, nx = t.door.nx, nz = t.door.nz, ax = -nz, az = nx;
+          const at = (a, b) => ({ x: t.x + ax * a + nx * b, z: t.z + az * a + nz * b });
+          const qs = [], why = [];
+          for (const [i, [type]] of DEF.entries()) {
+            const sp = at(-8 + 8 * i, h + 30), s = [].concat(R.spawn(type, sp.x, sp.z))[0], q = G.robots.find((o) => o.id === s.id);
+            R.damage(q.id, 1e6, 'gun'); R.teleport(0, q.pos.x + 2.5, q.pos.z); const c = R.choose(q.id, 'fix', 'Mate'); solve(q.id);
+            if (!G.squad.includes(q)) why.push(type + ': ' + c.why); qs.push(q);
+          }
+          if (why.length) return { notMate: why };
+          R.manual(true); const m = m0();
+          // (a Ninja comes with its minions: every robot not in the squad is sent far off, so no mate goes off to fight)
+          const tick = () => { R.step(1); calm(); for (const o of G.robots) if (!G.squad.includes(o) && Math.hypot(o.pos.x - m.pos.x, o.pos.z - m.pos.z) < 300) o.pos.x += 5000; m.health = m.maxHealth || 100; };
+          const slotAt = (q) => { const hd = m.legHeading, [sx, sb] = [[-6, 7], [6, 7], [0, 12]][q.ai.slot % 3], fx = -Math.sin(hd), fz = -Math.cos(hd), rx = Math.cos(hd), rz = -Math.sin(hd);
+            return { x: m.pos.x + rx * sx - fx * sb, z: m.pos.z + rz * sx - fz * sb }; };
+          const off = (q) => { const s = slotAt(q); return Math.hypot(q.pos.x - s.x, q.pos.z - s.z); };
+          // player 1 gap m out facing the tower, the mates in their slots (out from the tower), standing st s
+          let p = at(0, h + GAP); pose(p.x, p.z, -nx, -nz);
+          for (const [i, q] of qs.entries()) { q.ai.slot = DEF[i][1]; q.ai.hold = null; q.ai.rock = null; const s = slotAt(q);
+            q.pos.x = s.x; q.pos.z = s.z; q.speed = 0; q.legHeading = m.legHeading; q.input.throttle = 0; q.ai.mode = 'idle'; }
+          for (let k = 0; k < 60 * ${st}; k++) tick();
+          // it turns to face away and walks out. Once it has walked 1.5 m since turning, any held mate counts (the worst kept)
+          const b0 = h + GAP, worst = qs.map(() => ({ off: 0, at: null })), stops = [];
+          const look = (b) => { if (b - b0 <= 1.5) return; for (const [i, q] of qs.entries()) if (q.ai.hold && off(q) > worst[i].off) worst[i] = { off: +off(q).toFixed(1), at: +(b - h).toFixed(1) }; };
+          let b = b0; pose(p.x, p.z, nx, nz);
+          for (const to of [4, 8, 11]) {
+            if (h + to > b) { const v = 5.5 / 60; while (b < h + to) { b = Math.min(h + to, b + v); p = at(0, b); pose(p.x, p.z, nx, nz); tick(); look(b); } }
+            const S = qs.map(() => ({ flips: 0, late: 0, last: 0 }));
+            for (let k = 0; k < 60 * 15; k++) { tick(); look(b);
+              for (const [i, q] of qs.entries()) { const s = S[i], th = q.input.throttle, sg = th > 0.05 ? 1 : th < -0.05 ? -1 : 0; if (sg && s.last && sg !== s.last) { s.flips++; if (k >= 60 * 8) s.late++; } if (sg) s.last = sg; } }
+            stops.push({ to, mates: qs.map((q, i) => ({ type: q.type, held: !!q.ai.hold, mode: q.ai.mode, off: +off(q).toFixed(1), flips: S[i].flips, late: S[i].late })) });
+          }
+          return { key: P.key, worst: worst.map((w, i) => ({ type: qs[i].type, ...w })), stops, lost: qs.some((q) => !G.squad.includes(q)) };
+        } finally { Math.random = rnd; } })()`);
+      const far = (r.worst || []).filter((w) => w.off > 6), rock = (r.stops || []).slice(1).flatMap((x) => x.mates.filter((q) => q.late > 0).map((q) => q.type + ' at ' + x.to + ' m (' + q.late + ' late flips)'));
+      ok(`#304: ${set === 'N' ? 'a lone Ninja in slot ' + slot : 'a Ninja, Charger and Bouncer'}, player 1 ${gap} m out from a ${W0} m tower's door facing it (${st} s), then turning round and walking out (stops 4, 8 and 11 m out, 15 s each): once player 1 has walked 1.5 m since turning, no mate is held more than 6 m off its slot (${far.map((w) => w.type + ' ' + w.off + ' m at ' + w.at + ' m out').join('; ') || 'none'}), and none rocks at the 8 or 11 m stop (${rock.join('; ') || 'none'}); at the 8 m stop: ${(r.stops?.[1]?.mates || []).map((q) => q.type + ' ' + q.off + ' m off' + (q.held ? ', held' : '') + ', ' + q.flips + ' flips').join('; ')}`,
+        !r.none && !r.notMate && !r.lost && r.worst?.length === def.length && r.stops?.length === 3 && !far.length && !rock.length, { none: r.none, notMate: r.notMate, key: r.key, worst: r.worst, stops: r.stops });
     }
   }
   // ---- #270 (Daniel's decision (a), 2026-12-03): out in the open too, no mate rocks after player 1 turns round, and a mate
