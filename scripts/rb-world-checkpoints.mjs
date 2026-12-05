@@ -36,7 +36,7 @@ for (let i = 0; i < args.length; i++) {
   else if (args[i] === '--logic') logicOnly = true;
   else target = args[i];
 }
-const runs = logicOnly ? ['logic'] : ['logic', 'touch'];
+const runs = logicOnly ? ['logic'] : ['logic', 'touch', 'sizes'];
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 target ||= path.join(repo, 'robot-battle.html');
 const url = /^(https?|file):/.test(target) ? target : pathToFileURL(path.resolve(target)).href;
@@ -88,7 +88,7 @@ async function kill(S) {
 }
 process.on('exit', () => { killSync(shared); });
 for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(sig, () => { kill(shared).finally(() => process.exit(code)); });
-const HARD_TIMEOUT_MS = 15 * 60 * 1000;   // 
+const HARD_TIMEOUT_MS = 25 * 60 * 1000;   // (25 min: #271 third review's checks, under load) 
 setTimeout(() => { console.error(`hard timeout: over ${HARD_TIMEOUT_MS / 60000} min; closing Chrome`); kill(shared).finally(() => process.exit(124)); }, HARD_TIMEOUT_MS).unref();
 
 async function connect(S) {
@@ -146,6 +146,12 @@ async function connect(S) {
 // ---- in the page ----
 const H = String.raw`
   const R = window.__rb, G = R.Game, W = R.World, C = R.WORLD.chunk, CP = R.WORLD.checkpoints || { grid: 2, reach: 6 };
+  // #271: the safe zone's size and the respawn side's distance (defaulted, so a page without them fails rather than stops)
+  const SAFE = CP.safe ?? 15, BACK = CP.back ?? 3, STEEP = R.WORLD.climb.steep, SPAN = R.WORLD.climb.span, MR = R.MECH?.radius ?? 2.3;
+  // #271: the ground's grade at a spot, worked out here: the steepest of along x, along z and the two diagonals
+  const grade = (x, z) => { const q = Math.SQRT1_2; let g = 0; for (const [a, b] of [[1, 0], [0, 1], [q, q], [q, -q]]) g = Math.max(g, Math.abs(W.h(x + a * SPAN, z + b * SPAN) - W.h(x - a * SPAN, z - b * SPAN)) / (2 * SPAN)); return g; };
+  // #271: where a post's mech reboots (the page's own spot; on a page without one, the post plus 3 m on z as before)
+  const back = (c) => ({ x: c.bx ?? c.x, z: c.bz ?? c.z + 3 });
   const reload = () => { W.sweep?.(); for (const k of [...W.chunks.keys()]) W.unload(k); W.update(true); W.sweep?.(); };
   const keys = () => Object.keys(localStorage).sort();
   const rec = () => JSON.parse(localStorage.getItem('robotbattle.facts.tester') || 'null');
@@ -234,6 +240,35 @@ async function runLogic(C) {
   ok(`the posts (${r.n}): each in a checkerboard chunk, inside it, off the start, not in a boss chunk, an obstacle, a cave or a tower; blue, beacon on; the same after a reload`, r.n > 20 && r.bad.length === 0, r);
   ok(`almost every checkerboard chunk away from the start has a post (${r.without} without), and one is near the start (${r.near})`, r.without <= 2 && r.near[0] < 160, r);
 
+  // ---- #271: the respawn spot clear, the posts on flat ground (Daniel's 2026-12-02 choice 2 B)
+  r = await C.ev(String.raw`(() => { ${H} const bad = [], steep = [], seen = new Set(), without = [];
+    let n = 0, first = null;
+    // the 7 spread-out spots, then up to 14 summit chunks on the checkerboard (the steep mountain and snow ones), where a
+    // chunk with no flat spot, so no post, is likeliest
+    const summits = R.worldSummits(4000).filter((t) => !((((t.cx + t.cz) % CP.grid) + CP.grid) % CP.grid) && !W.bossAt(t.cx, t.cz)).slice(0, 14);
+    for (const [x, z] of [[0, 0], [700, 250], [-900, 600], [300, -1200], [-1500, -1500], [1800, -400], [-300, 2000], ...summits.map((t) => [(t.cx + 0.5) * C, (t.cz + 0.5) * C])]) {
+      R.worldGo(x, z);
+      for (const c of cps()) {
+        if (seen.has(c.key)) continue; seen.add(c.key); n++;
+        const b = back(c), d = d2(b, c), o = R.obstacles.find((o) => Math.hypot(o.x - b.x, o.z - b.z) < o.r + MR);
+        if (c.key === '1,1') first = { b, d: Math.round(d * 100) / 100, o: o ? { x: o.x, z: o.z, r: o.r } : null };
+        if (o || d > BACK + 0.5 || d < 1 || W.inTower(b.x, b.z, -1) || W.inCave(b.x, b.z, -1)) bad.push({ key: c.key, b, d, o: o && { x: o.x, z: o.z, r: o.r } });
+        const g = grade(c.x, c.z), gb = grade(b.x, b.z);
+        if (g > STEEP + 1e-6 || gb > STEEP + 1e-6) steep.push({ key: c.key, g: Math.round(g * 100) / 100, gb: Math.round(gb * 100) / 100 });
+      }
+      // a checkerboard chunk away from the start, not a boss's, with no post: its middle's ground (the scan's spots) is steep
+      for (const ch of W.chunks.values()) {
+        if ((((ch.cx + ch.cz) % CP.grid) + CP.grid) % CP.grid || W.bossAt(ch.cx, ch.cz) || ch.cp || Math.hypot((ch.cx + 0.5) * C, (ch.cz + 0.5) * C) <= 150) continue;
+        const mx = (ch.cx + 0.5) * C, mz = (ch.cz + 0.5) * C, sc = CP.scan ?? 6, o = CP.out ?? 36; let all = 0, flat = 0;
+        for (let i = -o; i <= o; i += sc) for (let j = -o; j <= o; j += sc) { all++; if (grade(mx + i, mz + j) <= STEEP) flat++; }
+        without.push({ key: ch.key, flat, all, place: W.place(mx, mz) });
+      }
+    }
+    return { n, bad: bad.slice(0, 6), nBad: bad.length, first, steep: steep.slice(0, 6), nSteep: steep.length, without: [...new Map(without.map((w) => [w.key, w])).values()], summits: summits.length }; })()`);
+  ok(`every post's respawn spot (${r.n} posts) is clear of every obstacle (its radius and the mech's), out of towers and caves, ${'3'} m or so from the post; post 1,1 by the start too (${JSON.stringify(r.first)})`, r.n > 40 && r.nBad === 0 && r.first && !r.first.o, r);
+  ok(`every post and its respawn spot stand on ground no steeper than climb.steep (${r.nSteep} steeper)`, r.n > 40 && r.nSteep === 0, r);
+  ok(`a checkerboard chunk with no post (not a boss's, away from the start: ${r.without.length}, ${r.summits} summit chunks visited) has steep ground round its middle: fewer than half its scan spots flat`, r.without.every((w) => w.flat < w.all / 2), r);
+
   // ---- knocked down before any checkpoint: where it fell
   r = await C.ev(String.raw`(() => { ${H} R.worldGo(-260, 410); calm(); R.step(2); return { cp: W.status().checkpoint ?? null, ...knock() }; })()`);
   ok('knocked down before any checkpoint is reached: it reboots where it fell', r.cp === null && r.down === 'down' && r.state === 'up' && r.moved < 1, r);
@@ -264,6 +299,306 @@ async function runLogic(C) {
   // ---- saves
   r = await C.ev(String.raw`(() => { ${H} return { k0: window.__k0, k1: keys(), r0: window.__r0, r1: Object.keys(rec() || {}).sort(), cpInSave: /checkpoint|cpReached/i.test(JSON.stringify(Object.fromEntries(keys().map((k) => [k, localStorage.getItem(k)])))) }; })()`);
   ok('the storage keys the same, nothing new in the record, no checkpoint saved', JSON.stringify(r.k0) === JSON.stringify(r.k1) && JSON.stringify(r.r0.filter((k) => r.r1.includes(k))) === JSON.stringify(r.r0) && r.r1.every((k) => r.r0.includes(k) || !/checkpoint|^cp/i.test(k)) && !r.cpInSave, r);
+  // ---- #271: the safe zone round each post (Daniel's 2026-12-02 choice 1 C)
+  // (robots dropped by the hook, so calm() leaves them be; player 1 far off for a roaming one, at the post for a chasing one.
+  // The squad is held 300 m off, so no squadmate's shove (a push, not the robot's own step) moves one in)
+  r = await C.ev(String.raw`(() => { ${H} R.worldGo(150, 150); calm(); const P = pick(); const out = { P: P.key };
+    const near = (id) => { const q = G.robots.find((r) => r.id === id); return q ? Math.hypot(q.pos.x - P.x, q.pos.z - P.z) : null; };
+    const drop = (type, d, a) => { const s = [].concat(R.spawn(type, P.x + Math.cos(a) * d, P.z + Math.sin(a) * d))[0]; const q = G.robots.find((r) => r.id === s.id); q.home = { x: P.x, z: P.z }; return q; };
+    // player 1 kept topped up: a knock-down would reboot it (and the squad with it) at the post, right by the robot
+    const full = () => { m0().health = m0().maxHealth; };
+    const park = () => { for (const m of G.squad) { m.pos.x = P.x + 300; m.pos.z = P.z + 300; } };
+    const run = (q, secs) => { let min = Infinity, start = near(q.id), rock = null; for (let i = 0; i < secs * 4; i++) { calm(); full(); park(); R.step(15); const d = near(q.id); if (d != null && d < min) { min = d; rock = R.obstacles.filter((o) => Math.hypot(o.x - q.pos.x, o.z - q.pos.z) < o.r + q.spec.radius + 0.3).length; } } return { start: Math.round(start * 10) / 10, min: Math.round(min * 10) / 10, kept: q.cpKept || 0, left: q.cpLeft || 0, rock }; };
+    const gone = (q) => { const i = G.robots.indexOf(q); if (i >= 0) R.damage(q.id, 1e6, 'gun'); q.pos.x += 9000; };
+    // roaming: home at the post, player 1 110 m off (out of notice), 60 s
+    R.teleport(0, P.x + 110, P.z); R.step(2); out.loaded = W.cps ? W.cps.has(P.key) : null;
+    let q = drop('charger', SAFE + 6, 0.7); out.roam = run(q, 60); gone(q);
+    // one that came out inside the zone (6 m off): it only goes out. Player 1 held 110 m off (and with it the squad, which
+    // comes back beside the mech; their pushes are not the robot's own steps)
+    const away = () => { full(); if (Math.hypot(m0().pos.x - P.x, m0().pos.z - P.z) < 100) R.teleport(0, P.x + 110, P.z); };
+    out.upAtInside = m0().state; q = drop('charger', 6, 2.1); const s0 = near(q.id); let lo = Infinity; let tr = null; for (let i = 0; i < 120; i++) { const pr = { x: q.pos.x, z: q.pos.z, d: near(q.id), mech: m0().state }; calm(); away(); park(); R.step(15); const d = near(q.id); if (!tr && d < s0 - 0.3) tr = { i, pr, d, st: q.state, mode: q.ai?.mode, kept: q.cpKept, squad: G.squad.map((m) => Math.round(Math.hypot(m.pos.x - q.pos.x, m.pos.z - q.pos.z))), mech: Math.round(Math.hypot(m0().pos.x - q.pos.x, m0().pos.z - q.pos.z)), mst: m0().state, obs: R.obstacles.filter((o) => Math.hypot(o.x - q.pos.x, o.z - q.pos.z) < o.r + 4).length }; lo = Math.min(lo, d); } window.__tr = tr;
+    out.inside = { tr: window.__tr, start: Math.round(s0 * 10) / 10, min: Math.round(lo * 10) / 10, end: Math.round(near(q.id) * 10) / 10 }; gone(q);
+    // chasing: player 1 at the post, a charger 30 m off comes for them, 30 s
+    R.teleport(0, P.x + 1.5, P.z); R.step(2); q = drop('charger', 30, 4.0); out.chase = run(q, 30); out.chaseMode = q.ai?.mode; gone(q);
+    // a Bouncer hopping at player 1 at the post, 30 s
+    R.teleport(0, P.x + 1.5, P.z); R.step(2); q = drop('bouncer', 26, 5.2);
+    { const dd = (x, z) => Math.round(Math.hypot(x - P.x, z - P.z) * 100) / 100; let tr = null, prev = null, min = Infinity;
+      for (let f = 0; f < 30 * 60; f++) { if (f % 15 === 0) { calm(); full(); park(); } const A = q.air; const pv = { f, d: dd(q.pos.x, q.pos.z), air: A ? { from: dd(A.from.x, A.from.z), to: dd(A.to.x, A.to.z), u: Math.round(A.u * 100) / 100, stopped: A.stopped, body: !!A.body } : null, mode: q.ai?.mode, kept: q.cpKept || 0, left: q.cpLeft || 0, sp: Math.round((q.speed || 0) * 10) / 10, push: Math.round(Math.hypot(q.push?.x || 0, q.push?.z || 0) * 10) / 10 };
+        R.step(1); const d = dd(q.pos.x, q.pos.z); min = Math.min(min, d); if (!tr && d < SAFE - 0.5) tr = { prev2: prev, prev: pv, d, air: !!q.air, mode: q.ai?.mode }; prev = pv; }
+      out.hop = { start: 26, min: Math.round(min * 10) / 10, kept: q.cpKept || 0, left: q.cpLeft || 0, tr }; } gone(q);
+    out.mech = m0().state; out.safe = SAFE;
+    return out; })()`);
+  ok(`a roaming robot whose home is the post keeps out of its safe zone (closest ${r.roam?.min} m of ${r.safe})`, r.loaded !== false && r.roam && r.roam.min >= r.safe - 0.5, r);
+  ok(`a robot that came out inside the safe zone only goes out (from ${r.inside?.start} m, closest ${r.inside?.min} m)`, r.inside && r.inside.min >= r.inside.start - 0.3, r);
+  ok(`a robot chasing player 1 at the post stops at the safe zone's edge (closest ${r.chase?.min} m)`, r.chase && r.chase.min >= r.safe - 1, r);
+  ok(`a Bouncer hopping at player 1 at the post comes down outside the safe zone (closest ${r.hop?.min} m)`, r.hop && r.hop.min >= r.safe - 1.5, r);
+  // ---- #271 (first review): a robot in the zone is never frozen there. Pushed in by player 1's mech (separate(), its home
+  // not the post), pressed on a rock at the zone's edge, dropped inside (four types), and a Sniper by player 1 at the post:
+  // each walks out, and none stands still. Distances every 5 s
+  r = await C.ev(String.raw`(() => { ${H} R.worldGo(150, 150); calm(); const out = { safe: SAFE };
+    const posts = cps().sort((a, b) => d2(a, at()) - d2(b, at())).slice(0, 2);
+    const full = () => { m0().health = m0().maxHealth; };
+    const park = () => { for (const m of G.squad) { m.pos.x = m0().pos.x + 300; m.pos.z = m0().pos.z + 300; } };
+    const dist = (q, P) => Math.round(Math.hypot(q.pos.x - P.x, q.pos.z - P.z) * 10) / 10;
+    const gone = (q) => { if (G.robots.includes(q)) R.damage(q.id, 1e6, 'gun'); q.pos.x += 9000; };
+    const mk = (type, x, z) => { const s = [].concat(R.spawn(type, x, z))[0]; return G.robots.find((r) => r.id === s.id); };
+    // player 1 110 m off the post, its squad parked; secs of steps; the distance every 5 s, the path walked, the frames undone
+    const away = (P) => { full(); if (Math.hypot(m0().pos.x - P.x, m0().pos.z - P.z) < 100) R.teleport(0, P.x + 110, P.z); };
+    const watch = (q, P, secs, keep = () => away(P)) => { const ds = [dist(q, P)]; let walk = 0, px = q.pos.x, pz = q.pos.z, k0 = q.cpKept || 0, outAt = null;
+      for (let i = 1; i <= secs * 4; i++) { calm(); keep(); park(); R.step(15); walk += Math.hypot(q.pos.x - px, q.pos.z - pz); px = q.pos.x; pz = q.pos.z;
+        if (outAt == null && dist(q, P) >= SAFE - 0.5) outAt = i / 4; if (i % 20 === 0) ds.push(dist(q, P)); }
+      return { type: q.type, ds, walk: Math.round(walk * 10) / 10, kept: (q.cpKept || 0) - k0, outAt }; };
+    // pushed in: a charger just outside the edge, player 1's mech driven into it from outside, towards the post, a step at a time
+    out.pushed = [];
+    for (const P of posts) for (const a of [0.4, 1.9, 3.5, 5.0]) {
+      const ux = Math.cos(a), uz = Math.sin(a); R.teleport(0, P.x + ux * 140, P.z + uz * 140); R.step(2);
+      const q = mk('charger', P.x + ux * (SAFE + 1), P.z + uz * (SAFE + 1)); q.home = { x: P.x + ux * 60, z: P.z + uz * 60 };
+      for (let s = SAFE + 1 + MR + q.spec.radius - 1; s > 8; s -= 0.5) { m0().pos.x = P.x + ux * s; m0().pos.z = P.z + uz * s; full(); park(); R.step(1); }
+      const d0 = dist(q, P); R.teleport(0, P.x + 110, P.z); R.step(1);
+      out.pushed.push({ post: P.key, a, d0, ...watch(q, P, 60) }); gone(q);
+    }
+    // a rock by the zone's edge: a charger touching it on the post's side, its push out of the rock towards the post
+    out.rock = [];
+    for (const P of posts) for (const o of R.obstacles.filter((o) => { const D = Math.hypot(o.x - P.x, o.z - P.z); return o.r > 1 && D - o.r > SAFE - 1 && D - o.r < SAFE + 2.5; }).slice(0, 3)) {
+      const D = Math.hypot(o.x - P.x, o.z - P.z), ux = (o.x - P.x) / D, uz = (o.z - P.z) / D;
+      R.teleport(0, P.x - ux * 110, P.z - uz * 110); R.step(2);
+      const s0 = Math.max(SAFE + 0.3, D - o.r - 1); const q = mk('charger', P.x + ux * s0, P.z + uz * s0); q.pos.x = P.x + ux * s0; q.pos.z = P.z + uz * s0; q.home = { x: o.x + ux * 40, z: o.z + uz * 40 };
+      const touch = Math.hypot(q.pos.x - o.x, q.pos.z - o.z) < o.r + q.spec.radius;
+      out.rock.push({ post: P.key, rock: [Math.round(o.x * 10) / 10, Math.round(o.z * 10) / 10, Math.round(o.r * 10) / 10], touch, ...watch(q, P, 30, () => { full(); }) }); gone(q);
+    }
+    // dropped 5 to 11 m from the post, player 1 away: four types
+    out.dropped = [];
+    for (const P of posts) for (const [k, type] of ['charger', 'sniper', 'bouncer', 'ninja'].entries()) for (const d of [5, 11]) {
+      const a = k * 1.6 + d * 0.3; R.teleport(0, P.x + 110, P.z); R.step(2);
+      const q = mk(type, P.x + Math.cos(a) * d, P.z + Math.sin(a) * d);
+      out.dropped.push({ post: P.key, d, ...watch(q, P, 20) }); gone(q);
+    }
+    // a Sniper 5 m off player 1 stood at the post: it walks out, and the damage it does player 1 while it's in the zone
+    out.sniper = [];
+    for (const P of posts) for (const a of [0.8, 2.6, 4.4]) {
+      R.teleport(0, P.x + 1.5, P.z); R.step(2); const q = mk('sniper', P.x + Math.cos(a) * 5, P.z + Math.sin(a) * 5); let hurtIn = 0, wasIn = true; const at0 = [];
+      // (the shots it fires counted at the gun, Bullets.fire, while it's in the zone; the damage player 1 takes meanwhile, from
+      // anything, shown too)
+      const B = R.Bullets, fire0 = B.fire; let shotsIn = 0; B.fire = function (from, dir, owner, ...rest) { if (owner === q && dist(q, P) < SAFE) shotsIn++; return fire0.call(this, from, dir, owner, ...rest); };
+      const w = watch(q, P, 20, () => { if (wasIn && m0().health < m0().maxHealth) { hurtIn += m0().maxHealth - m0().health; at0.push(dist(q, P)); } wasIn = dist(q, P) < SAFE; if (Math.hypot(m0().pos.x - P.x, m0().pos.z - P.z) > 3) R.teleport(0, P.x + 1.5, P.z); full(); });
+      B.fire = fire0; w.shotsIn = shotsIn;
+      out.sniper.push({ post: P.key, hurtIn: Math.round(hurtIn), hurtAt: at0, ...w }); gone(q); for (let i = 0; i < 12; i++) { full(); R.step(15); }   // (its shots still in the air land before the next)
+    }
+    out.mech = m0().state;
+    return out; })()`);
+  {
+    const p = r.pushed || [], inn = p.filter((x) => x.d0 < r.safe - 1);
+    ok(`a robot pushed into the safe zone by player 1's mech walks out within 20 s and doesn't stand still (${inn.length} of ${p.length} pushed in, to ${inn.map((x) => x.d0)} m; out after ${inn.map((x) => x.outAt)} s)`,
+      inn.length >= 3 && inn.every((x) => x.outAt != null && x.outAt <= 20 && x.walk > 5), r.pushed);
+    ok(`a robot pushed against the zone's edge but not in (${p.length - inn.length}) isn't frozen there: it walks more than 5 m in 60 s`, p.filter((x) => x.d0 >= r.safe - 1).every((x) => x.walk > 5), r.pushed);
+    const k = r.rock || [];
+    ok(`a robot pressed on a rock at the zone's edge (${k.filter((x) => x.touch).length} touching) isn't held in it: it walks more than 5 m in 30 s, and isn't put back every frame (${k.map((x) => x.kept)} of 1800)`,
+      k.filter((x) => x.touch).length >= 1 && k.every((x) => x.walk > 5 && x.kept < 900 && Math.min(...x.ds) >= r.safe - 3), r.rock);
+    const d = r.dropped || [];
+    ok(`robots dropped 5 to 11 m from a post (${d.length}: charger, sniper, bouncer, ninja) all walk out within 20 s (out after ${d.map((x) => x.outAt)} s)`, d.length >= 8 && d.every((x) => x.outAt != null && x.walk > 0.5), r.dropped);
+    const s = r.sniper || [];
+    ok(`a Sniper dropped 5 m from player 1 at the post walks out of the zone within 10 s (${s.map((x) => x.outAt)} s) without firing on its way (shots in the zone ${s.map((x) => x.shotsIn)}; player 1's damage meanwhile from anything ${s.map((x) => x.hurtIn)}), its distances ${s.map((x) => x.ds.join('/')).join(', ')}`, s.length >= 3 && s.every((x) => x.outAt != null && x.outAt <= 10 && x.shotsIn === 0), r.sniper);
+  }
+  // ---- #271 (second review): a robot walking out of the zone with a rock (or two) between it and the edge isn't held
+  // there: it goes round. The review's own spots (a Ninja wedged between two rocks at post 1,1, 6 m out on bearing 5.85 rad;
+  // a Sniper pressed on a rock at post 6,2, 7 m out on 3.7 rad), a Charger shoved in by player 1's mech from 16 bearings at
+  // post 1,1, a Charger pressed square on each rock in three posts' zones (on the post's side, touching), and 72 robots
+  // dropped 5 to 11 m in round three posts (four types). Each must be out within 20 s, having walked, and not put back on
+  // most of the frames watched (to 5 s after it's out)
+  r = await C.ev(String.raw`(() => { ${H} calm(); const out = { safe: SAFE };
+    const full = () => { m0().health = m0().maxHealth; };
+    const park = () => { for (const m of G.squad) { m.pos.x = m0().pos.x + 300; m.pos.z = m0().pos.z + 300; } };
+    const dist = (q, P) => Math.round(Math.hypot(q.pos.x - P.x, q.pos.z - P.z) * 10) / 10;
+    const gone = (q) => { if (G.robots.includes(q)) R.damage(q.id, 1e6, 'gun'); q.pos.x += 9000; };
+    const mk = (type, x, z) => { const s = [].concat(R.spawn(type, x, z))[0]; const q = G.robots.find((r) => r.id === s.id); q.pos.x = x; q.pos.z = z; q.pos.y = W.h(x, z); return q; };
+    const away = (P) => { full(); if (Math.hypot(m0().pos.x - P.x, m0().pos.z - P.z) < 100) R.teleport(0, P.x + 110, P.z); };
+    // (watched until 5 s after it's out, or secs: the frames it was put back by cpKeep, out of all the frames watched)
+    const watch = (q, P, secs) => { let walk = 0, px = q.pos.x, pz = q.pos.z, k0 = q.cpKept || 0, outAt = null, n = 0;
+      for (let i = 1; i <= secs * 4 && (outAt == null || i / 4 < outAt + 5); i++) { calm(); away(P); park(); R.step(15); n = i; walk += Math.hypot(q.pos.x - px, q.pos.z - pz); px = q.pos.x; pz = q.pos.z;
+        if (outAt == null && dist(q, P) >= SAFE - 0.5) outAt = i / 4; }
+      return { type: q.type, end: dist(q, P), walk: Math.round(walk * 10) / 10, kept: (q.cpKept || 0) - k0, frames: n * 15, outAt, at: [Math.round(q.pos.x * 100) / 100, Math.round(q.pos.z * 100) / 100] }; };
+    const post = (key) => { const [cx, cz] = key.split(',').map(Number); R.worldGo((cx + 0.5) * C + 110, (cz + 0.5) * C); calm(); R.step(2); return cps().find((c) => c.key === key) || null; };
+    const KEYS = ['1,1', '6,2', '7,1'];
+    out.posts = KEYS.map((k) => { const P = post(k); return P && { key: k, x: Math.round(P.x * 10) / 10, z: Math.round(P.z * 10) / 10 }; });
+    // the review's two spots
+    out.spots = [];
+    for (const [key, type, d, a] of [['1,1', 'ninja', 6, 5.85], ['6,2', 'sniper', 7, 3.7]]) {
+      const P = post(key); if (!P) { out.spots.push({ key, none: true }); continue; }
+      const q = mk(type, P.x + Math.cos(a) * d, P.z + Math.sin(a) * d);
+      out.spots.push({ key, d, a, ...watch(q, P, 20) }); gone(q);
+    }
+    // shoved in: a charger 16 m from post 1,1, player 1's mech driven into it from outside, towards the post, from 16 bearings
+    out.shoved = [];
+    { const P = post('1,1');
+      for (let j = 0; P && j < 16; j++) {
+        const a = j * Math.PI / 8, ux = Math.cos(a), uz = Math.sin(a); R.teleport(0, P.x + ux * 140, P.z + uz * 140); R.step(2);
+        const q = mk('charger', P.x + ux * 16, P.z + uz * 16); q.home = { x: P.x + ux * 60, z: P.z + uz * 60 };
+        for (let s = 16 + MR + q.spec.radius - 1; s > 6; s -= 0.5) { m0().pos.x = P.x + ux * s; m0().pos.z = P.z + uz * s; full(); park(); R.step(1); }
+        const d0 = dist(q, P); R.teleport(0, P.x + 110, P.z); R.step(1);
+        out.shoved.push({ a: Math.round(a * 100) / 100, d0, ...watch(q, P, 20) }); gone(q);
+      } }
+    // pressed square on a rock inside a zone, on the post's side of it, touching: the rock is between it and the edge
+    out.rocks = [];
+    for (const key of KEYS) { const P = post(key); if (!P) continue;
+      for (const o of R.obstacles.filter((o) => { const D = Math.hypot(o.x - P.x, o.z - P.z); return !o.wall && o.r > 0.8 && D - o.r > 4 && D + o.r < SAFE + 1; })) {
+        const D = Math.hypot(o.x - P.x, o.z - P.z), ux = (o.x - P.x) / D, uz = (o.z - P.z) / D;
+        const q = mk('charger', o.x - ux * (o.r + 1.6), o.z - uz * (o.r + 1.6)); const s0 = D - o.r - q.spec.radius; q.pos.x = P.x + ux * s0; q.pos.z = P.z + uz * s0;
+        q.legHeading = Math.atan2(-ux, -uz); q.home = { x: P.x + ux * 50, z: P.z + uz * 50 };
+        out.rocks.push({ key, rock: [Math.round(o.x * 10) / 10, Math.round(o.z * 10) / 10, Math.round(o.r * 10) / 10], d0: dist(q, P), ...watch(q, P, 20) }); gone(q);
+      } }
+    // dropped: three posts, four types, six spots 5 to 11 m in
+    out.dropped = [];
+    for (const key of KEYS) { const P = post(key); if (!P) continue;
+      for (const [k, type] of ['charger', 'sniper', 'bouncer', 'ninja'].entries()) for (const [j, d] of [5, 6, 7, 8, 10, 11].entries()) {
+        const a = j * 1.05 + k * 0.4; const q = mk(type, P.x + Math.cos(a) * d, P.z + Math.sin(a) * d);
+        const w = watch(q, P, 20); out.dropped.push({ key, d, a: Math.round(a * 100) / 100, ...w }); gone(q);
+      } }
+    out.mech = m0().state;
+    return out; })()`);
+  {
+    const good = (x) => x.outAt != null && x.outAt <= 20 && x.walk > 0.5 && x.kept < x.frames / 2;
+    const bad = (l) => l.filter((x) => !good(x)).map((x) => ({ key: x.key, type: x.type, d: x.d ?? x.d0, a: x.a, end: x.end, walk: x.walk, kept: x.kept, at: x.at, rock: x.rock }));
+    const sp = r.spots || [];
+    ok(`the review's two spots: a Ninja between two rocks at post 1,1 and a Sniper on a rock at post 6,2 walk out within 20 s (out after ${sp.map((x) => x.outAt)} s, put back ${sp.map((x) => x.kept + ' of ' + x.frames)} frames)`, sp.length === 2 && sp.every((x) => !x.none && good(x)), r.spots);
+    const sh = r.shoved || [], shIn = sh.filter((x) => x.d0 < r.safe - 1);
+    ok(`a Charger shoved into the zone by player 1's mech from 16 bearings at post 1,1 (${shIn.length} pushed in, to ${shIn.map((x) => x.d0)} m) all walk out within 20 s (out after ${sh.map((x) => x.outAt)} s)`, sh.length === 16 && shIn.length >= 8 && sh.every(good), bad(sh));
+    const rk = r.rocks || [];
+    ok(`a Charger pressed square on a rock inside a zone, the rock between it and the edge (${rk.length} rocks round 3 posts) walks out round it within 20 s (out after ${rk.map((x) => x.outAt)} s)`, rk.length >= 3 && rk.every(good), bad(rk));
+    const dr = r.dropped || [];
+    ok(`72 robots dropped 5 to 11 m in round 3 posts (charger, sniper, bouncer, ninja) all walk out within 20 s (the slowest after ${Math.max(...dr.map((x) => x.outAt ?? 99))} s)`, dr.length === 72 && dr.every(good), bad(dr));
+  }
+  // ---- #271 (third review): with no way out clear at all, a robot isn't held on one spot. A Ninja or a Minion inside the
+  // tower whose corner reaches into post 4,4's zone (every bearing from there ends in the tower or hits its wall: it
+  // leaned on the wall for good) goes out by the tower's door; a Knight shoved in among the rocks at post 1,1 from 16
+  // bearings (all 12 bearings blocked: it steered at the clearest spot alone, for good) tries each way in turn. Each must
+  // be out within 20 s, having walked, and not put back on most of the frames watched
+  r = await C.ev(String.raw`(() => { ${H} calm(); const out = { safe: SAFE };
+    const full = () => { m0().health = m0().maxHealth; };
+    const park = () => { for (const m of G.squad) { m.pos.x = m0().pos.x + 300; m.pos.z = m0().pos.z + 300; } };
+    const dist = (q, P) => Math.round(Math.hypot(q.pos.x - P.x, q.pos.z - P.z) * 10) / 10;
+    const gone = (q) => { if (G.robots.includes(q)) R.damage(q.id, 1e6, 'gun'); q.pos.x += 9000; };
+    const mk = (type, x, z) => { const s = [].concat(R.spawn(type, x, z))[0]; const q = G.robots.find((r) => r.id === s.id); q.pos.x = x; q.pos.z = z; q.pos.y = W.h(x, z); return q; };
+    const away = (P) => { full(); if (Math.hypot(m0().pos.x - P.x, m0().pos.z - P.z) < 100) R.teleport(0, P.x + 110, P.z); };
+    const watch = (q, P, secs) => { let walk = 0, px = q.pos.x, pz = q.pos.z, k0 = q.cpKept || 0, outAt = null, n = 0;
+      for (let i = 1; i <= secs * 4 && (outAt == null || i / 4 < outAt + 5); i++) { calm(); away(P); park(); R.step(15); n = i; walk += Math.hypot(q.pos.x - px, q.pos.z - pz); px = q.pos.x; pz = q.pos.z;
+        if (outAt == null && dist(q, P) >= SAFE - 0.5) outAt = i / 4; }
+      return { type: q.type, end: dist(q, P), walk: Math.round(walk * 10) / 10, kept: (q.cpKept || 0) - k0, frames: n * 15, outAt, at: [Math.round(q.pos.x * 100) / 100, Math.round(q.pos.z * 100) / 100] }; };
+    const post = (key) => { const [cx, cz] = key.split(',').map(Number); R.worldGo((cx + 0.5) * C + 110, (cz + 0.5) * C); calm(); R.step(2); return cps().find((c) => c.key === key) || null; };
+    // in the tower: the spots inside it (clear of its walls by the robot's radius and a metre) and inside the zone, 5 spread out
+    out.tower = []; out.towers = [];
+    { const P = post('4,4');
+      if (P) {
+        const ts = new Set();
+        for (let x = -SAFE; x <= SAFE; x += 1) for (let z = -SAFE; z <= SAFE; z += 1) { if (Math.hypot(x, z) >= SAFE) continue; const t = W.inTower(P.x + x, P.z + z, 0); if (t) ts.add(t); }
+        out.towers = [...ts].map((t) => ({ x: t.x, z: t.z, w: t.w }));
+        for (const type of ['ninja', 'minion']) {
+          const rad = R.ROBOT_TYPES[type]?.spec?.radius ?? 1.5, spots = [];
+          for (const t of ts) for (let x = -t.w / 2; x <= t.w / 2; x += 0.5) for (let z = -t.w / 2; z <= t.w / 2; z += 0.5) {
+            const X = t.x + x, Z = t.z + z, D = Math.hypot(X - P.x, Z - P.z);
+            if (D < SAFE - 1 && D > 3 && W.inTower(X, Z, rad + 1) === t && !R.obstacles.some((o) => Math.hypot(o.x - X, o.z - Z) < o.r + rad + 0.3)) spots.push({ X, Z, D });
+          }
+          spots.sort((a, b) => a.D - b.D);
+          for (let j = 0; j < Math.min(5, spots.length); j++) {
+            const sp = spots[Math.floor(j * (spots.length - 1) / Math.max(1, Math.min(5, spots.length) - 1))];
+            const q = mk(type, sp.X, sp.Z); if (!W.inTower(q.pos.x, q.pos.z, 0)) { gone(q); continue; }
+            q.legHeading = Math.atan2(-(P.x - q.pos.x), -(P.z - q.pos.z));
+            out.tower.push({ key: '4,4', d0: dist(q, P), ...watch(q, P, 20) }); gone(q);
+          }
+        }
+      } }
+    // the Knight shoved in at post 1,1 from 16 bearings: player 1 driven at it (W held, facing the post) for 8 s, then off
+    out.knight = [];
+    { const P = post('1,1');
+      for (let j = 0; P && j < 16; j++) {
+        const a = j * Math.PI / 8, ux = Math.cos(a), uz = Math.sin(a); R.teleport(0, P.x + ux * 140, P.z + uz * 140); R.step(2);
+        const q = mk('knight', P.x + ux * (SAFE + 1), P.z + uz * (SAFE + 1)); const rad = q.spec.radius; q.pos.x = P.x + ux * (SAFE + rad); q.pos.z = P.z + uz * (SAFE + rad); q.home = { x: P.x + ux * 60, z: P.z + uz * 60 };
+        const s0 = SAFE + rad + MR + rad + 1; R.teleport(0, P.x + ux * s0, P.z + uz * s0); let min = 99;
+        R.hold('KeyW', true);
+        for (let i = 0; i < 480; i++) { const m = m0(); m.legHeading = Math.atan2(-(P.x - m.pos.x), -(P.z - m.pos.z)); full(); park(); R.step(1); min = Math.min(min, dist(q, P)); }
+        R.hold('KeyW', false); const d0 = dist(q, P); R.teleport(0, P.x + 110, P.z); R.step(1);
+        out.knight.push({ key: '1,1', a: Math.round(a * 100) / 100, min, d0, ...watch(q, P, 20) }); gone(q);
+      } }
+    // no way out clear at all (every line blocked, as among the rocks round post 1,1 or behind a tower's wall): the ways a
+    // Knight in the zone is given one after another (cpWay, each time the last got it no nearer) aren't one spot over and
+    // over (it took the clearest one alone, every time, and leaned on it for good)
+    out.walled = null;
+    { const P = post('1,1');
+      if (P) { R.teleport(0, P.x + 110, P.z); R.step(1); const q = mk('knight', P.x - 4, P.z + 6), c = W.cpIn(q.pos.x, q.pos.z), room = W.cpRoom, seen = new Set();
+        W.cpRoom = function (px, pz, x, z, Rr) { return room.call(this, px, pz, x, z, Rr) - 1000; };
+        try { let o = W.cpWay(q, c, 0); for (let i = 0; i < 12; i++) { seen.add(Math.round(o.x) + ',' + Math.round(o.z)); o = W.cpWay(q, c, o.k + 1, o.m); } } finally { W.cpRoom = room; }
+        out.walled = { ways: seen.size, in: !!c }; gone(q); } }
+    return out; })()`);
+  {
+    const good = (x) => x.outAt != null && x.outAt <= 20 && x.walk > 0.5 && x.kept < x.frames / 2;
+    const bad = (l) => l.filter((x) => !good(x)).map((x) => ({ key: x.key, type: x.type, d: x.d0, a: x.a, end: x.end, walk: x.walk, kept: x.kept, at: x.at }));
+    const tw = r.tower || [];
+    ok(`a Ninja or Minion inside the tower whose corner reaches into post 4,4's zone (${tw.length} spots, ${tw.map((x) => x.d0)} m from the post) walks out within 20 s (out after ${tw.map((x) => x.outAt)} s)`, tw.length >= 4 && tw.every(good), { towers: r.towers, bad: bad(tw) });
+    const kn = r.knight || [], knIn = kn.filter((x) => x.d0 < r.safe - 1);
+    ok(`a Knight shoved into the zone at post 1,1 by player 1's mech driven at it from 16 bearings (${knIn.length} pushed in, to ${knIn.map((x) => x.d0)} m) all walk out within 20 s (out after ${kn.map((x) => x.outAt)} s)`, kn.length === 16 && knIn.length >= 2 && kn.every(good), bad(kn));
+    const wl = r.walled;
+    ok(`with no way out of the zone clear at all, a Knight is given each way in turn, not one spot over and over (${r.walled?.ways} different ways in 12 tries)`, r.walled?.in && r.walled.ways >= 6, r.walled);
+  }
+  // ---- #271 (fourth review): with player 1 standing at the post, a robot inside a tower whose corner reaches into the
+  // zone isn't held there. leave() (out of a tower, its foe outside) ran before cpLeave, so cpLeave's door way never came,
+  // nor cpKeep's let-off for it, and cpKeep put it back nearly every frame: the review's Sniper at 1286.5, 326 in the tower
+  // at post 13,3 never got out, and a Minion at 13.5 m took 43.75 s. Player 1 held at the post + 2 m on x, kept up; robots
+  // at the review's Sniper spot and spread over the tower's part inside the zone (Minion, Sniper, Ninja), the deepest
+  // (13.5 to 14 m) included. Each must be out within 20 s, having walked, and not put back on most of the frames till then
+  r = await C.ev(String.raw`(() => { ${H} calm(); const out = { safe: SAFE };
+    const full = () => { m0().health = m0().maxHealth; };
+    const park = () => { for (const m of G.squad) { m.pos.x = m0().pos.x + 300; m.pos.z = m0().pos.z + 300; } };
+    const dist = (q, P) => Math.round(Math.hypot(q.pos.x - P.x, q.pos.z - P.z) * 10) / 10;
+    const gone = (q) => { if (G.robots.includes(q)) R.damage(q.id, 1e6, 'gun'); q.pos.x += 9000; };
+    const mk = (type, x, z) => { const s = [].concat(R.spawn(type, x, z))[0]; const q = G.robots.find((r) => r.id === s.id); q.pos.x = x; q.pos.z = z; q.pos.y = W.h(x, z); return q; };
+    const post = (key) => { const [cx, cz] = key.split(',').map(Number); R.worldGo((cx + 0.5) * C + 110, (cz + 0.5) * C); calm(); R.step(2); return cps().find((c) => c.key === key) || null; };
+    // (player 1 held at the post + 2 m on x and kept up, every 15 frames)
+    const hold = (P) => { full(); if (Math.hypot(m0().pos.x - P.x - 2, m0().pos.z - P.z) > 0.5) R.teleport(0, P.x + 2, P.z); };
+    const watch = (q, P, secs) => { let walk = 0, px = q.pos.x, pz = q.pos.z, k0 = q.cpKept || 0, outAt = null, n = 0;
+      // (put back counted only till it's out: past the edge, chasing player 1, it's meant to be held at the edge)
+      let kIn = 0, nIn = 0;
+      for (let i = 1; i <= secs * 4 && (outAt == null || i / 4 < outAt + 5); i++) { calm(); park(); hold(P); R.step(15); n = i; walk += Math.hypot(q.pos.x - px, q.pos.z - pz); px = q.pos.x; pz = q.pos.z;
+        if (outAt == null && dist(q, P) >= SAFE - 0.5) { outAt = i / 4; kIn = (q.cpKept || 0) - k0; nIn = i * 15; } }
+      if (outAt == null) { kIn = (q.cpKept || 0) - k0; nIn = n * 15; }
+      return { type: q.type, end: dist(q, P), walk: Math.round(walk * 10) / 10, kept: kIn, frames: nIn, outAt, at: [Math.round(q.pos.x * 100) / 100, Math.round(q.pos.z * 100) / 100] }; };
+    out.robots = []; out.towers = []; out.post = null;
+    const P = post('13,3');
+    if (P) {
+      out.post = { x: Math.round(P.x * 10) / 10, z: Math.round(P.z * 10) / 10 };
+      const ts = new Set();
+      for (let x = -SAFE; x <= SAFE; x += 1) for (let z = -SAFE; z <= SAFE; z += 1) { if (Math.hypot(x, z) >= SAFE) continue; const t = W.inTower(P.x + x, P.z + z, 0); if (t) ts.add(t); }
+      out.towers = [...ts].map((t) => ({ x: t.x, z: t.z, w: t.w }));
+      const spots = [];
+      // the review's Sniper spot
+      out.sniperSpot = { inTower: !!W.inTower(1286.5, 326, 0), d: Math.round(Math.hypot(1286.5 - P.x, 326 - P.z) * 10) / 10 };
+      if (out.sniperSpot.inTower && out.sniperSpot.d < SAFE - 1) spots.push({ type: 'sniper', X: 1286.5, Z: 326, review: true });
+      for (const type of ['minion', 'sniper', 'ninja']) {
+        const rad = R.ROBOT_TYPES[type]?.spec?.radius ?? 1.5, l = [];
+        for (const t of ts) for (let x = -t.w / 2; x <= t.w / 2; x += 0.5) for (let z = -t.w / 2; z <= t.w / 2; z += 0.5) {
+          const X = t.x + x, Z = t.z + z, D = Math.hypot(X - P.x, Z - P.z);
+          if (D < SAFE - 1 && D > 3 && W.inTower(X, Z, rad + 1) === t && !R.obstacles.some((o) => Math.hypot(o.x - X, o.z - Z) < o.r + rad + 0.3)) l.push({ type, X, Z, D });
+        }
+        l.sort((a, b) => a.D - b.D);
+        const n = Math.min(4, l.length);
+        for (let j = 0; j < n; j++) spots.push(l[Math.floor(j * (l.length - 1) / Math.max(1, n - 1))]);
+        // (the deepest band, 13.5 m and up, where the review's Minion was: its nearest spot to 13.5 m)
+        const deep = l.filter((s) => s.D >= 13.5).sort((a, b) => a.D - b.D)[0]; if (deep) spots.push({ ...deep, deep: true });
+      }
+      for (const sp of spots) {
+        R.teleport(0, P.x + 2, P.z); calm(); R.step(1);
+        const q = mk(sp.type, sp.X, sp.Z); if (!W.inTower(q.pos.x, q.pos.z, 0)) { out.robots.push({ type: sp.type, notIn: true, at: [sp.X, sp.Z] }); gone(q); continue; }
+        // (left on the heading it spawns with: turned to face the post, the review's Sniper got out on 3596954 too)
+        out.robots.push({ key: '13,3', review: !!sp.review, deep: !!sp.deep, d0: dist(q, P), ...watch(q, P, 20) }); gone(q);
+      }
+    }
+    out.mech = m0().state;
+    return out; })()`);
+  {
+    const good = (x) => !x.notIn && x.outAt != null && x.outAt <= 20 && x.walk > 0.5 && x.kept < x.frames / 2;
+    const bad = (l) => l.filter((x) => !good(x)).map((x) => ({ type: x.type, d: x.d0, end: x.end, walk: x.walk, kept: x.kept, frames: x.frames, at: x.at, notIn: x.notIn }));
+    const rb = r.robots || [], rv = rb.filter((x) => x.review), dp = rb.filter((x) => x.deep);
+    ok(`with player 1 standing at post 13,3, robots inside the tower whose corner reaches into its zone (${rb.length}: the review's Sniper spot ${r.sniperSpot?.d} m from the post, and Minion, Sniper and Ninja spots ${rb.map((x) => x.d0)} m) all walk out within 20 s, not put back on most frames till they're out (out after ${rb.map((x) => x.outAt)} s; put back ${rb.map((x) => x.kept + '/' + x.frames)})`,
+      r.post && r.towers.length >= 1 && rv.length === 1 && dp.length >= 2 && dp.some((x) => x.d0 >= 13.4) && rb.length >= 10 && rb.every(good), { post: r.post, towers: r.towers, sniperSpot: r.sniperSpot, bad: bad(rb) });
+  }
   return out;
 }
 
@@ -288,6 +623,39 @@ async function runTouch(C) {
   return out;
 }
 
+// #271: the checkpoint toast at each of the 7 sizes the suites use (rb-no-names' SIZES), with touch: it shows inside the
+// screen and covers neither the aim reticle, the friend's toast (#twToast, shown with its longest real messages) nor a touch button
+// plus the other sizes the rb-* suites open (390x844, 412x915, 1024x768, 1280x800), and 1280x800 without touch too (a desktop)
+const SIZES = ['360x740', '568x320', '740x360', '844x390', '667x375', '768x1024', '820x1180', '390x844', '412x915', '1024x768', '1280x800', '1280x800 desktop'];
+async function runSizes(C) {
+  const out = [], ok = (name, pass, got) => { out.push({ name: 'sizes: ' + name, pass: !!pass, got: pass && !json ? undefined : got }); return !!pass; };
+  for (const sz of SIZES) {
+    const [w, h] = sz.split(' ')[0].split('x').map(Number), touch = !sz.includes('desktop');
+    await C.ev(`localStorage.clear()`).catch(() => {});
+    await C.open(w, h, touch);
+    const r = await C.ev(String.raw`(() => { ${H} R.player('tester'); R.world(true); R.start(0); R.manual(true); R.step(2); R.worldGo(150, 150); const A = pick(); const cp = reach(A); R.render();
+      const box = (e) => { if (!e || !e.getClientRects().length || getComputedStyle(e).display === 'none') return null; const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.right), Math.round(b.bottom)]; };
+      const hit = (a, b) => !!a && !!b && a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+      const toast = box(document.querySelector('#cpToast.on')), ret = box(document.querySelector('#hud .reticle'));
+      const btns = () => [...document.querySelectorAll('.tp-btn')].map(box).filter(Boolean);
+      const inside = (b) => !!b && b[0] >= 0 && b[1] >= 0 && b[2] <= innerWidth && b[3] <= innerHeight;
+      // (#271 first review: the friend's toast with the game's own longest two-line messages, shown by its own toast(), as
+      // a friend leaving, the game stopping or Battle turned on while the checkpoint toast is up)
+      const tw = []; const T2 = R.two;
+      for (const [a, b] of [['Your friend left', 'Keep exploring! They can join again with the same pictures.'], ['The two player game stopped', 'Keep playing on your own. Nothing is lost!'], ['Battle on!', 'FIRE hits your friend\'s mech now. Robots leave you both alone.']]) {
+        if (!T2?.toast) break;
+        T2.toast(a, b); const t = box(document.querySelector('#cpToast.on')), f = box(document.getElementById('twToast'));
+        tw.push({ msg: a, toast: t, tw: f, on: hit(t, f), in: inside(t), onRet: hit(t, ret), onBtn: btns().filter((x) => hit(t, x)).length });
+        clearTimeout(T2.toastT); document.getElementById('twToast').classList.remove('on');
+      }
+      return { A: A.key, fake: !!A.fake, cp: cp?.key, toast, ret, tw, onRet: hit(toast, ret), onBtn: btns().filter((b) => hit(toast, b)), w: innerWidth, h: innerHeight }; })()`);
+    ok(`${sz}: the toast shows inside the screen`, !r.fake && r.toast && r.toast[0] >= 0 && r.toast[1] >= 0 && r.toast[2] <= r.w && r.toast[3] <= r.h, r);
+    ok(`${sz}: the toast doesn't cover the aim reticle (toast ${r.toast}, reticle ${r.ret})`, r.toast && r.ret && !r.onRet, r);
+    ok(`${sz}: nor a touch button`, r.toast && r.onBtn.length === 0, r);
+    ok(`${sz}: with the friend's toast up (its 3 longest real messages) the two don't overlap, and the checkpoint toast stays on screen, off the reticle and the touch buttons`, r.tw.length === 3 && r.tw.every((x) => x.toast && x.tw && !x.on && x.in && !x.onRet && !x.onBtn), r.tw);
+  }
+  return out;
+}
 
 async function main() {
   const all = []; const unfinished = [];
@@ -295,7 +663,7 @@ async function main() {
     const S = launch(); const t0 = Date.now();
     try {
       const C = await connect(S);
-      const res = run === 'logic' ? await runLogic(C) : await runTouch(C);
+      const res = run === 'logic' ? await runLogic(C) : run === 'touch' ? await runTouch(C) : await runSizes(C);
       if (C.errs.length) res.push({ name: run + ': no page errors', pass: false, got: C.errs.slice(0, 10) });
       else res.push({ name: run + ': no page errors', pass: true });
       all.push(...res);
