@@ -12673,10 +12673,15 @@ function separate(dt = 1 / 60) {
     A.pos.x -= dx / d * o * sa; A.pos.z -= dz / d * o * sa; B.pos.x += dx / d * o * sb; B.pos.z += dz / d * o * sb;
     A.pos.y = groundH(A.pos.x, A.pos.z) + rise(A); B.pos.y = groundH(B.pos.x, B.pos.z) + rise(B);
   }
+  // #296: a robot a jump is coming down on (or landed in: eased) is held off rocks and props too, as off a tower's walls,
+  // so the jumper takes the rest itself (below): a Hopper 2 jump onto a downed Charger with a rock just behind it pushed it
+  // up to 1.15 m into the rock. A downed robot is held off them too, anywhere in the world (#303's first review: it has no
+  // walk to take it back out, so a mech's push on a doorstep crowd left it 0.1 to 0.16 m into a rock beside the door)
+  const held = new Set(ease.map((e) => e[1]));
   if (was) bodies.forEach(([B, rb], i) => {
     if (!B.type) return;
     const px = B.pos.x, pz = B.pos.z, t = World.inTower(px, pz, 0);
-    if (!World.keepOut(B, was[i][0], was[i][1])) { offWalls(B, rb); return; }
+    if (!World.keepOut(B, was[i][0], was[i][1])) { offWalls(B, rb, held.has(B) || B.state === 'down'); return; }
     // #259: put back, it gives way sideways along the doorstep instead (its push in turned along the door face), so a mech
     // driving straight in at a robot dead centre on the doorstep slides past it: the push there had nothing sideways in it,
     // the robot was put back every tick and the mech never got in. Away from whatever pushed it, else away from the
@@ -12693,7 +12698,7 @@ function separate(dt = 1 / 60) {
       for (const f of [1, 0.5, 0.25]) if (giveWay(bodies, i, k * f, t)) break;
     }
     B.pos.y += rise(B);
-  });
+  }); else for (const [B, rb] of bodies) if (B.type && held.has(B)) offWalls(B, rb, true);
   // #280 (#288's second review): an eased pair still further in than its push left it (the other was pushed back into it
   // by a third body, or put back off a tower's walls: a downed robot with another just behind it gave way ~0.08 m a tick
   // and the mech stood up to 3 m inside it for over a second): the jumper takes the rest itself, at most SEP_EASE·dt a
@@ -12702,7 +12707,17 @@ function separate(dt = 1 / 60) {
   for (const [J, Y, min, T, w] of ease) {
     const dx = J.pos.x - Y.pos.x, dz = J.pos.z - Y.pos.z, d = Math.hypot(dx, dz);
     let o = min - d; const c = Math.min(o - T, SEP_EASE * dt - (took.get(J) || 0));
-    if (w > 1e-3 && d > 1e-3 && c > 1e-9) { J.pos.x += dx / d * c; J.pos.z += dz / d * c; J.pos.y = groundH(J.pos.x, J.pos.z) + rise(J); took.set(J, (took.get(J) || 0) + c); o -= c; }
+    if (w > 1e-3 && d > 1e-3 && c > 1e-9) {
+      const x0 = J.pos.x, z0 = J.pos.z;
+      J.pos.x += dx / d * c; J.pos.z += dz / d * c; J.pos.y = groundH(J.pos.x, J.pos.z) + rise(J); took.set(J, (took.get(J) || 0) + c); o -= c;
+      // #296: a jumping robot (a Copier clone) is put back off a tower's walls and rocks after this move too, and never
+      // moved in through a door (this pass runs after keepOut and offWalls)
+      if (J.type && !J.net) {
+        offWalls(J, J.spec.radius, true);
+        if (Game.world && World.inTower(J.pos.x, J.pos.z, 0) && !World.inTower(x0, z0, 0)) { J.pos.x = x0; J.pos.z = z0; J.pos.y = groundH(x0, z0) + rise(J); }
+        o = min - Math.hypot(J.pos.x - Y.pos.x, J.pos.z - Y.pos.z);
+      }
+    }
     if (J.eased?.has(Y)) J.eased.set(Y, Math.max(0, o));
   }
 }
@@ -12734,9 +12749,11 @@ function giveWay(bodies, i, k, t) {
 }
 // #283 (Daniel's pick B): a robot of radius rb stepping from (x0, z0) to (x, z) along tower t's door face: where it ends,
 // sliding round the outside of a wall circle it would go into (round its curve as far as the step was long, the way away
-// from the tower) instead of stopping, then out of any other wall circle straight away from its middle; null if it can't
+// from the tower) instead of stopping, then out of any other wall circle straight away from its middle; null if it can't.
+// #296: a rock or a prop's circle the same as a wall circle (a test rock 1.5 m beside a door corner had downed robots
+// slid 0.14 to 0.37 m into it, back and forth)
 function rollWalls(x0, z0, x, z, rb, t) {
-  const L = Math.hypot(x - x0, z - z0), near = obstacles.filter((o) => o.wall && Math.hypot(o.x - x0, o.z - z0) < o.r + rb + L + 2);
+  const L = Math.hypot(x - x0, z - z0), near = obstacles.filter((o) => Math.hypot(o.x - x0, o.z - z0) < o.r + rb + L + 2);
   for (const o of near) {
     const min = o.r + rb;
     if (Math.hypot(x - o.x, z - o.z) >= min - 1e-9) continue;
@@ -12749,7 +12766,10 @@ function rollWalls(x0, z0, x, z, rb, t) {
     }
     x = best[0]; z = best[1]; break;
   }
-  for (let pass = 0; pass < 2; pass++) for (const o of near) {
+  // (#296, Daniel's pick: the tower's wall wins. The last two passes are over its wall circles alone, so with no room between a
+  // rock and a wall circle it ends out of the wall circle, in the rock if it must)
+  for (let pass = 0; pass < 4; pass++) for (const o of near) {
+    if (pass >= 2 && !o.wall) continue;
     const dx = x - o.x, dz = z - o.z, d = Math.hypot(dx, dz), min = o.r + rb;
     if (d < min - 1e-9) { if (d < 1e-6) return null; x = o.x + dx / d * min; z = o.z + dz / d * min; }
   }
@@ -12770,18 +12790,25 @@ const hopOver = (a, b) => { const J = a.hop; if (!(J?.y > 0)) return false; retu
 // #259 (#278's review): a world robot the pushing apart left in a tower's wall circle is moved straight out of it, unless
 // that puts it in a tower. A mech sliding past robots on a doorstep shoved a downed one aside into the doorway's corner circle
 // (0.13 to 0.16 m in), and a downed robot has no walk to take it back out. (Not a two-player peer's robot: its host moves
-// it; nor a flier)
-function offWalls(B, rb) {
-  if (B.net || ROBOT_TYPES[B.type].flies || !World.inTower(B.pos.x, B.pos.z, -(WORLD.inside.wallR + rb))) return;   // (near a tower's walls only)
+// it; nor a flier). #296: out of rocks' and props' circles there too (wedged between a rock and a door's corner circle it
+// was put back into the rock), as mechTick moves a robot out of them; and with `rocks`, anywhere (the meadow included)
+function offWalls(B, rb, rocks = false) {
+  if (B.net || ROBOT_TYPES[B.type].flies || !rocks && !World.inTower(B.pos.x, B.pos.z, -(WORLD.inside.wallR + rb))) return;   // (near a tower's walls only)
   const x0 = B.pos.x, z0 = B.pos.z;
-  for (let pass = 0; pass < 2; pass++) for (const o of obstacles) {
-    if (!o.wall) continue;
+  // (#296, Daniel's pick: the tower's wall wins. The last two passes are over the wall circles near alone, so a downed Knight
+  // or Charger wedged between a rock and a door's corner circle with no room ends out of the wall circle, in the rock if it must)
+  const walls = [], push = (o) => {
     const dx = B.pos.x - o.x, dz = B.pos.z - o.z, d = Math.hypot(dx, dz), min = o.r + rb;
     if (d < min && d > 1e-6) { B.pos.x = o.x + dx / d * min; B.pos.z = o.z + dz / d * min; }
+  };
+  for (let pass = 0; pass < 2; pass++) for (const o of obstacles) {
+    if (!pass && o.wall && Math.abs(o.x - x0) < o.r + rb + 8 && Math.abs(o.z - z0) < o.r + rb + 8) walls.push(o);
+    push(o);
   }
+  for (let pass = 0; pass < 2; pass++) for (const o of walls) push(o);
   if (B.pos.x === x0 && B.pos.z === z0) return;
-  if (World.inTower(B.pos.x, B.pos.z, 0)) { B.pos.x = x0; B.pos.z = z0; return; }
-  B.pos.y = groundH(B.pos.x, B.pos.z) + (B.lift || 0);
+  if (Game.world && World.inTower(B.pos.x, B.pos.z, 0)) { B.pos.x = x0; B.pos.z = z0; return; }
+  B.pos.y = groundH(B.pos.x, B.pos.z) + rise(B);   // (#296: a jumping clone keeps its height)
 }
 
 // ===========================================================================
@@ -13053,7 +13080,11 @@ const WORLD = {
   //   people: [fewest, most] in a tower; wave: m: a person waves at a mech this near; edge: m they keep off the walls
   //   pad / padBlend (#208): the ground under a tower is flattened to its floor, out pad m past its walls (a whole 4 m grid
   //   cell, so no cell along a wall still slopes inside), then blended back to the hillside over padBlend m
-  inside: { door: 11, doorH: 9, wallR: 1.1, wallGap: 2, people: [2, 4], wave: 12, edge: 1.4, shown: 60, ghost: 3, pad: 4, padBlend: 8 },
+  //   doorClear (#296, Daniel's pick C): no rock, tree, cactus or junk pile within this many m of a doorway (the opening
+  //   between its corner circles, out in front of it and round its ends), so the doorstep slide (#283) never has one to push a
+  //   downed robot into (World.nearDoor, dropDoorsteps). 8 m: the #283 (B) crowds' far edges reached 5.5 m from the doorway
+  //   with four downed Bouncers and 7.5 m with four Chargers; it takes out about one prop for every 25 towers (33 over 831)
+  inside: { door: 11, doorH: 9, wallR: 1.1, wallGap: 2, people: [2, 4], wave: 12, edge: 1.4, shown: 60, ghost: 3, pad: 4, padBlend: 8, doorClear: 8 },
   // #167 slice 5: climbing the mountains (the boys' "make it so that you can climb the mountain"; their drawing 5: a tall
   // mountain, a player at its foot saying "Wow!"). A player's mech climbs any slope: it is never stopped, only slowed, and
   // on a steep one it leans in and clambers (its own footfall sound). Down a slope it goes a little faster. The ground's
@@ -13463,6 +13494,7 @@ const World = {
     if (this.savedOf('gone').has(ch.key + ':r')) this.gone.add(ch.key + ':r');   // #198: its robot, beaten and saved
     scene.add(ch.group);
     this.robotsFor(ch);
+    this.dropDoorsteps(ch);   // #296 (Daniel's pick C): no prop by a doorway (after everything else, its robot too, so nothing else moves)
     return ch;
   },
   unload(k) {
@@ -13851,6 +13883,34 @@ const World = {
   // #208: a w m tower's doorway (m between the wall circles either side): WORLD.inside.door, or on a tower too narrow
   // for it, the widest that fits between its corner circles
   doorW(w) { const I = WORLD.inside; return Math.min(I.door, w - 2 * I.wallR); },
+  // #296 (Daniel's pick C): the side a tower spot's door is on (towerInside's first draw from its block's own numbers)
+  doorSide(bx, bz) { return Math.floor(wRng(wHash(bx, bz, 515))() * 4); },
+  // #296 (Daniel's pick C): is a circle of radius r at (x, z) within WORLD.inside.doorClear of a tower's doorway (measured
+  // from the opening between its corner circles: out in front of it and round its two ends). From the seeded tower spots
+  // (cityPlan, as towerPad reads them) of its block and the blocks round it, never the loaded towers, so the answer is the
+  // same whichever chunk loads first
+  nearDoor(x, z, r) {
+    const I = WORLD.inside, B = WORLD.city.block, n = WORLD.chunk / B, bx = Math.floor(x / B), bz = Math.floor(z / B);
+    for (let i = bx - 1; i <= bx + 1; i++) for (let j = bz - 1; j <= bz + 1; j++) {
+      const ci = Math.floor(i / n), cj = Math.floor(j / n), p = this.cityPlan(ci, cj)[(i - ci * n) * n + (j - cj * n)];
+      if (!p.pad) continue;
+      const [nx, nz] = SIDES[this.doorSide(i, j)], a = (x - p.x) * -nz + (z - p.z) * nx, b = (x - p.x) * nx + (z - p.z) * nz - p.w / 2;
+      if (Math.hypot(Math.max(0, Math.abs(a) - this.doorW(p.w) / 2), b) < I.doorClear + r) return true;   // from the doorway's line, its ends included
+    }
+    return false;
+  },
+  // #296 (Daniel's pick C): a built chunk's props near a doorway (nearDoor) are taken out, as dropBroken takes out the ones
+  // smashed: everything is placed first, so every other prop, part, kit and robot stands where it always did (skipping
+  // one while placing would shift the seeded numbers of every prop after it). Not counted as smashed
+  dropDoorsteps(ch) {
+    for (const p of ch.props.filter((q) => q.obs.some((o) => this.nearDoor(o.x, o.z, o.r)))) {
+      for (const o of p.obs) { const i = obstacles.indexOf(o); if (i >= 0) obstacles.splice(i, 1); }
+      const i = Props.list.indexOf(p); if (i >= 0) Props.list.splice(i, 1);
+      p.root.parent?.remove(p.root);
+      ch.props.splice(ch.props.indexOf(p), 1);
+      (ch.doorDropped ||= []).push(p.wkey);
+    }
+  },
   // what the hooks see of a tower
   towerState(t) {
     const M = this.M;

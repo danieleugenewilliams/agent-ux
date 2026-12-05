@@ -22,6 +22,8 @@
 //              shove of either over 0.3 m past its walk, never long deep in the robot below its top;
 //              and onto a Charger with a second one just behind it (it can't slide away; the drive held): out of it soon
 //              after landing, with no shove over 0.3 m;
+//              #296: and onto a downed Charger with a rock just behind it: the Charger no deeper in the rock than a
+//              walk leaves it;
 //            * the camera: never below the ground on the way down, and looking over the slope on the way up;
 //            * the world's robots move as before (they never come into the climb);
 //            * the storage keys the same, nothing new in the record.
@@ -391,6 +393,42 @@ async function runLogic(C) {
   const badP = pair.filter((f) => f.none || !f.ok || !f.landed || f.air < 30 || f.worst > 1e-6 || f.rStep > 0.3 || f.mStep > 0.3 || f.deepN > 12 || f.to1 == null || f.to1 > 20 || f.to05 == null || f.to05 > 30);
   ok(`#280: a running jump onto a Charger with a second one just behind it (${pair.length} runs: 4.5 to 6.5 m apart, downed and live, Hopper 2 and spring legs 2, the drive held): on its arc, under 1 m inside the front one within ${Math.max(...pair.map((f) => f.to1 ?? 999))} ticks of landing (at most 20) and under 0.5 m within ${Math.max(...pair.map((f) => f.to05 ?? 999))} (at most 30), deep in it below its top for at most ${Math.max(...pair.map((f) => f.deepN ?? 99))} air ticks, no one-tick move past a walk over 0.3 m (robots ${Math.max(...pair.map((f) => f.rStep ?? 9)).toFixed(2)} m, mech ${Math.max(...pair.map((f) => f.mStep ?? 9)).toFixed(2)} m)`,
     pair.length === 6 && !badP.length, json ? pair : badP);
+
+  // ---- #296 (#288's review): a downed robot with a rock just behind it isn't squeezed into the rock by a jump coming down
+  // on it. separate() held a robot off a tower's walls but not off rocks, so the eased push drove a downed Charger with a
+  // rock just behind it up to 1.15 m into the rock (a plain walk leaves it ~0.37 m in: mechTick moves it out at the start
+  // of each tick, the push moves it back). A 1.5 m test rock 0.02 m behind a downed Charger on the mech's line (the other
+  // rocks and props within 45 m taken out of obstacles), a Hopper's level 2 from 9 m and spring legs level 2 from 7 m, the
+  // drive held; and the same drive with no jump (the walk). From the jump to 60 ticks after landing, the Charger never
+  // ends a tick deeper in the rock than the walk leaves it (0.05 m slack), and the mech still follows its arc.
+  const rockRun = (jump, at) => C.ev(String.raw`(() => { ${H} const m = m0(); m.upg = { ...(m.upg || {}), spring: 2 }; m.adv = { ...(m.adv || {}), jets: false }; m.hop = null;
+      const fx0 = m.fx; m.fx = { ...(m.fx || {}), jump: ${jump === 'hopper' ? 1.4 : 1} };
+      const gx = 260, gz = 260, run = 30; R.worldGo(gx, gz + run); pose(gx, gz + run, gx, gz - 40); calm();
+      const gone = R.obstacles.filter((o) => Math.hypot(o.x - gx, o.z - gz) < 45); for (const o of gone) R.obstacles.splice(R.obstacles.indexOf(o), 1);
+      for (const q of G.robots) if (Math.hypot(q.pos.x - gx, q.pos.z - gz) < 60) q.pos.x += 5000;
+      const s = R.spawn('charger', gx, gz), q = G.robots.find((z) => z.id === s?.id);
+      const done = () => { m.fx = fx0; R.hold('KeyW', false); if (rock) { const j = R.obstacles.indexOf(rock); if (j >= 0) R.obstacles.splice(j, 1); } R.obstacles.push(...gone); if (q) q.pos.x += 5000; };
+      let rock = null; if (!q) { done(); return { none: true }; }
+      R.damage(q.id, 1e6, 'gun'); rock = { x: gx, z: gz - (1.5 + q.spec.radius + 0.02), r: 1.5, h: 3, kind: 'rock', prop: null }; R.obstacles.push(rock);
+      const g = () => W.h(m.pos.x, m.pos.z), deep = () => rock.r + q.spec.radius - Math.hypot(q.pos.x - rock.x, q.pos.z - rock.z);
+      R.hold('KeyW', true); let jumped = ${jump ? 'null' : 'true'}, k = 0, after = -1, worst = 0, inRock = -9, touch = -1;
+      for (let i = 0; i < 800 && after < 60; i++) {
+        head(gx, gz - 40); q.downT = 99;
+        if (!jumped && m.pos.z - q.pos.z <= ${at}) jumped = R.jump(0);
+        R.step(1); calm(); m.health = m.maxHealth;
+        if (!jumped) continue;
+        ${jump ? '' : 'if (touch < 0 && Math.hypot(m.pos.x - q.pos.x, m.pos.z - q.pos.z) < R.MECH.radius + q.spec.radius) touch = i; if (touch >= 0) after = i - touch - 60;'}
+        if (touch < 0 && ${!jump}) continue;
+        inRock = Math.max(inRock, deep());
+        if (m.hop) { k++; worst = Math.max(worst, Math.abs(m.pos.y - g() - m.hop.y)); } else if (k > 0) after++;
+      }
+      const ok = jumped === true || !!jumped?.ok; done(); R.step(2);
+      return { ok, air: k, landed: ${jump ? 'after >= 0' : 'touch >= 0'}, worst: +worst.toFixed(4), inRock: +inRock.toFixed(3) }; })()`);
+  const walkR = await rockRun('', 0), rocks = [];
+  for (const [jump, at] of [['hopper', 9], ['L2', 7]]) rocks.push({ jump, at, ...(await rockRun(jump, at)) });
+  const badR = rocks.filter((f) => f.none || !f.ok || !f.landed || f.air < 30 || f.worst > 1e-6 || !(f.inRock <= walkR.inRock + 0.05));
+  ok(`#296: a running jump onto a downed Charger with a rock just behind it (Hopper 2 from 9 m, spring legs 2 from 7 m): the Charger no deeper in the rock than a walk leaves it (${rocks.map((f) => f.jump + ' ' + f.inRock + ' m').join(', ')}; walk ${walkR.inRock} m), on its arc`,
+    !walkR.none && walkR.ok && walkR.landed && rocks.length === 2 && !badR.length, { walk: walkR, rocks });
 
   // ---- the camera: coming down, never under the ground between it and the mech; going up, looking over the slope
   r = await C.ev(String.raw`(() => { ${H} const m = m0(), h = G.humans[0], s = summits()[0], f = foot(s), V = h.rig.cam.position.constructor;
