@@ -70,9 +70,8 @@
 //              wall circle or the tower;
 //            * the storage keys the same, nothing new in the record;
 //            * #283 (on a fresh page, after the saves check): a downed Charger, Copier clone, Knight, Satellite or drone 0.6 m
-//              out on a 12, 16 or 20 m tower's doorstep (dead centre and 1.5 m off), player 1 driving straight in on held
-//              keys: never inside, never into a wall circle (a Satellite or drone, slid along the door face, at most 0.095 m
-//              in for at most 8 ticks, and out at the end);
+//              out on a 12, 16 or 20 m tower's doorstep (dead centre and 1.5 m off; #306: a Satellite 3, 3.5 and 4 m off
+//              too), player 1 driving straight in on held keys: never inside, never into a wall circle (0.01 m slack);
 //            * #245 (on a fresh page, after the saves check): a fixed Bouncer or Charger in its squad slot, its leader in
 //              front of a 12 or 16 m tower's door, gets back to its slot within 15 s, never standing in the tower for 2 s,
 //              when the leader is moved to 14 m past the far wall, and when the leader walks twice round the tower first;
@@ -1172,14 +1171,16 @@ async function runLogic(C) {
   // slack). Whether player 1 gets in is reported (a downed Knight, 7.8 m across, can fill a 12 m tower's 9.8 m doorway).
   // (#292) A Satellite and a drone too (a drone comes as a swarm of 6: the first is used, the rest beaten and sent away;
   // every spawned robot is left down 5 km off afterwards, since nothing sweeps a robot that isn't a chunk's). The flying
-  // ones may dip into a doorway's wall circle while #259's slide moves them along the door face. (#301's review) This block
+  // ones dipped into a doorway's wall circle while #259's slide moved them along the door face. (#301's review) This block
   // runs on its own fresh page, after the saves check: on the shared page, after the blocks above, the same Satellite row
   // went 0.085 m in for 6 ticks, 0.108 m for 9, or not in at all from one full run to the next. Most of those blocks step
-  // the game with Math.random unseeded, so the robots and states they leave behind differ each run. On a fresh page it is the same every run, in the full suite and alone: a Satellite 0.085 m in
-  // for 6 ticks (dead centre, 12 m tower) and 0.047 m for 5 (1.5 m off), nothing on the 16 and 20 m towers, the drone 1.4 m
-  // or more off. A slide that skips rollWalls for a flier goes 0.109 and 0.112 m in for 21 ticks, so a flier may go at most
-  // 0.095 m in for at most 8 ticks, and must end out of every circle (0.01 m slack); ground robots keep the 0.01 m slack
-  // at every tick
+  // the game with Math.random unseeded, so the robots and states they leave behind differ each run. On a fresh page it is
+  // the same every run, in the full suite and alone. #306 (#301's own note): a Satellite 3, 3.5 and 4 m off the door's
+  // middle line too. Measured with this check on the game before #306 (349b530), 12 m tower: a Satellite 0.085 m into a
+  // wall circle for 6 ticks dead centre, 0.047 m for 5 at 1.5 m off, and 0.094, 0.112 and 0.116 m for 20, 29 and 25 ticks
+  // at 3, 3.5 and 4 m off (offWalls left out every flier, so nothing moved a downed one back out of a corner circle);
+  // nothing on the 16 and 20 m towers. Since #306 a downed flier is moved out as a ground robot is, so every row keeps the
+  // 0.01 m slack at every tick
   await C.ev(`localStorage.clear()`); await C.open(1280, 800, false);
   await C.ev(String.raw`(() => { ${H} R.player('tester'); R.world(true); R.start(0); R.manual(true); R.step(2); return true; })()`);
   for (const W0 of [12, 16, 20]) {
@@ -1188,7 +1189,8 @@ async function runLogic(C) {
       if (!P) return { none: true };
       const rnd = Math.random; let sd = 283; Math.random = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
       try { const rows = [];
-        for (const type of ['charger', 'clone', 'knight', 'satellite', 'drone']) for (const a0 of [0, 1.5]) {
+        const list = ['charger', 'clone', 'knight', 'satellite', 'drone'].flatMap((type) => [0, 1.5].map((a0) => [type, a0])).concat([3, 3.5, 4].map((a0) => ['satellite', a0]));   // (#306: a Satellite further along the door face)
+        for (const [type, a0] of list) {
           goCity(P.k); calm(); R.step(2); const t = tw(P.key), h = t.w / 2, nx = t.door.nx, nz = t.door.nz, at = (a, b) => ({ x: t.x - nz * a + nx * b, z: t.z + nx * a + nz * b }), m = m0();
           const me = at(0, h + 12); ready(); pose(me.x, me.z, -nx, -nz); R.step(2);
           const p = at(a0, h + 0.6), s0 = R.spawn(type, p.x + 30, p.z + 30), s = Array.isArray(s0) ? s0[0] : s0, q = G.robots.find((o) => o.id === s.id);
@@ -1205,13 +1207,13 @@ async function runLogic(C) {
             const pm = loc(t, m.pos.x, m.pos.z); if (W.inTower(m.pos.x, m.pos.z, 0)?.key === t.key && pm.b < h - 4) inAt = +((i + 1) / 60).toFixed(2);
           }
           R.hold('KeyW', false);
-          rows.push({ type, a0, wasDown, downAll, inAt, qIn, minQ: +minQ.toFixed(2), wallQ: +wallQ.toFixed(3), wallT, wallEnd: +wallEnd.toFixed(3), slid: type === 'satellite' || type === 'drone', loaded: !!real(P.key) });
+          rows.push({ type, a0, wasDown, downAll, inAt, qIn, minQ: +minQ.toFixed(2), wallQ: +wallQ.toFixed(3), wallT, wallEnd: +wallEnd.toFixed(3), loaded: !!real(P.key) });
           away(q);
         }
         return { key: P.key, w: ${W0}, rows };
       } finally { Math.random = rnd; R.hold('KeyW', false); } })()`);
-    ok(`#283: a downed Charger, clone, Knight, Satellite and drone on a ${W0} m tower's doorstep (dead centre and 1.5 m off), player 1 driving straight in: never inside, never into a wall circle (${(r.rows || []).map((q) => q.type + (q.a0 ? ' ' + q.a0 + ' m off' : '') + ': ' + q.qIn + ' ticks inside, closest to a wall circle ' + q.wallQ + ' m' + (q.wallT ? ' (' + q.wallT + ' ticks in)' : '') + ', ' + (q.inAt == null ? 'player 1 still out after 10 s' : 'player 1 in at ' + q.inAt + ' s')).join('; ')})`,
-      !r.none && r.rows.length === 10 && r.rows.every((q) => q.loaded && q.wasDown && q.downAll && q.qIn === 0 && q.minQ >= r.w / 2 && (q.slid ? q.wallQ >= -0.095 && q.wallT <= 8 && q.wallEnd >= -0.01 : q.wallQ >= -0.01)), r);
+    ok(`#283: a downed Charger, clone, Knight, Satellite and drone on a ${W0} m tower's doorstep (dead centre and 1.5 m off; #306: a Satellite 3, 3.5 and 4 m off too), player 1 driving straight in: never inside, never into a wall circle (${(r.rows || []).map((q) => q.type + (q.a0 ? ' ' + q.a0 + ' m off' : '') + ': ' + q.qIn + ' ticks inside, closest to a wall circle ' + q.wallQ + ' m' + (q.wallT ? ' (' + q.wallT + ' ticks in)' : '') + ', ' + (q.inAt == null ? 'player 1 still out after 10 s' : 'player 1 in at ' + q.inAt + ' s')).join('; ')})`,
+      !r.none && r.rows.length === 13 && r.rows.every((q) => q.loaded && q.wasDown && q.downAll && q.qIn === 0 && q.minQ >= r.w / 2 && q.wallQ >= -0.01), r);
   }
 
   // ---- #245: a squadmate whose leader goes past a tower goes round it and catches up (on a fresh page, after the saves
