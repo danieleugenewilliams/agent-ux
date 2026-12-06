@@ -6591,10 +6591,11 @@ const Body = {
     for (const L of md.lights) if (L.mat === M) L.mat = N;
     return N;
   },
-  // the tiers on model md (player 0's): every section's materials as its tier says, the tier-4 lights and extras
-  dress(md) {
+  // the tiers on model md (player 0's): every section's materials as its tier says, the tier-4 lights and extras.
+  // #311: or the tiers T the friend's mech m shows (Two.lookOn), on its model here
+  dress(md, T = this.tiers(), m = Game.humans[0]?.mech) {
     if (!md?.paintMats) return null;
-    const T = this.tiers(), fin = md.finish ?? null, glowNow = Game.humans[0]?.mech?.glow ?? 1;
+    const fin = md.finish ?? null, glowNow = m?.glow ?? 1;
     md.lights = md.lights.filter((L) => !L.tier);
     for (const x of md.tierX || []) x.removeFromParent();
     md.tierX = []; md.pieceMats ||= new Map();
@@ -17988,7 +17989,8 @@ $('tmSound').addEventListener('click', (e) => { e.stopPropagation(); Sfx.setMute
 // #167 slice 7: two players in the endless world, on two screens at home (Daniel's Q5: as Wild World's W3). The transport, the
 // room (a code of 4 pictures), the panel, the friend's face and the arrow are Wild World's; the relay is the same one
 // (scripts/ww-relay.mjs), which puts window.WW_RELAY in the page it serves. No relay (Pages, or the file opened): one calm line.
-//   Only an icon and a colour ever leave this page (av): no name, no record, no paint, no squadmate's name.
+//   Only an icon and a colour ever leave this page (av), and (#311) the mech's look (lookOf: its shapes, upgrade levels, the
+// advanced parts on it, finish, paint, the pilot's emblem icon and tiers, as it shows): no name, no record, no squadmate's name.
 //   Each robot is run by ONE of the two pages (its owner: the one it came out on). On the other it's a puppet (r.net): drawn from
 // the owner's `st` (30 a second), no brain; a hit on it is sent to the owner. A robot that meets its own double (both pages had
 // that chunk) is the host's. Whoever does a thing keeps it: the finder the part, the fixer the squadmate, the taker the parts; a
@@ -18154,7 +18156,7 @@ const Two = {
     this.page = 'together'; this.msg = '';
     this.peer = { av: this.cleanAv(null), hi: false, snaps: [], m: null, robots: new Map(), known: new Set(), seen: 0, paused: false, health: 1,
       q: [], fly: null, seq: 0, inSeq: 0, shots: [], hurts: new Map(), hurtMe: [], shotsIn: 0, battle: false };
-    const m = Game.humans[0].mech;
+    const m = Game.humans[0].mech; this.lookSent = null;   // (#311: the look goes to this friend in the first pulse)
     Net.send({ t: 'hi', g: 'rb', v: TWO.v, world: 'rb' + WORLD.seed, seed: WORLD.seed, av: this.av(), x: r2(m.pos.x), z: r2(m.pos.z) });
     this.stopped = this.isStopped();
     this.pulseT = setInterval(() => this.pulse(), 1000 / TWO.hz);
@@ -18190,11 +18192,15 @@ const Two = {
     else if (why) { this.page = 'off'; this.met = false; }
     this.draw();
   },
-  freeMech(m) {
-    scene.remove(m.model.root);
+  freeMech(m) { this.freeModel(m.model); },
+  // (#311: keep = geometry the model it's swapped for uses too; the tier-4 extras' (Body.xGeo) are every mech's, never freed)
+  freeModel(md, keep = new Set()) {
+    scene.remove(md.root);
+    for (const g of Object.values(Body.xGeo || {})) keep.add(g);
     const seen = new Set();
-    m.model.root.traverse((o) => { if (o.isMesh && !o.geometry.userData.shared) o.geometry.dispose(); else if (o.isSprite && !seen.has(o.material)) { seen.add(o.material); o.material.dispose(); } });
-    m.model.pilot?.badge.material.map?.dispose();
+    md.root.traverse((o) => { if (o.isMesh && !o.geometry.userData.shared && !keep.has(o.geometry)) o.geometry.dispose(); else if (o.isSprite && !seen.has(o.material)) { seen.add(o.material); o.material.dispose(); } });
+    if (md.treads) md.treads.tex.dispose();
+    md.pilot?.badge.material.map?.dispose();
   },
   isStopped() { return Game.paused || document.hidden; },
   paused() { if (this.peer) this.pulse(); },
@@ -18231,17 +18237,61 @@ const Two = {
     for (const r of Game.squad) { r.pos.x = m.pos.x + (Math.random() - 0.5) * 6; r.pos.z = m.pos.z + 5 + Math.random() * 3; r.pos.y = groundH(r.pos.x, r.pos.z) + (r.lift || 0); }
     World.update(true); if (h.rig) h.rig.snap = true;
   },
-  // the friend's mech: the stock walker in their colour, their icon on its back (what they built or painted stays on their page)
+  // the friend's mech, their icon on its back: the stock walker in their colour till their look comes (#311: EV.look, lookOn)
   makeMech(x, z) {
     const P = this.peer; if (P.m) return;
     const m = newMech(x, z, 0);
     Object.assign(m, { peer: true, fx: shapeFx('walker'), upg: {}, adv: {}, feet: { thud: 0, land: 0, roll: 0, air: 0 }, onFootfall() {}, onLand() {} });
-    m.model = buildMech({ ...PAINT, armour: P.av.color }); scene.add(m.model.root);
-    const ic = new THREE.Sprite(new THREE.SpriteMaterial({ depthWrite: false, toneMapped: false, transparent: true, map: iconTex('sleep') }));
-    ic.scale.set(2.4, 2.4, 1); ic.visible = false; ic.renderOrder = 7; m.model.root.add(ic); m.model.icon = ic;
-    const av = P.av;
-    setPilot({ mech: m }, { id: 'friend-' + av.icon + av.color, name: ' ', hex: av.color, emblemIc: av.icon });
+    this.lookOn(m, P.look || null);
     P.m = m; Game.mechs.push(m);
+  },
+  // #311: this player's mech's look, all the friend's page needs to draw it as it is here, read off the model (so a tier-up the
+  // garage hasn't played yet matches too): s = the leg shape, the Spider's legs (4 or 6), the torso and arm shapes; u = the
+  // upgrade levels (UPGRADES order); a = the advanced parts on it; f = the finish; p = the paint [body, trim, decal, emblem]
+  // (the emblem: the pilot's emblem ICON, as the emblem decal draws it here (paintMech): a picture, never the pilot's id or
+  // name); t = the realism tiers shown (BODY_SECTIONS order). Sent (EV.look) when the friend comes and whenever it changes (pulse)
+  lookOf() {
+    const m = Game.humans[0].mech, md = m.model, lv = md.up?.lv || {}, p = md.paintNow || Garage.paintNow(), T = md.tierNow?.tiers || {};
+    const em = (Game.pilot || Game.humans[0].pilot)?.emblemIc ?? 'star';
+    return { s: [md.legShape, md.legCount === 6 ? 6 : 4, md.torsoShape, md.armShape], u: UPGRADES.map((U) => lv[U.id] || 0),
+      a: ADVANCED.filter((A) => m.adv?.[A.id]).map((A) => A.id), f: md.finish ?? null, p: [p.body, p.trim, p.decal, em], t: BODY_SECTIONS.map((S) => T[S.id] || 0) };
+  },
+  // a look off the wire, checked: each piece one the game has (else as built), or null if it isn't a look at all. em: one of
+  // the pilots' emblem icons, else the friend's own icon
+  cleanLook(o) {
+    if (!o || typeof o !== 'object' || !Array.isArray(o.s) || !Array.isArray(o.u) || !Array.isArray(o.p)) return null;
+    const sh = (sec, v) => (BODY_SHAPES[sec].find((S) => S.id === v) || BODY_SHAPES[sec][0]).id, legs = sh('legs', o.s[0]);
+    const body = paintColour(o.p[0]), trim = paintColour(o.p[1]), D = typeof o.p[2] === 'string' ? decalOf(o.p[2]) : null;
+    return { legs, n: legs === 'spider' && o.s[1] === 6 ? 6 : 4, torso: sh('torso', o.s[2]), arms: sh('arms', o.s[3]),
+      lv: upLevels({ upgrades: Object.fromEntries(UPGRADES.map((U, i) => [U.id, o.u[i]])) }),
+      adv: Object.fromEntries(ADVANCED.map((A) => [A.id, Array.isArray(o.a) && o.a.includes(A.id)])),
+      f: o.f === 'gold' || METALS.some((M) => M.id === o.f) ? o.f : null,
+      p: body && trim && D ? { body, trim, decal: D.id } : { body: PAINT.armour, trim: PAINT.trim, decal: 'none' },
+      em: typeof o.p[3] === 'string' && PILOTS.some((P) => P.emblemIc === o.p[3]) ? o.p[3] : this.peer?.av.icon ?? 'smile',
+      t: Object.fromEntries(BODY_SECTIONS.map((S, i) => [S.id, Array.isArray(o.t) ? clamp(Math.floor(twN(o.t[i])), 0, BODY.max) : 0])) };
+  },
+  // #311: the friend's mech m drawn as their look L (cleanLook; null: the stock walker in their colour), on a model made afresh
+  // as the clone's is (buildClone): the shapes, the upgrade pieces, the finish, the paint, then the tiers. The 💤 sprite moves
+  // over and the old model's own geometry goes (as swapModel). Only the look: m's energy and hits are their page's, as before
+  lookOn(m, L) {
+    const P = this.peer, av = P.av, old = m.model;
+    const md = L ? buildMech(PAINT, L.legs, L.n === 6 ? 6 : null, L.torso, L.arms) : buildMech({ ...PAINT, armour: av.color });
+    if (L) { dressUpgrades(md, L.lv, L.adv); md.finish = L.f; }
+    if (old?.icon) { md.root.add(old.icon); md.icon = old.icon; }
+    else {
+      const ic = new THREE.Sprite(new THREE.SpriteMaterial({ depthWrite: false, toneMapped: false, transparent: true, map: iconTex('sleep') }));
+      ic.scale.set(2.4, 2.4, 1); ic.visible = false; ic.renderOrder = 7; md.root.add(ic); md.icon = ic;
+    }
+    if (old) { const keep = new Set(); md.root.traverse((o) => { if (o.geometry) keep.add(o.geometry); }); this.freeModel(old, keep); }
+    m.model = md; scene.add(md.root);
+    // (the pilot before the paint: setPilot paints a model that has its decals with this page's own paint). Its emblem is the
+    // friend's pilot's (L.em), so the emblem decal and the badge on its back are the ones on the friend's own screen
+    const em = L?.em ?? av.icon, pilot = { id: 'friend-' + av.icon + av.color + '-' + em, name: ' ', hex: av.color, emblemIc: em };
+    setPilot({ mech: m }, pilot);
+    if (L) { paintMech(md, L.p, pilot); Body.dress(md, L.t, m); }
+    P.look = L;
+    syncMechModel(m);
+    return md;
   },
   // ---- sending ----
   // st, 30 a second (paused too: a paused friend stands still, and is left alone)
@@ -18250,6 +18300,7 @@ const Two = {
     const stop = this.isStopped(), m = Game.humans[0].mech;
     if (stop && !this.stopped && P.hi && !P.paused) this.giveNear();
     this.stopped = stop;
+    { const lk = this.lookOf(), k = JSON.stringify(lk); if (k !== this.lookSent) { this.lookSent = k; this.say({ e: 'look', lk }); } }   // #311
     this.flush();
     const s = { t: 'st', k: P.inSeq, m: [m.pos.x, m.pos.y, m.pos.z, m.legHeading, m.torsoYaw, m.aimPitch, m.speed, m.phase % (Math.PI * 200)].map(r2), h: [Math.round(m.health), m.maxHealth], p: stop ? 1 : 0, d: m.state === 'down' ? r2(Math.max(0.01, m.downT)) : 0 };
     if (m.hop) s.j = r2(m.hop.y);
@@ -18329,7 +18380,7 @@ const Two = {
     b.state = twN(m.d) > 0 ? 'down' : 'up'; b.downT = twN(m.d);
     P.hop = twN(m.j, 0, 0, 60);
     b.swing = Array.isArray(m.w) && typeof m.w[0] === 'string' && Object.hasOwn(WEAPON, m.w[0]) && WEAPON[m.w[0]].dur ? Object.assign(b.swing || {}, { w: m.w[0], t: twN(m.w[1], 0, 0, 5), hit: true }) : null;
-    b.charge = null; b.shield = 0;
+    b.charge = null; b.shield = m.sh === 1 ? 1 : 0;   // (#311: its 🛡️ bubble shows while theirs has hits left; a hit on it is still their page's)
     if (Array.isArray(m.s)) for (const s of m.s.slice(0, TWO.shots)) this.ghost(s);
     if (Array.isArray(m.r)) for (const a of m.r.slice(0, TWO.robots)) if (Array.isArray(a) && twId(a[0])) { const r = P.robots.get(a[0]); if (r) this.take(r, a.slice(1), now); }
     for (const [n, r] of P.robots) if (P.clock - r.net.seen > 1000) this.drop(r);
@@ -18343,6 +18394,12 @@ const Two = {
   },
   EV: {
     new(o, P) { if (twId(o.n)) this.puppet(o, P); },
+    // #311: the friend's mech's look (lookOf), when they came and each time it changed: their mech here is made anew with it
+    look(o, P) {
+      const L = this.cleanLook(o.lk); if (!L || !P.m) return;
+      const k = JSON.stringify(L); if (k === P.lookKey) return;
+      P.lookKey = k; this.lookOn(P.m, L);
+    },
     hurt(o, P) {
       const r = this.mine(o.n); if (!r || r.state !== 'glitched') return;
       const w = typeof o.w === 'string' && (Object.hasOwn(WEAPON, o.w) || Object.hasOwn(ROBOT_HITS, o.w)) ? o.w : 'gun';
