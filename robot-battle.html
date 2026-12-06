@@ -8463,6 +8463,13 @@ const TRACER = { streak: 13, muzzle: 3.2 };   // streak length (m); the barrel's
 // players' mechs and pass through robots; a squadmate Sniper's hit glitched robots.
 // Each look has its own colours: amber for the cannon, red for a glitched Sniper, cyan for a squadmate.
 const MECH_HIT = { y: 4.8, r: 2.8 };   // a player's mech as a target for robots' rounds
+// #306 (Daniel: a jump dodges a punch or kick from the friend): in a Battle, a punch or kick misses the friend's mech once its
+// feet are this many m higher than the attacker's (Axes.feet: their jumps), as a jump clears the Knight's axe and the
+// Centipede's dig. The punch lands at the hull's middle (MECH_HIT.y up): it goes under the friend's hit ball (MECH_HIT, what
+// the rounds and the lock aim at) once that ball has risen more than its radius. The kick lands on the legs, half that high
+// (where its sparks go): it goes under the friend's feet once they're higher than that. So a level-1 spring jump (2.6 m)
+// clears a kick at its top but not a punch, and a level-2 one (4.2 m) clears both
+const BATTLE_CLEAR = { punch: MECH_HIT.r, kick: MECH_HIT.y * 0.5 };
 const Bullets = {
   list: [], pool: [], looks: {},
   init() {
@@ -9004,7 +9011,8 @@ function meleeStrike(m, w) {
   const f = Two.foe(m);   // #167 slice 8: in a Battle, the friend's mech in reach and in the arc
   if (f) {
     const dx = f.pos.x - m.pos.x, dz = f.pos.z - m.pos.z, d = Math.hypot(dx, dz) || 1;
-    if (d <= MECH.radius * 2 + W.reach && Math.abs(wrapAngle(Math.atan2(-dx, -dz) - face)) <= W.arc) { Two.strike(f, dmg, w, dx, dz, new V3(f.pos.x - dx / d * MECH.radius, f.pos.y + MECH_HIT.y * (w === 'kick' ? 0.5 : 1), f.pos.z - dz / d * MECH.radius)); any = true; }
+    const up = Axes.feet(f) - Axes.feet(m);   // #306: the friend high enough in a jump is clear of it
+    if (d <= MECH.radius * 2 + W.reach && Math.abs(wrapAngle(Math.atan2(-dx, -dz) - face)) <= W.arc && !(up >= BATTLE_CLEAR[w])) { Two.strike(f, dmg, w, dx, dz, new V3(f.pos.x - dx / d * MECH.radius, f.pos.y + MECH_HIT.y * (w === 'kick' ? 0.5 : 1), f.pos.z - dz / d * MECH.radius)); any = true; }
   }
   // and any tree, rock or fence within reach and in the arc (a prop counts once, however many circles it has)
   for (const p of Props.list) {
@@ -12792,10 +12800,11 @@ const hopOver = (a, b) => { const J = a.hop; if (!(J?.y > 0)) return false; retu
 // #259 (#278's review): a world robot the pushing apart left in a tower's wall circle is moved straight out of it, unless
 // that puts it in a tower. A mech sliding past robots on a doorstep shoved a downed one aside into the doorway's corner circle
 // (0.13 to 0.16 m in), and a downed robot has no walk to take it back out. (Not a two-player peer's robot: its host moves
-// it; nor a flier). #296: out of rocks' and props' circles there too (wedged between a rock and a door's corner circle it
+// it; nor a flier that's up: #306, a downed Satellite slid along a 12 m tower's door face 3 to 4 m off its middle line went
+// 0.09 to 0.12 m into a corner circle, so a downed flier is moved out too). #296: out of rocks' and props' circles there too (wedged between a rock and a door's corner circle it
 // was put back into the rock), as mechTick moves a robot out of them; and with `rocks`, anywhere (the meadow included)
 function offWalls(B, rb, rocks = false) {
-  if (B.net || ROBOT_TYPES[B.type].flies || !rocks && !World.inTower(B.pos.x, B.pos.z, -(WORLD.inside.wallR + rb))) return;   // (near a tower's walls only)
+  if (B.net || ROBOT_TYPES[B.type].flies && B.state !== 'down' || !rocks && !World.inTower(B.pos.x, B.pos.z, -(WORLD.inside.wallR + rb))) return;   // (near a tower's walls only)
   const x0 = B.pos.x, z0 = B.pos.z;
   // (#296, Daniel's pick: the tower's wall wins. The last two passes are over the wall circles near alone, so a downed Knight
   // or Charger wedged between a rock and a door's corner circle with no room ends out of the wall circle, in the rock if it must)
