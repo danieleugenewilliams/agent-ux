@@ -51,6 +51,12 @@
 //              Bouncer (downed, up and held still, or up) dead centre on the doorstep, or 0.3 m off it; the Bouncer never inside
 //              and never into the doorway's wall circles; and three downed Bouncers across the doorstep (2.2 or 3 m apart):
 //              none inside or into a wall circle, the middle one sliding aside without buzzing back and forth (3 reversals at most);
+//            * #305: a live Bouncer's misbounce (forced) from 0.6, 2 or 3 m out on a 12, 16 or 20 m tower's door line, along
+//              the door face either way, 13 m: never into a wall circle on its way, landing or after, never inside;
+//              a live Bouncer's hop at a Charger moved 14 m along the face past the doorway's corner during the hop (2.5 or
+//              3 m out, 20 or 28 m/s, either way): the same (bouncerFly's each-tick check); and World.hopWalls direct on a
+//              made-up wall circle: overlapping and heading out null, heading further in held at take-off, a graze null,
+//              0.01 m in stopped, a clear way in stopped 0.05 m back, one ending short null;
 //            * #283 (Daniel's pick B): three or four downed Bouncers side by side 0.6 m out across a 12, 16 or 20 m tower's
 //              doorstep (2.2 or 3 m apart), player 1 12 m out driving in on held keys, straight or 25 degrees either side:
 //              player 1 inside within 6 s every time; none ever inside or past the door's line, none into a wall circle,
@@ -566,6 +572,110 @@ async function runLogic(C) {
     ok(`#259: three downed Bouncers across a ${W0} m tower's doorstep, player 1 driving straight in: none inside, none into a wall circle, the middle one doesn't buzz (${(r.rows || []).map((q) => q.gap + ' m apart: ' + q.flips + ' reversals, closest to a wall circle ' + q.wallQ + ' m, ' + (q.inAt == null ? 'player 1 still out after 10 s' : 'player 1 in at ' + q.inAt + ' s')).join('; ')})`,
       !r.none && r.rows.length === 2 && r.rows.every((q) => q.loaded && q.allDown && q.qIn === 0 && q.wallQ >= -0.01 && q.flips <= 3), r);
   }
+
+  // ---- #305: a hop keeps off a tower's wall circles on its way. #259's live-Bouncer row (a Bouncer up on the doorstep, left
+  // to itself) failed now and then with it up to 1.66 m into a wall circle: a wild hop (the 15% misbounce, off in a random
+  // direction 5 to 13 m) ran along the door face, outside the tower's square, so hopStop let it go, and its straight way
+  // went through the doorway's corner circle and the front wall. Here the misbounce is forced, not left to chance: a live
+  // Bouncer 0.6, 2 or 3 m out from a 12, 16 or 20 m tower's door on its middle line, player 1 12 m out on that line in
+  // reach, crouched to hop at once; Math.random as hop() asks it (the caller read off the stack) gives the misbounce, the
+  // way along the door face (either way) and 13 m; every other call is seeded. Each tick of the hop, its landing and 1 s
+  // after: none into a wall circle (0.01 m slack), never inside the tower
+  for (const W0 of [12, 16, 20]) {
+    r = await C.ev(String.raw`(() => { ${H} ${WALLGAP} let P = null;
+      for (let k = 0; k < 30 && !P; k++) { if (!goCity(k)) break; const t = R.worldTowers().find((q) => q.w === ${W0}); if (t) P = { k, key: t.key }; }
+      if (!P) return { none: true };
+      const rnd = Math.random; let sd = 305, want = null, n = 0;
+      Math.random = () => { const c = want && (new Error().stack.split('\n')[2] || '').trim(); if (c && /^at hop \(/.test(c) && n < 3) return want[n++]; return (sd = (sd * 16807) % 2147483647) / 2147483647; };
+      try { const rows = [];
+        for (const b0 of [0.6, 2, 3]) for (const side of [1, -1]) {
+          goCity(P.k); calm(); R.step(2); const t = tw(P.key), h = t.w / 2, nx = t.door.nx, nz = t.door.nz, at = (a, b) => ({ x: t.x - nz * a + nx * b, z: t.z + nx * a + nz * b }), m = m0();
+          const me = at(0, h + 12); ready(); pose(me.x, me.z, -nx, -nz); R.step(2);
+          const p = at(0, h + b0), s = R.spawn('bouncer', p.x + 30, p.z + 30), q = G.robots.find((o) => o.id === s.id);
+          q.pos.x = p.x; q.pos.z = p.z; q.pos.y = W.h(p.x, p.z); q.speed = 0; q.legHeading = q.torsoYaw = Math.atan2(-nx, -nz);
+          q.ai.mode = 'crouch'; q.ai.t = 0;
+          const ang = Math.atan2(side * nx, side * -nz);   // (along the door face: world (cos, sin) = side x (-nz, nx))
+          want = [((ang % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI) / (2 * Math.PI), 0, 1 - 1e-9]; n = 0;
+          const w0 = q.wild || 0; let wallQ = Infinity, qIn = 0, air = 0, landed = null, far = 0;
+          for (let i = 0; i < 180 && (landed == null || i < landed + 60); i++) {
+            R.step(1); if (n >= 3) want = null; for (const o of G.robots) if (o !== q && o.state === 'glitched') o.pos.x += 5000; m.health = m.maxHealth;
+            if (q.air) air++; else if (air && landed == null) landed = i;
+            wallQ = Math.min(wallQ, wallGap(t, q)); if (W.inTower(q.pos.x, q.pos.z, 0)?.key === t.key) qIn++;
+            far = Math.max(far, Math.abs(loc(t, q.pos.x, q.pos.z).a));
+          }
+          want = null;
+          rows.push({ b0, side, wild: (q.wild || 0) - w0, air, landed, qIn, wallQ: +wallQ.toFixed(2), far: +far.toFixed(2), loaded: !!real(P.key) });
+          q.air = null; q.pos.x += 5000;
+        }
+        return { key: P.key, w: ${W0}, rows };
+      } finally { Math.random = rnd; } })()`);
+    ok(`#305: a live Bouncer's misbounce along a ${W0} m tower's door face never goes into a wall circle (${(r.rows || []).map((q) => q.b0 + ' m out, ' + (q.side > 0 ? 'one way' : 'the other') + ': closest ' + q.wallQ + ' m, ' + q.far + ' m along').join('; ')})`,
+      !r.none && r.rows.length === 6 && r.rows.every((q) => q.loaded && q.wild === 1 && q.air > 0 && q.landed != null && q.qIn === 0 && q.wallQ >= -0.01), r);
+  }
+
+  // ---- #305 (#312's review): a hop following a robot keeps off the wall circles each tick (bouncerFly), not only at take-off.
+  // The forced misbounce above never follows a robot, so it never reached that check: without it, a Bouncer that hopped at
+  // a Charger which then ran past the doorway's corner cut through the corner circle (down to -0.10 m on a 12 m tower,
+  // -0.53 m on a 20 m one). A live Bouncer 0.6 m out on a 12, 16 or 20 m tower's door line, crouched to hop at once, a
+  // Charger 10 m out on that line (player 1 12 m out, behind it, so the Charger is the first in its plan); Math.random as
+  // hop() asks it gives 0.5 (no misbounce: it aims at the Charger), every other call seeded. From take-off the Charger is
+  // moved 14 m along the face either way, ending 2.5 or 3 m out, at 20 or 28 m/s. Each tick of the hop, its landing and
+  // 1 s after: none into a wall circle (0.01 m slack), never inside the tower, and the hop did set off following the Charger
+  for (const W0 of [12, 16, 20]) {
+    r = await C.ev(String.raw`(() => { ${H} ${WALLGAP} let P = null;
+      for (let k = 0; k < 30 && !P; k++) { if (!goCity(k)) break; const t = R.worldTowers().find((q) => q.w === ${W0}); if (t) P = { k, key: t.key }; }
+      if (!P) return { none: true };
+      const rnd = Math.random; let sd = 312;
+      Math.random = () => { const c = (new Error().stack.split('\n')[2] || '').trim(); if (/^at hop \(/.test(c)) return 0.5; return (sd = (sd * 16807) % 2147483647) / 2147483647; };
+      try { const rows = [];
+        for (const v of [20, 28]) for (const bEnd of [2.5, 3]) for (const side of [1, -1]) {
+          goCity(P.k); calm(); R.step(2); const t = tw(P.key), h = t.w / 2, nx = t.door.nx, nz = t.door.nz, at = (a, b) => ({ x: t.x - nz * a + nx * b, z: t.z + nx * a + nz * b }), m = m0();
+          const me = at(0, h + 12); ready(); pose(me.x, me.z, -nx, -nz); R.step(2);
+          const put = (type, p) => { const s = R.spawn(type, p.x + 30, p.z + 30), o = G.robots.find((x) => x.id === s.id); o.pos.x = p.x; o.pos.z = p.z; o.pos.y = W.h(p.x, p.z); o.speed = 0; return o; };
+          const c0 = at(0, h + 10), c1 = at(side * 14, h + bEnd), L = Math.hypot(c1.x - c0.x, c1.z - c0.z);
+          const ch = put('charger', c0), q = put('bouncer', at(0, h + 0.6));
+          q.legHeading = q.torsoYaw = Math.atan2(-nx, -nz); q.ai.mode = 'crouch'; q.ai.t = 0;
+          const w0 = q.wild || 0, s0 = q.hopStops || 0; let wallQ = Infinity, qIn = 0, air = 0, landed = null, followed = false, run = 0;
+          for (let i = 0; i < 240 && (landed == null || i < landed + 60); i++) {
+            if (air) run = Math.min(L, run + v / 60);
+            ch.pos.x = c0.x + (c1.x - c0.x) * run / L; ch.pos.z = c0.z + (c1.z - c0.z) * run / L; ch.pos.y = W.h(ch.pos.x, ch.pos.z); ch.speed = 0;
+            R.step(1); for (const o of G.robots) if (o !== q && o !== ch && o.state === 'glitched') o.pos.x += 5000; m.health = m.maxHealth;
+            if (q.air) { if (!air) followed = q.air.body === ch; air++; } else if (air && landed == null) landed = i;
+            wallQ = Math.min(wallQ, wallGap(t, q)); if (W.inTower(q.pos.x, q.pos.z, 0)?.key === t.key) qIn++;
+          }
+          rows.push({ v, bEnd, side, followed, wild: (q.wild || 0) - w0, stops: (q.hopStops || 0) - s0, air, landed, qIn, wallQ: +wallQ.toFixed(2), loaded: !!real(P.key) });
+          q.air = null; q.pos.x += 5000; ch.pos.x += 5000;
+        }
+        return { key: P.key, w: ${W0}, rows };
+      } finally { Math.random = rnd; } })()`);
+    ok(`#305: a live Bouncer's hop at a Charger running past a ${W0} m tower's doorway corner never goes into a wall circle (${(r.rows || []).map((q) => q.v + ' m/s to ' + q.bEnd + ' m out, ' + (q.side > 0 ? 'one way' : 'the other') + ': closest ' + q.wallQ + ' m' + (q.stops ? ', let go' : '')).join('; ')})`,
+      !r.none && r.rows.length === 8 && r.rows.every((q) => q.loaded && q.followed && q.wild === 0 && q.air > 0 && q.landed != null && q.qIn === 0 && q.wallQ >= -0.01), r);
+  }
+
+  // ---- #305 (#312's review): World.hopWalls itself, on one made-up wall circle with every other obstacle set aside for the
+  // call (so nothing else is in the way). Circle radius 1.2, body radius 1.6: a hop is stopped by it within 2.795 m of its
+  // middle (the two radii less a 0.005 m graze). Rows: overlapping it at take-off and heading out: null; overlapping it and
+  // heading further in: held where it took off; a way passing 0.002 m inside 2.8 m of it (a graze): null; one passing 0.01 m
+  // inside: stopped, outside it; a clear way into it: stopped 0.05 m back from where it would go in (2.845 m out); a way
+  // ending 0.5 m short of it: null. (This pins the take-off rule both ways, the 0.005 m graze and the 0.05 m back-off)
+  r = await C.ev(String.raw`(() => { const R = window.__rb, W = R.World, O = R.obstacles, keep = O.splice(0, O.length);
+    const o = { x: 37.3, z: -21.9, r: 1.2, wall: true, kind: 'wall' }, rad = 1.6, M = o.r + rad - 0.005;
+    const P = (d, a) => ({ x: o.x + Math.cos(a) * d, z: o.z + Math.sin(a) * d });
+    // a way passing d from the middle, across it at angle a
+    const across = (d, a) => { const c = P(d, a + Math.PI / 2), ux = Math.cos(a), uz = Math.sin(a); return [{ x: c.x - ux * 10, z: c.z - uz * 10 }, { x: c.x + ux * 10, z: c.z + uz * 10 }]; };
+    const hw = (f, to) => { const s = W.hopWalls(f.x, f.z, to, rad); return s && { x: +s.x.toFixed(5), z: +s.z.toFixed(5), out: +(Math.hypot(s.x - o.x, s.z - o.z) - M).toFixed(4) }; };
+    const near = (s, p) => !!s && Math.hypot(s.x - p.x, s.z - p.z) < 1e-4;
+    try { O.push(o); const rows = [];
+      { const f = P(2, 0.7); const s = hw(f, P(12, 0.7)); rows.push({ name: 'overlapping, heading out', s, pass: s === null }); }
+      { const f = P(2, 0.7); const s = hw(f, P(8, 0.7 + Math.PI)); rows.push({ name: 'overlapping, heading further in', s, pass: near(s, f) }); }
+      { const [f, to] = across(M + 0.003, 2.1); const s = hw(f, to); rows.push({ name: 'grazing (0.002 m in)', s, pass: s === null }); }
+      { const [f, to] = across(M - 0.005, 2.1); const s = hw(f, to); rows.push({ name: 'passing 0.01 m in', s, pass: !!s && s.out > 0 }); }
+      { const s = hw(P(12, -1.3), P(0, -1.3)), want = P(M + 0.05, -1.3); rows.push({ name: 'clear, into it', s, want: { x: +want.x.toFixed(5), z: +want.z.toFixed(5) }, pass: near(s, want) }); }
+      { const s = hw(P(12, -1.3), P(M + 0.5, -1.3)); rows.push({ name: 'ending short of it', s, pass: s === null }); }
+      return { rows, n: keep.length };
+    } finally { O.length = 0; O.push(...keep); } })()`);
+  ok(`#305: World.hopWalls on a made-up wall circle: ${(r.rows || []).map((q) => q.name + ' ' + (q.s ? 'stopped ' + q.s.out + ' m outside' : 'null') + (q.pass ? '' : ' (WRONG)')).join('; ')}`,
+    r.rows?.length === 6 && r.rows.every((q) => q.pass) && r.n > 0, r);
 
   // ---- #283 (Daniel's pick B): a crowd across a doorstep doesn't block player 1. A downed robot put back off the doorway
   // gave way only to a spot no further into any other body or wall circle, so with three or four side by side the middle
