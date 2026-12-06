@@ -12,6 +12,8 @@
 //            2 b: a knockdown: "I win!" on both screens, then both mechs reboot where they stand with full energy;
 //            3 a: the storage the same on both pages (keys and every record); off on either: no more hits; leave: off
 //            #293: a cannon round and a rail shot at the friend in mid-jump aim at the mech where it is in the air, and hit there
+//            (#306: an EM pulse too, and each shot's line within 0.5 m of the hull's middle up there);
+//            #306 (Daniel: a jump dodges): a punch or kick at the friend 3 m up in a jump misses; landed, it lands
 //   reach  - #275: keyboard and pad reach both toggles on the desktop pause screen: B and the pad's B turn Battle on and off,
 //            P and the pad's Back open 2 Players (Esc and the pad's B close it; with no pad, P shows the panel's cursor); paused,
 //            the bag's B hint steps aside; with no friend, B does nothing
@@ -420,21 +422,55 @@ const RUNS = {
     // pos.y += hop.y, sent in the st), so the lock and the hit shape (MECH_HIT: the hull's middle 4.8 m up, 2.8 m round) rise
     // with it. The friend jumps (spring legs, 4.2 m); once this page sees it 3 m or more up (more than MECH_HIT's 2.8, so a
     // shot aimed at the ground spot would miss), only this page runs on and fires: the hit lands nearer the hull's middle in
-    // the air than on the ground, within its 2.8 m, and the friend's page takes it off its energy
+    // the air than on the ground, within its 2.8 m, and the friend's page takes it off its energy. #306 (#302's review): the
+    // EM pulse too; the ground height is read only once this page sees the friend landed (its hop gone); and the shot's own
+    // line (as it leaves: the round's or pulse's way, the rail's beam) passes within 0.5 m of the hull's middle up there, so
+    // an aim too high (or too low) that still clips the 2.8 m ball fails
     await A.js(`G.unlocked.add('rail'); return 1;`);
-    for (const w of ['gun', 'rail']) {
+    for (const w of ['gun', 'em', 'rail']) {
       await full(); await face(15);
+      const landed = await steps(150, () => A.js(`return !(T.peer.hop > 0);`));
       const g0 = await A.js(`return T.peer.m.pos.y;`), b0 = await me(B);
       const jumped = await B.js(`const m = m0(), s = m.upg.spring; m.upg.spring = 2; const j = R.jump(0); m.upg.spring = s; return j.ok;`);
       const up = await steps(60, async () => { const y = await A.js(`return T.peer.m.pos.y;`); return y - g0 >= 3 ? y - g0 : 0; });
-      const s = await A.js(`const f = T.peer.m, d0 = T.dealt, o = T.strike; let at = null;
+      const s = await A.js(`const f = T.peer.m, me = m0(), d0 = T.dealt, o = T.strike, os = T.shot; let at = null, aim = null;
         T.strike = function (q, dmg, k, dx, dz, p) { if (q === f && !at && p) at = { y: p.y, fy: f.pos.y }; return o.apply(this, arguments); };
-        try { R.fire(0, '${w}'); R.step(80); } finally { T.strike = o; } return { at, fy: f.pos.y, dealt: T.dealt - d0 };`);
+        T.shot = function (k, a, b, owner) {
+          if (!aim && (k === 'railfx' || owner === me && k === '${w}')) {
+            let dx = b.x, dy = b.y, dz = b.z; if (k === 'railfx') { dx -= a.x; dy -= a.y; dz -= a.z; } const L = Math.hypot(dx, dy, dz) || 1; dx /= L; dy /= L; dz /= L;
+            const cx = f.pos.x, cy = f.pos.y + 4.8, cz = f.pos.z, t = (cx - a.x) * dx + (cy - a.y) * dy + (cz - a.z) * dz;
+            const px = a.x + dx * t, py = a.y + dy * t, pz = a.z + dz * t;
+            aim = { kind: k, y: +py.toFixed(3), hull: +cy.toFixed(3), off: +Math.hypot(px - cx, py - cy, pz - cz).toFixed(3) };
+          }
+          return os.apply(this, arguments);
+        };
+        try { R.fire(0, '${w}'); R.step(80); } finally { T.strike = o; T.shot = os; } return { at, aim, fy: f.pos.y, dealt: T.dealt - d0 };`);
       await run(4000, async () => s.dealt > 0 && (await me(B)).h < b0.h - 1); const b1 = await me(B);
       const air = s.at ? s.at.fy + 4.8 : null, ground = g0 + 4.8;
-      ok(`a jumping friend: the ${w} aims where the mech is in the air (${up ? up.toFixed(1) : '?'} m up; hit at ${s.at ? s.at.y.toFixed(1) : 'none'}, hull's middle ${air ? air.toFixed(1) : '?'} up there, ${ground.toFixed(1)} on the ground), and the friend's page takes it (${b0.h} to ${Math.round(b1.h)})`,
-        jumped && up >= 3 && s.dealt > 0 && s.at && Math.abs(s.at.y - air) <= 2.8 && Math.abs(s.at.y - air) < Math.abs(s.at.y - ground) && b1.h < b0.h - 1, { jumped, up, g0, s, air, ground, b0, b1 });
+      ok(`a jumping friend: the ${w} aims where the mech is in the air (${up ? up.toFixed(1) : '?'} m up; its line ${s.aim ? s.aim.off.toFixed(2) + ' m from the hull\'s middle, at ' + s.aim.y.toFixed(1) + ' for ' + s.aim.hull.toFixed(1) : 'not seen'}; hit at ${s.at ? s.at.y.toFixed(1) : 'none'}, hull's middle ${air ? air.toFixed(1) : '?'} up there, ${ground.toFixed(1)} on the ground), and the friend's page takes it (${b0.h} to ${Math.round(b1.h)})`,
+        landed && jumped && up >= 3 && s.dealt > 0 && s.aim && s.aim.off <= 0.5 && s.at && Math.abs(s.at.y - air) <= 2.8 && Math.abs(s.at.y - air) < Math.abs(s.at.y - ground) && b1.h < b0.h - 1, { landed, jumped, up, g0, s, air, ground, b0, b1 });
       await run(6000, async () => !(await B.js(`return !!m0().hop;`)));
+    }
+    // #306 (Daniel: a jump dodges a punch or kick from the friend): a punch or kick at the friend's mech up in a jump misses
+    // (BATTLE_CLEAR: a punch once its feet are 2.8 m higher than the puncher's, a kick 2.4 m), as a jump clears the Knight's
+    // axe and the Centipede's dig; then, the friend landed again, the same punch and kick from the same spot land. The friend
+    // jumps (spring legs, 4.2 m); once this page sees its feet 3 m or more up, only this page runs on and swings
+    for (const w of ['punch', 'kick']) {
+      await full(); await face(4);
+      const landed = await steps(150, () => A.js(`return !(T.peer.hop > 0);`)), b0 = await me(B);
+      const jumped = await B.js(`const m = m0(), s = m.upg.spring; m.upg.spring = 2; const j = R.jump(0); m.upg.spring = s; return j.ok;`);
+      const up = await steps(60, async () => { const y = await A.js(`return T.peer.hop || 0;`); return y >= 3 ? y : 0; });
+      const SW = `const f = T.peer.m, d0 = T.dealt, o = T.strike; let n = 0;
+        T.strike = function (q) { if (q === f) n++; return o.apply(this, arguments); };
+        try { R.fire(0, '${w}'); R.step(60); } finally { T.strike = o; } return { n, dealt: T.dealt - d0, hop: T.peer.hop || 0, d: Math.hypot(f.pos.x - m0().pos.x, f.pos.z - m0().pos.z) };`;
+      const sa = await A.js(SW);
+      await run(6000, async () => !(await B.js(`return !!m0().hop;`)));
+      await run(1500); const b1 = await me(B);
+      const back = await steps(150, () => A.js(`return !(T.peer.hop > 0);`));
+      const sg = await A.js(SW);
+      await run(4000, async () => (await me(B)).h < b1.h - 1); const b2 = await me(B);
+      ok(`a jumping friend: the ${w} misses it ${up ? up.toFixed(1) : '?'} m up (${sa.n} hits, ${sa.d.toFixed(1)} m off; energy ${b0.h} to ${Math.round(b1.h)}), and lands once it's down again (${sg.n} hits, ${sg.dealt} dealt; ${Math.round(b1.h)} to ${Math.round(b2.h)})`,
+        landed && jumped && up >= 3 && sa.hop >= 3 && sa.n === 0 && sa.dealt === 0 && b1.h === b0.h && back && sg.n === 1 && sg.dealt > 0 && b2.h < b1.h - 1, { landed, jumped, up, sa, b0, b1, back, sg, b2 });
     }
     trace('jump');
 
