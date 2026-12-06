@@ -19,6 +19,9 @@
 //             more, and after each join the host's page owns both; copies drifted apart (only the joiner's in reach): the
 //             joiner's goes; a chunk's robot beaten on the friend's page, then the line drops: it doesn't come out again here
 //             when its chunk loads again
+//   looks   - (#311) each sees the friend's mech as the friend built it (legs, torso, arms, upgrade pieces, advanced parts, finish,
+//             paint, tiers), both ways; a change made in the garage while together shows on the other page once they're back
+//             out; and again after a leave and a join; the look frames hold only the look
 //   wire    - every frame sent: no name, id or record, at most 4096 bytes, inside the relay's caps; storage keys the same
 //   touch   - 844 x 390, 740 x 360, 667 x 375: the pause menu and each page of the panel fit, at most 4 touch buttons
 //
@@ -689,6 +692,48 @@ const RUNS = {
     ok("a chunk's robot beaten on the friend's page, then the line drops: here it doesn't come out again when its chunk loads again",
       ck.down && seenK && k0[0].length === 1 && k0[0][0].own && k0[0][0].state === 'down' && k0[1].length === 0 && !away && back && k1.length === 0, { ck, seenK, k0, away, back, k1 });
     await B.js(`T.join(${JSON.stringify(code)}); return 1;`); ok('(and they join again)', await run(8000, together), [await A.st(), await B.st()]);
+  },
+  async looks(ok) {
+    // #311: one reader for both pages and both builds (main's too): what the model shows
+    const LOOK = `const lookOf = (md) => { if (!md) return null; const kinds = {}; for (const o of md.up?.meshes || []) if (o.parent) kinds[o.userData.upgrade] = (kinds[o.userData.upgrade] || 0) + 1;
+      const hex = (role) => (md.paintMats ? [...new Set([...md.paintMats[role].values()].map((c) => '#' + c.color.getHexString()))].sort() : null);
+      return { legs: md.legShape, legCount: md.legCount, torso: md.torsoShape, arms: md.armShape, kinds, finish: md.finish ?? null, body: hex('body'), trim: hex('trim'),
+        decal: md.decals?.planes.some((q) => q.visible) ? md.paintNow?.decal ?? null : 'none', tiers: md.tierNow?.tiers ?? null, extras: (md.tierX || []).length }; };`;
+    const mine = (C) => C.js(LOOK + 'return lookOf(m0().model);'), friend = (C) => C.js(LOOK + 'return lookOf(T.peer?.m?.model);');
+    const same = (a, b) => !!a && !!b && JSON.stringify(a) === JSON.stringify(b);
+    // each page's own mech as built, and its friend's as drawn here, till they match (or 6 s)
+    const match = async () => { let v; await run(6000, async () => { v = { a: await mine(A), aSeen: await friend(B), b: await mine(B), bSeen: await friend(A) }; return same(v.a, v.aSeen) && same(v.b, v.bSeen); }); return v; };
+    const code = await meet();
+    let v = await match();
+    ok("as they meet, each sees the friend's mech as the friend has it", same(v.a, v.aSeen) && same(v.b, v.bSeen), v);
+    // A: a build in the garage while together (paused, the garage open, then back out): the Spider's legs, the Brute torso, Heavy
+    // fists, every upgrade up, the jets, the fusion core, the shield and chrome plating, its own paint and a decal, tier 4 shown
+    const built = await A.js(`R.manual(true); document.dispatchEvent(new Event('pointerlockchange')); const g = R.garage(true, 'mech'), gr = R.Garage.rec();
+      gr.body.unlocked.push('spider', 'brute', 'fists'); gr.unlocks.push('chrome', 'jets', 'fusion', 'shield');
+      G.bag = { armour: 8, motor: 6, battery: 6, wiring: 4, spring: 4, ram: 4, jetboots: 4 };
+      for (const [u, n] of [['armour', 4], ['motor', 3], ['battery', 3], ['wiring', 2], ['spring', 2], ['ram', 2], ['jetboots', 2]]) for (let i = 0; i < n; i++) R.upgrade(u);
+      R.body('legs', 'spider'); R.body('torso', 'brute'); R.body('arms', 'fists'); R.paint('#a77bff', '#3ee07a', 'stars'); R.previewTier(4);
+      const paused = G.paused; R.garage(false); document.getElementById('go')?.click(); return { open: g.on, paused, after: G.paused, look: lookOf(m0().model) };`.replace('return {', LOOK + ' return {'));
+    v = await match();
+    ok("a build made in the garage while together shows on the friend's page once back out: legs, torso, arms, upgrade pieces, the advanced parts, the metal finish, paint, decal and tier 4",
+      built.open && built.paused && !built.after && built.look.legs === 'spider' && built.look.torso === 'brute' && built.look.arms === 'fists' && Object.keys(built.look.kinds).length >= 5 && built.look.finish && built.look.decal === 'stars' && built.look.extras > 0 && same(v.a, v.aSeen) && same(v.b, v.bSeen), { built, v });
+    // B: another build, while playing (the Tracks, the Wedge, Long barrels, ram plates, paint)
+    await B.js(`const gr = R.Garage.rec(); gr.body.unlocked.push('tracks', 'wedge', 'barrels'); G.bag = { ram: 4, spring: 2 }; R.upgrade('ram'); R.upgrade('ram'); R.upgrade('spring');
+      R.body('legs', 'tracks'); R.body('torso', 'wedge'); R.body('arms', 'barrels'); R.paint('#ff4d5e', '#e8ecf4', 'flames'); return 1;`);
+    v = await match();
+    ok("the other way too: the friend's Tracks, Wedge, barrels, ram plates and paint show here", v.b?.legs === 'tracks' && v.b.torso === 'wedge' && v.b.arms === 'barrels' && v.b.kinds.ram && v.b.body?.includes('#ff4d5e') && same(v.a, v.aSeen) && same(v.b, v.bSeen), v);
+    // the Spider with its Mk II's 6 legs, then back to 4: each shows
+    const six = await A.js(`const gr = R.Garage.rec(); gr.body.builds = { ...gr.body.builds, mk2: { step: 99 } }; R.Shapes.setLegs(6); return m0().model.legCount;`);
+    v = await match(); const six2 = v.aSeen?.legCount;
+    await A.js(`R.Shapes.setLegs(4); return 1;`); const v4 = await match();
+    ok(`the Spider's leg count shows as it changes (${six} legs, then 4)`, six2 === six && v4.aSeen?.legCount === 4 && same(v4.a, v4.aSeen), { six, six2, v4: v4.aSeen?.legCount });
+    // a leave and a join: the friend's mech is made again with their look
+    await B.js(`T.leave(); return 1;`); await run(500); await B.js(`T.join(${JSON.stringify(code)}); return 1;`);
+    const back = await run(8000, together); v = await match();
+    ok("after a leave and a join each still sees the friend's own build", back && same(v.a, v.aSeen) && same(v.b, v.bSeen) && v.aSeen?.legs === 'spider' && v.bSeen?.legs === 'tracks', v);
+    // what went over the wire for it: only the look, and no more than the look's own pieces
+    const looks = Wire.frames.map((f) => JSON.parse(f)).filter((m) => m.t === 'ev').flatMap((m) => m.l).filter((o) => o?.e === 'look');
+    ok(`the look frames (${looks.length}) hold only the shapes, upgrade levels, parts on, finish, paint and tiers`, looks.length >= 4 && looks.every((o) => Object.keys(o).sort().join() === 'e,lk' && Object.keys(o.lk).sort().join() === 'a,f,p,s,t,u'), looks.slice(-2));
   },
   async wire(ok) {
     ok(`every frame fits the relay (${Wire.frames.length} frames, the longest ${Math.max(0, ...Wire.frames.map((f) => f.length))} bytes; none dropped by its caps)`, Wire.over === 0 && Wire.capped === 0, { over: Wire.over, capped: Wire.capped });
