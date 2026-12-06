@@ -623,6 +623,25 @@ const RUNS = {
     for (const m of junk) B.peer.send(m);
     const n = await B.js(`return T.peer.inSeq;`); B.peer.send({ t: 'ev', n: n + 1, l: [null, { e: '__proto__' }, { e: 'new', n: '0:7', y: 'constructor' }, { e: 'new', n: '0:8', y: 'charger', p: 'x', g: 'red', ps: ['constructor'] }, { e: 'hurt', n: 'x' }, { e: 'me', a: 'x' }, { e: 'give', n: 3 }, { e: 'part', k: 4 }, { e: 'kit' }, { e: 'smash', k: {} }, { e: 'summit', k: 'nope' }, { e: 'gone' }, { e: 'no' }, { e: 'want', n: '1:99999' }] });
     await run(800); ok('nonsense off the wire does nothing bad', B.errs.length === 0 && await B.js(`return Number.isFinite(m0().pos.x) && T.peer.av.color !== 'red' && T.peer.av.icon !== '<img>';`), B.errs);
+    // #311: junk looks. First a real one (the Spider, painted) so the junk has to make the friend's mech again, then the junk:
+    // the friend's mech is still there, in the game's shapes, stock paint, every level and tier within range
+    const n2 = await B.js(`return T.peer.inSeq;`);
+    B.peer.send({ t: 'ev', n: n2 + 1, l: [{ e: 'look', lk: { s: ['spider', 6, 'brute', 'fists'], u: [4, 3, 3, 2, 2, 2, 2], a: [], f: null, p: ['#a77bff', '#3ee07a', 'stars', 'moon'], t: [2, 2, 2, 2] } }] });
+    await run(400); const real = await B.js(`return { legs: T.peer.m?.model.legShape, body: T.peer.look?.p.body };`);
+    B.peer.send({ t: 'ev', n: n2 + 2, l: [{ e: 'look' }, { e: 'look', lk: 5 }, { e: 'look', lk: null }, { e: 'look', lk: { s: 'x', u: {}, p: 7 } },
+      { e: 'look', lk: { s: ['__proto__', 6, 'constructor', '<b>'], u: [NaN, 'x', {}], a: '__proto__', f: { a: 1 }, p: ['#a77bff', '#3ee07a', 'stars', 'sun'], t: 'x' } },
+      { e: 'look', lk: { s: ['nope', 9, {}, null], u: ['x', -1, 1e9], a: 'x', f: '<b>', p: ['red', '#zzzzzz', 'constructor', '<img>'], t: [99, -4, NaN] } }] });
+    await run(800);
+    const jl = await B.js(`const m = T.peer.m, md = m?.model, L = T.peer.look, max = { armour: 4, motor: 3, battery: 3, wiring: 2, spring: 2, ram: 2, jetboots: 2 };
+      const ids = (A) => A.map((S) => S.id), hex = (role) => [...new Set([...md.paintMats[role].values()].map((c) => '#' + c.color.getHexString()))];
+      return { there: !!md && G.mechs.includes(m) && !!md.root.parent, first: [R.TORSO_SHAPES[0].id, R.ARM_SHAPES[0].id], legs: md?.legShape, n: md?.legCount, torso: md?.torsoShape, arms: md?.armShape,
+        shapes: ids(R.LEG_SHAPES).includes(md?.legShape) && ids(R.TORSO_SHAPES).includes(md?.torsoShape) && ids(R.ARM_SHAPES).includes(md?.armShape) && [2, 4, 6].includes(md?.legCount),
+        body: hex('body'), trim: hex('trim'), decal: md?.decals?.planes.some((q) => q.visible) ?? false, finish: md?.finish ?? null, em: L?.em, icon: T.peer.av.icon,
+        lv: L?.lv, lvOk: !!L && Object.keys(L.lv).every((k) => Object.hasOwn(max, k)) && Object.entries(L.lv).every(([k, v]) => Number.isInteger(v) && v >= 0 && v <= max[k]),
+        tiers: md?.tierNow?.tiers ?? L?.t, tOk: !!L && Object.values(L.t).every((v) => Number.isInteger(v) && v >= 0 && v <= R.BODY.max), adv: L ? Object.values(L.adv).every((v) => v === false) : null };`);
+    ok("junk looks off the wire do nothing bad: the friend's mech is made again in the game's shapes, stock paint, no decal or finish, every level and tier within range",
+      B.errs.length === 0 && real.legs === 'spider' && real.body === '#a77bff' && jl.there && jl.shapes && jl.legs === 'walker' && jl.n === 2 && jl.torso === jl.first[0] && jl.arms === jl.first[1]
+        && jl.body.join() === '#ff8a1f' && jl.trim.join() === '#ffd83d' && !jl.decal && jl.finish === null && jl.em === jl.icon && jl.lvOk && jl.tOk && jl.adv === true, { errs: B.errs, real, jl });
   },
   async drops(ok) {
     const code = await meet(); await quiet();
@@ -698,7 +717,8 @@ const RUNS = {
     const LOOK = `const lookOf = (md) => { if (!md) return null; const kinds = {}; for (const o of md.up?.meshes || []) if (o.parent) kinds[o.userData.upgrade] = (kinds[o.userData.upgrade] || 0) + 1;
       const hex = (role) => (md.paintMats ? [...new Set([...md.paintMats[role].values()].map((c) => '#' + c.color.getHexString()))].sort() : null);
       return { legs: md.legShape, legCount: md.legCount, torso: md.torsoShape, arms: md.armShape, kinds, finish: md.finish ?? null, body: hex('body'), trim: hex('trim'),
-        decal: md.decals?.planes.some((q) => q.visible) ? md.paintNow?.decal ?? null : 'none', tiers: md.tierNow?.tiers ?? null, extras: (md.tierX || []).length }; };`;
+        decal: md.decals?.planes.some((q) => q.visible) ? md.paintNow?.decal ?? null : 'none',
+        emblem: md.decals?.planes.some((q) => q.visible) ? md.decals.mat.map?.userData?.emblem ?? null : null, tiers: md.tierNow?.tiers ?? null, extras: (md.tierX || []).length }; };`;
     const mine = (C) => C.js(LOOK + 'return lookOf(m0().model);'), friend = (C) => C.js(LOOK + 'return lookOf(T.peer?.m?.model);');
     const same = (a, b) => !!a && !!b && JSON.stringify(a) === JSON.stringify(b);
     // each page's own mech as built, and its friend's as drawn here, till they match (or 6 s)
@@ -727,13 +747,20 @@ const RUNS = {
     v = await match(); const six2 = v.aSeen?.legCount;
     await A.js(`R.Shapes.setLegs(4); return 1;`); const v4 = await match();
     ok(`the Spider's leg count shows as it changes (${six} legs, then 4)`, six2 === six && v4.aSeen?.legCount === 4 && same(v4.a, v4.aSeen), { six, six2, v4: v4.aSeen?.legCount });
+    // the emblem decal: A plays another pilot than B's (so the emblem is neither B's pilot's nor A's profile icon), the friend's
+    // page draws A's pilot's emblem, not A's profile icon (or its own pilot's)
+    const em = await A.js(`const P = R.PILOTS.find((q) => q.emblemIc !== G.pilot.emblemIc && q.emblemIc !== T.av().icon); G.pilot = P; G.humans[0].pilot = P; R.paint('#ff5fa2', '#e8ecf4', 'emblem'); return { em: P.emblemIc, icon: T.av().icon };`);
+    const emB = await B.js(`return G.pilot.emblemIc;`); v = await match();
+    ok(`the emblem decal shows the friend's pilot's emblem (${em.em}), not their icon (${em.icon}) or this page's pilot's (${emB})`,
+      v.a?.decal === 'emblem' && v.a.emblem === em.em && v.aSeen?.emblem === em.em && em.em !== em.icon && em.em !== emB && same(v.a, v.aSeen) && same(v.b, v.bSeen), { em, emB, v });
     // a leave and a join: the friend's mech is made again with their look
     await B.js(`T.leave(); return 1;`); await run(500); await B.js(`T.join(${JSON.stringify(code)}); return 1;`);
     const back = await run(8000, together); v = await match();
     ok("after a leave and a join each still sees the friend's own build", back && same(v.a, v.aSeen) && same(v.b, v.bSeen) && v.aSeen?.legs === 'spider' && v.bSeen?.legs === 'tracks', v);
     // what went over the wire for it: only the look, and no more than the look's own pieces
     const looks = Wire.frames.map((f) => JSON.parse(f)).filter((m) => m.t === 'ev').flatMap((m) => m.l).filter((o) => o?.e === 'look');
-    ok(`the look frames (${looks.length}) hold only the shapes, upgrade levels, parts on, finish, paint and tiers`, looks.length >= 4 && looks.every((o) => Object.keys(o).sort().join() === 'e,lk' && Object.keys(o.lk).sort().join() === 'a,f,p,s,t,u'), looks.slice(-2));
+    const ems = await A.js(`return R.PILOTS.map((P) => P.emblemIc);`);
+    ok(`the look frames (${looks.length}) hold only the shapes, upgrade levels, parts on, finish, paint, an emblem icon and tiers`, looks.length >= 4 && looks.every((o) => Object.keys(o).sort().join() === 'e,lk' && Object.keys(o.lk).sort().join() === 'a,f,p,s,t,u' && o.lk.p.length === 4 && ems.includes(o.lk.p[3])), looks.slice(-2));
   },
   async wire(ok) {
     ok(`every frame fits the relay (${Wire.frames.length} frames, the longest ${Math.max(0, ...Wire.frames.map((f) => f.length))} bytes; none dropped by its caps)`, Wire.over === 0 && Wire.capped === 0, { over: Wire.over, capped: Wire.capped });

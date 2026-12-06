@@ -17990,7 +17990,7 @@ $('tmSound').addEventListener('click', (e) => { e.stopPropagation(); Sfx.setMute
 // room (a code of 4 pictures), the panel, the friend's face and the arrow are Wild World's; the relay is the same one
 // (scripts/ww-relay.mjs), which puts window.WW_RELAY in the page it serves. No relay (Pages, or the file opened): one calm line.
 //   Only an icon and a colour ever leave this page (av), and (#311) the mech's look (lookOf: its shapes, upgrade levels, the
-// advanced parts on it, finish, paint and tiers, as it shows): no name, no record, no squadmate's name.
+// advanced parts on it, finish, paint, the pilot's emblem icon and tiers, as it shows): no name, no record, no squadmate's name.
 //   Each robot is run by ONE of the two pages (its owner: the one it came out on). On the other it's a puppet (r.net): drawn from
 // the owner's `st` (30 a second), no brain; a hit on it is sent to the owner. A robot that meets its own double (both pages had
 // that chunk) is the host's. Whoever does a thing keeps it: the finder the part, the fixer the squadmate, the taker the parts; a
@@ -18247,14 +18247,17 @@ const Two = {
   },
   // #311: this player's mech's look, all the friend's page needs to draw it as it is here, read off the model (so a tier-up the
   // garage hasn't played yet matches too): s = the leg shape, the Spider's legs (4 or 6), the torso and arm shapes; u = the
-  // upgrade levels (UPGRADES order); a = the advanced parts on it; f = the finish; p = the paint [body, trim, decal]; t = the
-  // realism tiers shown (BODY_SECTIONS order). Sent (EV.look) when the friend comes and whenever it changes (pulse)
+  // upgrade levels (UPGRADES order); a = the advanced parts on it; f = the finish; p = the paint [body, trim, decal, emblem]
+  // (the emblem: the pilot's emblem ICON, as the emblem decal draws it here (paintMech): a picture, never the pilot's id or
+  // name); t = the realism tiers shown (BODY_SECTIONS order). Sent (EV.look) when the friend comes and whenever it changes (pulse)
   lookOf() {
     const m = Game.humans[0].mech, md = m.model, lv = md.up?.lv || {}, p = md.paintNow || Garage.paintNow(), T = md.tierNow?.tiers || {};
+    const em = (Game.pilot || Game.humans[0].pilot)?.emblemIc ?? 'star';
     return { s: [md.legShape, md.legCount === 6 ? 6 : 4, md.torsoShape, md.armShape], u: UPGRADES.map((U) => lv[U.id] || 0),
-      a: ADVANCED.filter((A) => m.adv?.[A.id]).map((A) => A.id), f: md.finish ?? null, p: [p.body, p.trim, p.decal], t: BODY_SECTIONS.map((S) => T[S.id] || 0) };
+      a: ADVANCED.filter((A) => m.adv?.[A.id]).map((A) => A.id), f: md.finish ?? null, p: [p.body, p.trim, p.decal, em], t: BODY_SECTIONS.map((S) => T[S.id] || 0) };
   },
-  // a look off the wire, checked: each piece one the game has (else as built), or null if it isn't a look at all
+  // a look off the wire, checked: each piece one the game has (else as built), or null if it isn't a look at all. em: one of
+  // the pilots' emblem icons, else the friend's own icon
   cleanLook(o) {
     if (!o || typeof o !== 'object' || !Array.isArray(o.s) || !Array.isArray(o.u) || !Array.isArray(o.p)) return null;
     const sh = (sec, v) => (BODY_SHAPES[sec].find((S) => S.id === v) || BODY_SHAPES[sec][0]).id, legs = sh('legs', o.s[0]);
@@ -18264,6 +18267,7 @@ const Two = {
       adv: Object.fromEntries(ADVANCED.map((A) => [A.id, Array.isArray(o.a) && o.a.includes(A.id)])),
       f: o.f === 'gold' || METALS.some((M) => M.id === o.f) ? o.f : null,
       p: body && trim && D ? { body, trim, decal: D.id } : { body: PAINT.armour, trim: PAINT.trim, decal: 'none' },
+      em: typeof o.p[3] === 'string' && PILOTS.some((P) => P.emblemIc === o.p[3]) ? o.p[3] : this.peer?.av.icon ?? 'smile',
       t: Object.fromEntries(BODY_SECTIONS.map((S, i) => [S.id, Array.isArray(o.t) ? clamp(Math.floor(twN(o.t[i])), 0, BODY.max) : 0])) };
   },
   // #311: the friend's mech m drawn as their look L (cleanLook; null: the stock walker in their colour), on a model made afresh
@@ -18280,8 +18284,9 @@ const Two = {
     }
     if (old) { const keep = new Set(); md.root.traverse((o) => { if (o.geometry) keep.add(o.geometry); }); this.freeModel(old, keep); }
     m.model = md; scene.add(md.root);
-    // (the pilot before the paint: setPilot paints a model that has its decals with this page's own paint)
-    const pilot = { id: 'friend-' + av.icon + av.color, name: ' ', hex: av.color, emblemIc: av.icon };
+    // (the pilot before the paint: setPilot paints a model that has its decals with this page's own paint). Its emblem is the
+    // friend's pilot's (L.em), so the emblem decal and the badge on its back are the ones on the friend's own screen
+    const em = L?.em ?? av.icon, pilot = { id: 'friend-' + av.icon + av.color + '-' + em, name: ' ', hex: av.color, emblemIc: em };
     setPilot({ mech: m }, pilot);
     if (L) { paintMech(md, L.p, pilot); Body.dress(md, L.t, m); }
     P.look = L;
