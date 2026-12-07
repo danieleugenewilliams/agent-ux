@@ -712,8 +712,8 @@ async function runW4(C) {
         if (!others.length) return { x: sx, z: sz, px: p.x, pz: p.z, t: p.t, big: p.big }; } } return null; };
     const at = (L) => W.propsNear(30).find((q) => q.x === L.px && q.z === L.pz);
     const runAt = (L, power, n) => { W.become('human'); W.teleport(L.x, L.z); W.become('rhino'); W.face(Math.PI / 2); W.step(3); const rams0 = S().rams;
-      W.input({ y: -1, powerP: !!power }); let minSpeed = 99; for (let i = 0; i < n; i++) { W.step(1); if (i > 10) minSpeed = Math.min(minSpeed, S().speed); } const s = S(); W.input({});
-      return { past: +(s.x - L.px).toFixed(2), off: +(s.z - L.pz).toFixed(2), speed: +s.speed.toFixed(2), minSpeed: +minSpeed.toFixed(2), rams: s.rams - rams0, lastRam: s.lastRam, fallen: at(L).fallen }; };
+      W.input({ y: -1, powerP: !!power }); let minSpeed = 99, maxSpeed = 0; for (let i = 0; i < n; i++) { W.step(1); maxSpeed = Math.max(maxSpeed, S().speed); if (i > 10) minSpeed = Math.min(minSpeed, S().speed); } const s = S(); W.input({});
+      return { past: +(s.x - L.px).toFixed(2), off: +(s.z - L.pz).toFixed(2), speed: +s.speed.toFixed(2), minSpeed: +minSpeed.toFixed(2), maxSpeed: +maxSpeed.toFixed(2), rams: s.rams - rams0, lastRam: s.lastRam, fallen: at(L).fallen }; };
     const o = {};
     const a = lane(['savanna', 'forest', 'farm'], (p) => p.knock && !p.big && !p.fallen && p.col > 0 && p.t !== 'drift');
     if (a) { o.small = a; o.walk = runAt(a, false, 150); o.ram = runAt(a, true, 60); }
@@ -723,8 +723,8 @@ async function runW4(C) {
   ok(`a walking rhino is stopped by a small ${r.small?.t} (${r.walk?.past} m short of its middle after 2.5 s; it stays up: ${!r.walk?.fallen})`, r.small && r.walk.past < 0 && !r.walk.fallen && r.walk.rams === 0, r);
   ok(`a charging rhino rams it: the ${r.small?.t} falls over (${r.ram?.fallen}, ${r.ram?.rams} ram${r.ram?.rams === 1 ? '' : 's'}: ${JSON.stringify(r.ram?.lastRam)}), and it runs on ${r.ram?.past} m past it, never slowing below ${r.ram?.minSpeed} m/s`,
     r.small && r.ram.fallen && r.ram.rams >= 1 && r.ram.lastRam?.t === r.small.t && r.ram.past > 3 && r.ram.minSpeed > 12.5, r);
-  ok(`a ${r.bigOne?.big ? 'big ' : ''}${r.bigOne?.t} stops a walking rhino (${r.walkBig?.past} m short) and a charging one can't knock it over (still up: ${!r.glance?.fallen}): it glances off and gets ${r.glance?.past} m past it (${r.glance?.off} m to the side), not stuck`,
-    r.bigOne && r.walkBig.past < 0 && !r.glance.fallen && r.glance.rams === 0 && r.glance.past > 2 && !r.walkBig.fallen, r);
+  ok(`a ${r.bigOne?.big ? 'big ' : ''}${r.bigOne?.t} stops a walking rhino (${r.walkBig?.past} m short) and a charging one can't knock it over (still up: ${!r.glance?.fallen}): it glances off and gets ${r.glance?.past} m past it (${r.glance?.off} m to the side), not stuck, never faster than the charge (${r.glance?.maxSpeed} m/s at most; the ram ${r.ram?.maxSpeed})`,
+    r.bigOne && r.walkBig.past < 0 && !r.glance.fallen && r.glance.rams === 0 && r.glance.past > 2 && !r.walkBig.fallen && r.glance.maxSpeed <= 13.3 && r.ram?.maxSpeed <= 13.3, r);
   // ---- in the water: the shark's dash, the octopus on the floor and its ink, the whale deep and its spout, the polar bear's swim
   r = await ev(String.raw`const w = findBiome('water', W.SPAWN.x, W.SPAWN.z, { depth: -6.5 }); if (!w) return { w: null };
     const sp = (form, power) => { W.become('human'); W.teleport(w.x, w.z); W.become(form); W.look(Math.PI / 2, 0.3); W.step(30); const x0 = S().x; W.input({ y: -1, powerP: !!power }); W.step(60); W.input({}); return +(S().x - x0).toFixed(2); };

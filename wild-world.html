@@ -2002,8 +2002,10 @@ function tickPlayer(dt, inp) {
         const nx = dx / d, nz = dz / d; P.x = p.x + nx * r; P.z = p.z + nz * r;
         if (P.roll > 0 || P.slide > 0) { P.vx *= 0.3; P.vz *= 0.3; }
         if (ramming) {   // glance off: slide round it at the charge's speed, the way that's nearer where it was heading (head-on: its right)
-          const hx = P.x - x0, hz = P.z - z0, side = (-nz * hx + nx * hz) >= 0 ? 1 : -1, g = 13 * dt;
-          P.x += -nz * side * g; P.z += nx * side * g;
+          // the sideways part of this tick's move is replaced, not added to, so the whole move stays at the charge's speed (no lurch)
+          const hx = P.x - x0, hz = P.z - z0, side = (-nz * hx + nx * hz) >= 0 ? 1 : -1, tx = -nz * side, tz = nx * side, g = speed * dt;
+          const along = hx * tx + hz * tz, across = hx * nx + hz * nz, want = Math.sqrt(Math.max(0, g * g - across * across));
+          P.x += tx * (want - along); P.z += tz * (want - along);
         }
       }
     }
