@@ -16,9 +16,12 @@
 //            * the storage keys the same, nothing new in the record (a checkpoint is kept for the run only).
 //   touch  - at 844 x 390 with touch: a checkpoint reached with the game's own loop running: the toast shows inside the
 //            screen, at most 4 touch buttons, no sideways scroll.
+//   sizes  - at 12 sizes (rb-no-names' 7 among them): the checkpoint toast inside the screen, off the aim reticle and the
+//            touch buttons; and with the friend's toast up, shown with each of the game's real messages (#300: every one
+//            of them, read from robot-battle.html so a new or longer one can't be missed), the two never overlap.
 //
 // Usage:
-//   node scripts/rb-world-checkpoints.mjs                     # ./robot-battle.html: logic, then touch
+//   node scripts/rb-world-checkpoints.mjs                     # ./robot-battle.html: logic, touch, then sizes
 //   node scripts/rb-world-checkpoints.mjs --logic             # the logic run only
 //   node scripts/rb-world-checkpoints.mjs path/or/url.html --json
 // Chrome: CHROME=/path, else Playwright's chrome-headless-shell, else Google Chrome / Chromium. Node 22+.
@@ -626,9 +629,43 @@ async function runTouch(C) {
 // #271: the checkpoint toast at each of the 7 sizes the suites use (rb-no-names' SIZES), with touch: it shows inside the
 // screen and covers neither the aim reticle, the friend's toast (#twToast, shown with its longest real messages) nor a touch button
 // plus the other sizes the rb-* suites open (390x844, 412x915, 1024x768, 1280x800), and 1280x800 without touch too (a desktop)
+// #300: every message the friend's toast shows (TwoP.toast's own words). The sizes run shows each one, so the longest
+// (the tallest on that screen: a 3-line wrap on a narrow one can beat a longer string) is always among them, and
+// toastWords() reads every quoted word in a this.toast( call from robot-battle.html so a new message fails here until listed
+const TW_MSGS = [
+  ['Your friend left', 'Keep exploring! They can join again with the same pictures.'],
+  ['The two player game stopped', 'Keep playing on your own. Nothing is lost!'],
+  ['Your friend is in a different world', 'Open the same page on both.'],
+  ['Your friend is here!', 'Find their face, or follow the arrow.'],
+  ['Battle on!', "FIRE hits your friend's mech now. Robots leave you both alone."],
+  ['Battle is on for you', 'It starts when your friend turns it on too.'],
+  ['Your friend wants to battle!', 'Turn on Battle in the pause menu to fight.'],
+  ['Your friend is fixing that one', ''], ['Your friend turned Battle off', ''], ['Battle off', ''],
+];
+function toastWords(src) {
+  const calls = [], words = [];
+  for (let i = src.indexOf('this.toast('); i >= 0; i = src.indexOf('this.toast(', i + 1)) {
+    let j = i + 'this.toast('.length, depth = 1; calls.push(i);
+    while (j < src.length && depth > 0) {
+      const c = src[j];
+      if (c === "'" || c === '"' || c === '`') {
+        let k = j + 1, w = '';
+        while (k < src.length && src[k] !== c) { if (src[k] === '\\') { w += src[k + 1]; k += 2; } else w += src[k++]; }
+        words.push(w); j = k + 1; continue;
+      }
+      if (c === '(') depth++; else if (c === ')') depth--;
+      j++;
+    }
+  }
+  return { calls: calls.length, words };
+}
 const SIZES = ['360x740', '568x320', '740x360', '844x390', '667x375', '768x1024', '820x1180', '390x844', '412x915', '1024x768', '1280x800', '1280x800 desktop'];
 async function runSizes(C) {
   const out = [], ok = (name, pass, got) => { out.push({ name: 'sizes: ' + name, pass: !!pass, got: pass && !json ? undefined : got }); return !!pass; };
+  // (#300) the list below is every message the game's friend's toast shows: none left out
+  let src = ''; try { src = /^file:/.test(url) ? fs.readFileSync(fileURLToPath(url), 'utf8') : await (await fetch(url)).text(); } catch {}
+  const tw = toastWords(src), listed = new Set(TW_MSGS.flat().filter(Boolean)), missing = [...new Set(tw.words.filter((w) => w && !listed.has(w)))];
+  ok(`the friend's toast messages checked are all the game's (${tw.calls} this.toast( calls, ${new Set(tw.words).size} words, all of them among the ${TW_MSGS.length} messages)`, tw.calls >= 8 && tw.words.length >= 10 && missing.length === 0, { calls: tw.calls, missing });
   for (const sz of SIZES) {
     const [w, h] = sz.split(' ')[0].split('x').map(Number), touch = !sz.includes('desktop');
     await C.ev(`localStorage.clear()`).catch(() => {});
@@ -641,18 +678,21 @@ async function runSizes(C) {
       const inside = (b) => !!b && b[0] >= 0 && b[1] >= 0 && b[2] <= innerWidth && b[3] <= innerHeight;
       // (#271 first review: the friend's toast with the game's own longest two-line messages, shown by its own toast(), as
       // a friend leaving, the game stopping or Battle turned on while the checkpoint toast is up)
+      // (#300: every real message, two-line and one-line, each shown by toast() with the checkpoint toast up; the friend's
+      // toast itself inside the screen too)
       const tw = []; const T2 = R.two;
-      for (const [a, b] of [['Your friend left', 'Keep exploring! They can join again with the same pictures.'], ['The two player game stopped', 'Keep playing on your own. Nothing is lost!'], ['Battle on!', 'FIRE hits your friend\'s mech now. Robots leave you both alone.']]) {
+      for (const [a, b] of ${JSON.stringify(TW_MSGS)}) {
         if (!T2?.toast) break;
         T2.toast(a, b); const t = box(document.querySelector('#cpToast.on')), f = box(document.getElementById('twToast'));
-        tw.push({ msg: a, toast: t, tw: f, on: hit(t, f), in: inside(t), onRet: hit(t, ret), onBtn: btns().filter((x) => hit(t, x)).length });
+        tw.push({ msg: a, two: !!b, toast: t, tw: f, h: f ? f[3] - f[1] : 0, on: hit(t, f), in: inside(t), twIn: inside(f), onRet: hit(t, ret), onBtn: btns().filter((x) => hit(t, x)).length });
         clearTimeout(T2.toastT); document.getElementById('twToast').classList.remove('on');
       }
       return { A: A.key, fake: !!A.fake, cp: cp?.key, toast, ret, tw, onRet: hit(toast, ret), onBtn: btns().filter((b) => hit(toast, b)), w: innerWidth, h: innerHeight }; })()`);
     ok(`${sz}: the toast shows inside the screen`, !r.fake && r.toast && r.toast[0] >= 0 && r.toast[1] >= 0 && r.toast[2] <= r.w && r.toast[3] <= r.h, r);
     ok(`${sz}: the toast doesn't cover the aim reticle (toast ${r.toast}, reticle ${r.ret})`, r.toast && r.ret && !r.onRet, r);
     ok(`${sz}: nor a touch button`, r.toast && r.onBtn.length === 0, r);
-    ok(`${sz}: with the friend's toast up (its 3 longest real messages) the two don't overlap, and the checkpoint toast stays on screen, off the reticle and the touch buttons`, r.tw.length === 3 && r.tw.every((x) => x.toast && x.tw && !x.on && x.in && !x.onRet && !x.onBtn), r.tw);
+    const tall = r.tw.filter((x) => x.two && x.tw).sort((p, q) => q.h - p.h)[0], bad = r.tw.filter((x) => !(x.toast && x.tw && !x.on && x.in && x.twIn && !x.onRet && !x.onBtn));
+    ok(`${sz}: with the friend's toast up (each of its ${TW_MSGS.length} real messages; the tallest two-line one here "${tall?.msg}", ${tall?.h} px) the two don't overlap, both stay on screen, and the checkpoint toast stays off the reticle and the touch buttons`, r.tw.length === TW_MSGS.length && tall && bad.length === 0, { tall, bad });
   }
   return out;
 }
