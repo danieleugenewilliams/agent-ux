@@ -12729,7 +12729,13 @@ function separate(dt = 1 / 60) {
       // included: was at most that in all, so a held walk took most of it. Checked again after every push below: ease)
       const T = Math.max(0, Math.min(o, left) - SEP_EASE * dt); o -= T; E.set(k, T); ease.push([J, k, min, T, J === A ? wa : wb]);
     }
-    const sa = wa / (wa + wb), sb = wb / (wa + wb);
+    let sa = wa / (wa + wb), sb = wb / (wa + wb);
+    // #296 (Daniel's yes: item 2): a jump still in the air takes none of the push off a robot it's coming down on (or
+    // beside); the robot slides out from under it all, so the jump lands where its arc goes. Its small share each tick
+    // held it back, and a running jump onto a downed Charger came down about 1.3 m short of where it lands with nothing
+    // there. A robot held back (a rock, a tower's wall, a second robot behind it) still leaves the jumper the rest, eased
+    // (below). (Not off a two-player peer's robot: its host moves it)
+    if (E && J.hop?.y > 0 && k.type && !k.net) { sa = J === A ? 0 : 1; sb = 1 - sa; }
     A.pos.x -= dx / d * o * sa; A.pos.z -= dz / d * o * sa; B.pos.x += dx / d * o * sb; B.pos.z += dz / d * o * sb;
     A.pos.y = groundH(A.pos.x, A.pos.z) + rise(A); B.pos.y = groundH(B.pos.x, B.pos.z) + rise(B);
   }
