@@ -33,7 +33,8 @@
 //              scroll; the wheel's 31 slots, the book's 30 cards and the pause menu fit with no overlap.
 //   w4       - W4 (#166): the eleven new powers measured (crab, shark, octopus, whale, worm, beetle, centipede, polar bear, penguin,
 //              snake, camel), the rhino's charge (#315: 13 m/s for 10 s; it rams small trees and rocks over and runs on, a walking rhino
-//              is stopped by them, and it glances off a big one instead of sticking), desert sand slowing all but its own animals, and a cave walked into with the stick: it gets dark (and
+//              is stopped by them, and it glances off a big one instead of sticking, never faster than it was going, a gentle stick included, and
+//              at a wedge of two big things close together it gets through or stops, never shaking back and forth), desert sand slowing all but its own animals, and a cave walked into with the stick: it gets dark (and
 //              light again outside, whatever the time of day), a centipede is live in its hall, its side wall stops you, the camera
 //              stays inside with you, and the hill is solid from outside. Over it: an eagle flies across high up (no dark, no drop), lands
 //              on top, a walk off the top never drops into the hall, a centipede climbs up and over; a slithering snake passes a big rock.
@@ -711,20 +712,56 @@ async function runW4(C) {
         const others = W.propsNear(26).filter((q) => COLS(q) && !(q.x === p.x && q.z === p.z) && q.x > sx - 2 && q.x < p.x + 12 && Math.abs(q.z - sz) < q.col + 3.5);
         if (!others.length) return { x: sx, z: sz, px: p.x, pz: p.z, t: p.t, big: p.big }; } } return null; };
     const at = (L) => W.propsNear(30).find((q) => q.x === L.px && q.z === L.pz);
-    const runAt = (L, power, n) => { W.become('human'); W.teleport(L.x, L.z); W.become('rhino'); W.face(Math.PI / 2); W.step(3); const rams0 = S().rams;
-      W.input({ y: -1, powerP: !!power }); let minSpeed = 99, maxSpeed = 0; for (let i = 0; i < n; i++) { W.step(1); maxSpeed = Math.max(maxSpeed, S().speed); if (i > 10) minSpeed = Math.min(minSpeed, S().speed); } const s = S(); W.input({});
+    const runAt = (L, power, n, stick = 1) => { W.become('human'); W.teleport(L.x, L.z); W.become('rhino'); W.face(Math.PI / 2); W.step(3); const rams0 = S().rams;
+      W.input({ y: -stick, powerP: !!power }); let minSpeed = 99, maxSpeed = 0; for (let i = 0; i < n; i++) { W.step(1); maxSpeed = Math.max(maxSpeed, S().speed); if (i > 10) minSpeed = Math.min(minSpeed, S().speed); } const s = S(); W.input({});
       return { past: +(s.x - L.px).toFixed(2), off: +(s.z - L.pz).toFixed(2), speed: +s.speed.toFixed(2), minSpeed: +minSpeed.toFixed(2), maxSpeed: +maxSpeed.toFixed(2), rams: s.rams - rams0, lastRam: s.lastRam, fallen: at(L).fallen }; };
     const o = {};
     const a = lane(['savanna', 'forest', 'farm'], (p) => p.knock && !p.big && !p.fallen && p.col > 0 && p.t !== 'drift');
     if (a) { o.small = a; o.walk = runAt(a, false, 150); o.ram = runAt(a, true, 60); }
     const b = lane(['forest', 'savanna', 'farm'], (p) => p.col > 0.8 && !p.fallen && p.big && p.knock && p.t !== 'drift') || lane(['farm'], (p) => p.t === 'hay' && !p.fallen);
-    if (b) { o.bigOne = b; o.walkBig = runAt(b, false, 150); o.glance = runAt(b, true, 90); }
+    if (b) { o.bigOne = b; o.walkBig = runAt(b, false, 150); o.glance = runAt(b, true, 90); o.soft = runAt(b, true, 150, 0.4); }
     W.become('human'); return o;`);
   ok(`a walking rhino is stopped by a small ${r.small?.t} (${r.walk?.past} m short of its middle after 2.5 s; it stays up: ${!r.walk?.fallen})`, r.small && r.walk.past < 0 && !r.walk.fallen && r.walk.rams === 0, r);
   ok(`a charging rhino rams it: the ${r.small?.t} falls over (${r.ram?.fallen}, ${r.ram?.rams} ram${r.ram?.rams === 1 ? '' : 's'}: ${JSON.stringify(r.ram?.lastRam)}), and it runs on ${r.ram?.past} m past it, never slowing below ${r.ram?.minSpeed} m/s`,
     r.small && r.ram.fallen && r.ram.rams >= 1 && r.ram.lastRam?.t === r.small.t && r.ram.past > 3 && r.ram.minSpeed > 12.5, r);
   ok(`a ${r.bigOne?.big ? 'big ' : ''}${r.bigOne?.t} stops a walking rhino (${r.walkBig?.past} m short) and a charging one can't knock it over (still up: ${!r.glance?.fallen}): it glances off and gets ${r.glance?.past} m past it (${r.glance?.off} m to the side), not stuck, never faster than the charge (${r.glance?.maxSpeed} m/s at most; the ram ${r.ram?.maxSpeed})`,
     r.bigOne && r.walkBig.past < 0 && !r.glance.fallen && r.glance.rams === 0 && r.glance.past > 2 && !r.walkBig.fallen && r.glance.maxSpeed <= 13.3 && r.ram?.maxSpeed <= 13.3, r);
+  ok(`with the stick pushed only 0.4 of the way the charging rhino goes ${r.soft?.minSpeed}-${r.soft?.maxSpeed} m/s and glances off the ${r.bigOne?.t} at that speed too, not at the full 13 (${r.soft?.past} m past it)`,
+    r.bigOne && r.soft.maxSpeed <= 0.4 * 13 + 0.3 && r.soft.past > 0 && !r.soft.fallen, r);
+  // ---- #315: a wedge: two things it can't knock over close together (a gap from a little to a bit over a rhino wide). Charging at the gap
+  // from either side, head-on or slanted, steering straight or to either side, it glances at most once a tick: no flip-flopping between
+  // two spots, no yaw swinging back and forth; it gets through, stops, or steers off, and never goes faster than a galloping horse does
+  // at the same gaps (squeezing through a gap narrower than itself, two push-outs in one tick lurch every animal on main; not the glance)
+  r = await ev(String.raw`const HARD = (q) => q.col > 0 && !q.fallen && (!q.knock || q.big || q.t === 'drift'), wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+    const pairs = [], seen = new Set();
+    for (const bi of ['forest', 'snow', 'savanna', 'farm']) for (let t = 0; t < 30 && pairs.length < 6; t++) { const f = findBiome(bi, W.SPAWN.x + t * 83, W.SPAWN.z + t * 59); if (!f) continue; W.become('human'); W.teleport(f.x, f.z); W.settle();
+      const hard = W.propsNear(30).filter(HARD);
+      for (let i = 0; i < hard.length && pairs.length < 6; i++) for (let j = i + 1; j < hard.length && pairs.length < 6; j++) { const a = hard[i], b = hard[j], dd = Math.hypot(b.x - a.x, b.z - a.z), gap = dd - a.col - b.col;
+        if (gap < 0.2 || gap > 2.5) continue; const mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2, key = mx.toFixed(1) + ',' + mz.toFixed(1); if (seen.has(key)) continue;
+        if (hard.some((q) => q !== a && q !== b && Math.hypot(q.x - mx, q.z - mz) < q.col + 5)) continue;
+        const ux = (b.x - a.x) / dd, uz = (b.z - a.z) / dd; let dry = true;
+        for (let s = -9; s <= 9 && dry; s += 1) for (const l of [-2, 0, 2]) { const x = mx - uz * s + ux * l, z = mz + ux * s + uz * l; if (W.heightAt(x, z) < 0.8 || W.inRock(x, z, 1)) dry = false; }
+        if (!dry) continue; seen.add(key); pairs.push({ t: a.t + '-' + b.t, gap: +gap.toFixed(2), mx, mz, ux, uz }); } }
+    const wedge = (form) => { let runs = 0, worstFlips = 0, worstYaw = 0, maxSpeed = 0, through = 0, stopped = 0, neither = [], worst = null;
+    for (const P2 of pairs) for (const side of [1, -1]) for (const ang of [-0.4, 0, 0.4]) for (const lat of [-0.5, 0.5]) for (const sx of [0, 0.5, -0.5, 1, -1]) {
+      const nx0 = -P2.uz * side, nz0 = P2.ux * side, ca = Math.cos(ang), sa = Math.sin(ang), dx = nx0 * ca - nz0 * sa, dz = nx0 * sa + nz0 * ca;
+      const x0 = P2.mx - dx * 7 + P2.ux * lat, z0 = P2.mz - dz * 7 + P2.uz * lat;
+      W.become('human'); W.teleport(x0, z0); W.become(form); W.face(Math.atan2(dx, dz)); W.step(3);
+      W.input({ y: -1, x: sx, powerP: true }); W.step(1); W.input({ y: -1, x: sx }); const tr = [];
+      for (let i = 0; i < 70; i++) { W.step(1); const s = S(); tr.push([s.x, s.z, s.yaw]); maxSpeed = Math.max(maxSpeed, s.speed); }
+      W.input({}); runs++;
+      let flips = 0, yawFlips = 0;
+      for (let i = 2; i < tr.length; i++) { const ax = tr[i - 1][0] - tr[i - 2][0], az = tr[i - 1][1] - tr[i - 2][1], bx = tr[i][0] - tr[i - 1][0], bz = tr[i][1] - tr[i - 1][1];
+        if (Math.hypot(ax, az) > 0.03 && Math.hypot(bx, bz) > 0.03 && ax * bx + az * bz < 0) flips++;
+        const y1 = wrap(tr[i - 1][2] - tr[i - 2][2]), y2 = wrap(tr[i][2] - tr[i - 1][2]); if (Math.abs(y1) > 0.08 && Math.abs(y2) > 0.08 && y1 * y2 < 0) yawFlips++; }
+      const e = tr[tr.length - 1], e20 = tr[tr.length - 21], ahead = (e[0] - P2.mx) * dx + (e[1] - P2.mz) * dz, still = Math.hypot(e[0] - e20[0], e[1] - e20[1]);
+      if (ahead > 1.5) through++; else if (still < 0.3 || Math.hypot(e[0] - P2.mx, e[1] - P2.mz) > 2.5) stopped++; else neither.push({ t: P2.t, side, ang, lat, sx, ahead: +ahead.toFixed(2), still: +still.toFixed(2) });
+      if (flips > worstFlips || yawFlips > worstYaw) worst = { t: P2.t, gap: P2.gap, side, ang, lat, sx, flips, yawFlips };
+      worstFlips = Math.max(worstFlips, flips); worstYaw = Math.max(worstYaw, yawFlips); }
+    return { runs, worstFlips, worstYaw, maxSpeed: +maxSpeed.toFixed(2), through, stopped, neither: neither.slice(0, 5), nNeither: neither.length, worst }; };
+    const o = { pairs: pairs.map((q) => q.t + ' ' + q.gap + ' m'), ...wedge('rhino'), horse: wedge('horse') }; W.become('human'); return o;`);
+  ok(`a charging rhino at a wedge (${r.pairs?.length} pairs: ${r.pairs?.join(', ')}; ${r.runs} runs) doesn't shake between them: at most ${r.worstFlips} back-and-forth moves and ${r.worstYaw} yaw swings in a run; ${r.through} got through, ${r.stopped} stopped or steered off, ${r.nNeither} neither; ${r.maxSpeed} m/s at most (a galloping horse at the same gaps: ${r.horse?.maxSpeed}, ${r.horse?.worstFlips} back-and-forth)`,
+    r.pairs?.length >= 3 && r.worstFlips <= 2 && r.worstYaw <= 2 && r.nNeither === 0 && r.maxSpeed <= Math.max(13.3, r.horse.maxSpeed), r);
   // ---- in the water: the shark's dash, the octopus on the floor and its ink, the whale deep and its spout, the polar bear's swim
   r = await ev(String.raw`const w = findBiome('water', W.SPAWN.x, W.SPAWN.z, { depth: -6.5 }); if (!w) return { w: null };
     const sp = (form, power) => { W.become('human'); W.teleport(w.x, w.z); W.become(form); W.look(Math.PI / 2, 0.3); W.step(30); const x0 = S().x; W.input({ y: -1, powerP: !!power }); W.step(60); W.input({}); return +(S().x - x0).toFixed(2); };

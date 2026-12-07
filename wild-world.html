@@ -1986,10 +1986,12 @@ function tickPlayer(dt, inp) {
   // bump into trunks, rocks, hay and barns (not while swimming or high up; W4: nor slithering, nor climbing)
   // #315: the charging rhino rams: what it can knock over falls away from it and it runs on; anything else it glances off sideways
   const ramming = f === 'rhino' && P.charge > 0 && !P.swimming;
-  if (!P.swimming && !(f === 'centipede' && P.climb)) {
-    for (const p of propsNear(P.x, P.z, 4)) {
+  // the glance happens once a tick, off the deepest contact, at the speed the rhino was really going (stick, sand and all)
+  const moved = Math.hypot(P.x - x0, P.z - z0); let hit = null;
+  const solids = !P.swimming && !(f === 'centipede' && P.climb) ? [...propsNear(P.x, P.z, 4)].filter((p) => !p.fallen && P.y <= p.y + PROP_DEFS[p.t].h * p.s) : [];
+  if (solids.length) {
+    for (const p of solids) {
       const d0 = PROP_DEFS[p.t]; if (p.fallen) continue;
-      if (P.y > p.y + d0.h * p.s) continue;
       const r = d0.col * p.s + F.r * 0.7, dx = P.x - p.x, dz = P.z - p.z, d = Math.hypot(dx, dz);
       if (ramming && rammable(p) && d < Math.max(r, F.r + 0.3)) {   // a bush has no collider, but the rhino rams it over too
         knockProp(p, d > 1e-4 ? -dx / d : Math.sin(P.yaw), d > 1e-4 ? -dz / d : Math.cos(P.yaw));
@@ -2001,13 +2003,18 @@ function tickPlayer(dt, inp) {
       if (d < r && d > 1e-4) {
         const nx = dx / d, nz = dz / d; P.x = p.x + nx * r; P.z = p.z + nz * r;
         if (P.roll > 0 || P.slide > 0) { P.vx *= 0.3; P.vz *= 0.3; }
-        if (ramming) {   // glance off: slide round it at the charge's speed, the way that's nearer where it was heading (head-on: its right)
-          // the sideways part of this tick's move is replaced, not added to, so the whole move stays at the charge's speed (no lurch)
-          const hx = P.x - x0, hz = P.z - z0, side = (-nz * hx + nx * hz) >= 0 ? 1 : -1, tx = -nz * side, tz = nx * side, g = speed * dt;
-          const along = hx * tx + hz * tz, across = hx * nx + hz * nz, want = Math.sqrt(Math.max(0, g * g - across * across));
-          P.x += tx * (want - along); P.z += tz * (want - along);
-        }
+        if (ramming && (!hit || r - d > hit.depth)) hit = { nx, nz, depth: r - d };
       }
+    }
+    if (hit) {   // glance off: slide round it, the way that's nearer where it was heading (head-on: its right)
+      // the sideways part of this tick's move is replaced, not added to, so the whole move stays at the speed it had (no lurch);
+      // and if that would put it into something else (two trunks close together) it doesn't glance at all: it's stopped, not shaken
+      const { nx, nz } = hit, hx = P.x - x0, hz = P.z - z0, side = (-nz * hx + nx * hz) >= 0 ? 1 : -1, tx = -nz * side, tz = nx * side;
+      const along = hx * tx + hz * tz, across = hx * nx + hz * nz, want = Math.sqrt(Math.max(0, moved * moved - across * across));
+      const gx = P.x + tx * (want - along), gz = P.z + tz * (want - along);
+      const blocked = solids.some((p) => { const d0 = PROP_DEFS[p.t]; if (p.fallen || !d0.col || rammable(p)) return false;   // a small tree or rock in the way it rams next tick
+        return Math.hypot(gx - p.x, gz - p.z) < d0.col * p.s + F.r * 0.7 - 1e-3; });
+      if (!blocked) { P.x = gx; P.z = gz; }
     }
   }
   // W4: the cave's hill is solid (you walk in by the door; over it, or climbing, you're on top); its hall has a roof
