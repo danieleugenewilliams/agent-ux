@@ -12465,6 +12465,18 @@ function allyAI(r, dt) {
   // (its spot on the side of the door its slot is on, from where the leader faces, so it doesn't cross the doorway's lane)
   if (wait) { const side = Math.sign((sx || SQUAD_SLOTS[0][0]) * (rx * -lt.nz + rz * lt.nx)) || 1, w = World.doorWait(lt, r.ai.slot, r.spec.radius, side); tx = w.x; tz = w.z; pulled = false; }
   const dx = tx - r.pos.x, dz = tz - r.pos.z, dist = Math.hypot(dx, dz);
+  // #304: where its leader last turned round (0.5 rad or more). Decision (a) lets it be parked off its slot after player 1
+  // turns round, until player 1 moves 1.5 m. Walked on past that and still more than 6 m from its slot (far; the slot as
+  // pulled in above, so a mate stuck behind player 1 in a doorway with its slot in the tower is as before), it isn't held
+  // (below) and goes round its leader when its leader is in its way (r.ai.orbit, below): a Ninja left in front of player 1 by a tower door
+  // after player 1 turned round and walked out rocked again at the next stop, still by the tower, and was held 12-14 m off
+  let tn = r.ai.turnAt;
+  if (!tn || Math.abs(wrapAngle(h - tn.h)) >= 0.5) tn = r.ai.turnAt = { x: lead.pos.x, z: lead.pos.z, h };
+  const far = Game.world && dist > 6 && Math.hypot(lead.pos.x - tn.x, lead.pos.z - tn.z) > 1.5;
+  // #304 (PR #309's reviews): the way it goes round its leader while far (r.ai.orbit, below), kept until it isn't far any
+  // more or its leader walks on 1 m or turns 0.3 rad
+  const ob0 = r.ai.orbit;
+  if (ob0 && (!far || Math.hypot(lead.pos.x - ob0.lx, lead.pos.z - ob0.lz) > 1 || Math.abs(wrapAngle(h - ob0.lh)) > 0.3)) r.ai.orbit = null;
   // #245: a slot pulled in inside the back-off ring (the leader by a wall) can't be reached without coming nose to nose,
   // so follow pulled the mate in and back-off pushed it out for ever. At the ring with its pulled slot inside it, it's in
   // its slot. (Only a pulled slot: every other slot is as before, the meadow's included)
@@ -12492,8 +12504,40 @@ function allyAI(r, dt) {
     // slot: round the leader's side first, outside the back-off ring. Mates may stop in front of player 1 by a tower; player 1
     // turning round and walking on past one left it ahead with its slot behind player 1, out in the open, and it walked at
     // player 1, backed off at the ring and came on again for good (held there, before: 12 m off its slot)
-    let side = false;
-    if (rejoin && !byTower && !via) {
+    // #304 (PR #309's reviews): far (above), round its leader instead, on a circle just outside the back-off ring (r.ai.orbit),
+    // when its way to its slot (or to round's corner of a tower) runs into its leader: a step at a time round the circle,
+    // the way that's shorter unless the circle that way runs into a tower (then the other way; and if both do, the way whose
+    // circle is clear of towers as far as where its way on would be clear), until its way on is clear of its leader (by
+    // more than it took to start). The way round is kept (above), so it doesn't swap from one side to the
+    // other as it goes. Walking round the side as just after a tower, worked out afresh each step, the spot by the leader's
+    // side fell in front of the tower when player 1 stood a few metres out with its back to it: round's corner then took
+    // it off the other way, and back, and it never settled (70 throttle flips in 120 s); or it came nose to nose with
+    // player 1, backed off and came on again, 14 m off its slot. Not on its way out of or into a tower (wayOut, wayIn)
+    let side = false, orbit = false;
+    const touch = MECH.radius + r.spec.radius + 0.5;
+    if (far && !stuckIn && !(lt && !wait)) {
+      const g = via || { x: tx, z: tz }, ex = g.x - r.pos.x, ez = g.z - r.pos.z, ed = Math.hypot(ex, ez) || 1;
+      const px = lead.pos.x - r.pos.x, pz = lead.pos.z - r.pos.z, along = (px * ex + pz * ez) / (ed * ed), cr = Math.abs(ex * pz - ez * px) / ed;
+      let ob = r.ai.orbit;
+      if (along > 0 && along < 1 && cr < touch + (ob ? 1.5 : 0.5)) {
+        const R = ring + 1.5, am = Math.atan2(-px, -pz), d = wrapAngle(Math.atan2(g.x - lead.pos.x, g.z - lead.pos.z) - am);
+        // (clear that way: no step round the circle in a tower all the way to the spot by the leader its way on points at;
+        // or, failing both ways, (part) no step in a tower as far as the spot from where its way on is clear of its leader)
+        const clear = (s, part) => { const span = s * d > 0 ? Math.abs(d) : 2 * Math.PI - Math.abs(d);
+          for (let a = 0.3; a < span; a += 0.3) {
+            const vx = lead.pos.x + Math.sin(am + s * a) * R, vz = lead.pos.z + Math.cos(am + s * a) * R;
+            if (World.inTower(vx, vz, pad)) return false;
+            if (!part) continue;
+            const wx = g.x - vx, wz = g.z - vz, wd = Math.hypot(wx, wz) || 1, qx = lead.pos.x - vx, qz = lead.pos.z - vz, al = (qx * wx + qz * wz) / (wd * wd);
+            if (!(al > 0 && al < 1 && Math.abs(wx * qz - wz * qx) / wd < touch + 1.5)) return true;
+          }
+          return true; };
+        if (!ob) { const s0 = Math.sign(d) || Math.sign(sx) || 1, s = clear(s0) ? s0 : clear(-s0) ? -s0 : clear(s0, true) ? s0 : clear(-s0, true) ? -s0 : 0;
+          if (s) ob = r.ai.orbit = { s, lx: lead.pos.x, lz: lead.pos.z, lh: h }; }
+        if (ob) { const q = am + ob.s * 0.7; via = { x: lead.pos.x + Math.sin(q) * R, z: lead.pos.z + Math.cos(q) * R }; orbit = true; }
+      } else if (ob) r.ai.orbit = null;
+    }
+    if (!orbit && rejoin && !byTower && !via) {
       const px = lead.pos.x - r.pos.x, pz = lead.pos.z - r.pos.z, along = (px * dx + pz * dz) / (dist * dist), cr = (dx * pz - dz * px) / dist;
       if (along > 0 && along < 1 && Math.abs(cr) < ring + 0.5 && Math.hypot(px, pz) < ring + 4) {
         const s = -Math.sign(cr) || Math.sign(sx) || 1;
@@ -12502,7 +12546,12 @@ function allyAI(r, dt) {
     }
     const gx = via ? via.x - r.pos.x : dx, gz = via ? via.z - r.pos.z : dz;
     const raw = wrapAngle(Math.atan2(-gx, -gz) - r.legHeading);
-    err = avoid(r, raw, via ? Math.hypot(gx, gz) : dist, bodies, !via || side);   // (round's corner, not bent off the wall circles: #231)
+    // (#304: going round its leader, not bent off it (the circle keeps clear of it); and turned the way it's going when that's
+    // well off its nose, or when a squadmate or a wall bent it in at its leader: bent straight ahead, nose to nose with
+    // player 1, it backed off and came on again for good)
+    err = avoid(r, raw, via ? Math.hypot(gx, gz) : dist, orbit ? bodies.slice(1) : bodies, !via || side || orbit);   // (round's corner, not bent off the wall circles: #231)
+    if (orbit) { const ox = lead.pos.x - r.pos.x, oz = lead.pos.z - r.pos.z, oh = r.legHeading + err, ux = -Math.sin(oh), uz = -Math.cos(oh);
+      if (Math.abs(raw) > 1.2 || (ox * ux + oz * uz > 0 && Math.abs(ox * uz - oz * ux) < touch && Math.hypot(ox, oz) < ring + 1)) err = raw; }
     // #262: off to its spot by the door, it turns that way first. Facing in at the door, the door's wall circles, player 1
     // and the mate in the doorway bent it straight back in, so it pushed in at player 1 and backed off for good
     if (wait && Math.abs(raw) > 1.2) err = raw;
@@ -12515,7 +12564,7 @@ function allyAI(r, dt) {
     // #270: in the world, between touching and the back-off ring, only when the way it's steering runs into the leader: its
     // way to its slot passing beside the leader, it backed off at the ring, came on again and backed off for good
     // (anywhere in the world, as settling below: Daniel's decision (a), 2026-12-03. The meadow is as before)
-    const touch = MECH.radius + r.spec.radius + 0.5, hd = r.legHeading + err, ux = -Math.sin(hd), uz = -Math.cos(hd);
+    const hd = r.legHeading + err, ux = -Math.sin(hd), uz = -Math.cos(hd);
     const into = !Game.world || ld < touch || (lx * ux + lz * uz > 0 && Math.abs(lx * uz - lz * ux) < touch);
     if (ld < (stuckIn || wait ? touch : ring) && into && (-lx * Math.sin(r.legHeading) - lz * Math.cos(r.legHeading)) / ld > 0.3) { inp.throttle = -0.6; inp.boost = false; }
     r.ai.mode = 'follow';
@@ -12528,7 +12577,7 @@ function allyAI(r, dt) {
     // meadow is as before). Not while it walks round player 1's side just after a tower, or after a hold out in the open
     // (rejoin, away from a tower): held then, a mate still working round player 1 after a walk out of a tower was parked
     // 5-12 m off its slot with player 1 8 m on (3 of 392 walk-on legs; finding 1 of PR #294's first review again)
-    if (Game.world && !(rejoin && !byTower)) {
+    if (Game.world && !(rejoin && !byTower) && !far) {
       let k = r.ai.rock;
       if (!k || Math.hypot(lead.pos.x - k.lx, lead.pos.z - k.lz) > 1 || Math.abs(wrapAngle(h - k.lh)) > 0.3 || Math.hypot(r.pos.x - k.x, r.pos.z - k.z) > 3.5)
         k = r.ai.rock = { t: 0, f: [], last: 0, x: r.pos.x, z: r.pos.z, lx: lead.pos.x, lz: lead.pos.z, lh: h };
