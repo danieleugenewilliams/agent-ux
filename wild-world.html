@@ -196,7 +196,7 @@
 
 <div id="hud">
   <div class="chip" id="formChip"><img id="formImg" alt=""><div><span id="formName">You</span><small id="formPower">Meet an animal!</small></div></div>
-  <div class="chip" id="bookChip"><div class="ic" id="bookIc"></div><span id="bookCount">0/29</span></div>
+  <div class="chip" id="bookChip"><div class="ic" id="bookIc"></div><span id="bookCount">0/30</span></div>
   <div class="chip" id="gameChip"><div class="ic" id="gameIc"></div><span id="gameText"></span></div>
 </div>
 <div id="peerTag"></div><div id="peerArrow"><span class="pt"></span><span class="fc"></span></div>
@@ -404,6 +404,12 @@ const WORDS = {
     fact: "A camel stores fat in its hump and can walk for days in the hot desert.",
     level1: ["hump: A camel stores fat in its ...", "sand: A camel walks over the ...", "calf: A baby camel is a ...", "hot: The desert is very ...", "dry: There is not much rain, so a desert is ...", "legs: A camel has four long ..."],
     level2: ["desert: Camels live in the hot, dry ...", "dromedary: A camel with one hump is a ...", "Bactrian: A camel with two humps is a ... camel.", "herbivore: An animal that eats only plants is a ...", "eyelashes: Long ... keep sand out of a camel's eyes.", "caravan: A line of camels on a long trip is a ..."],
+  },
+  // #315: the rhino, a big savanna animal that charges like the horse gallops, and rams what's in its way
+  rhino: {
+    fact: "Rhinos live in Africa and Asia, they have horns on their nose, and they roll in mud to keep cool.",
+    level1: ["horn: A rhino has a big ... on its nose.", "calf: A baby rhino is a ...", "mud: A rhino rolls in ... to stay cool.", "skin: A rhino has very thick ...", "grass: Rhinos munch on ...", "gray: Most rhinos are the color ..."],
+    level2: ["Africa: Some rhinos live in Asia. Others live in ...", "savanna: White rhinos graze on the grassy ...", "herbivore: An animal that eats only plants is a ...", "charge: When a rhino runs straight at something, that is a ...", "keratin: A rhino's horn is made of ..., like your fingernails.", "endangered: Very few rhinos are left, so they are ...", "wallow: A rhino rolling about in a mud hole is having a ..."],
   },
 };
 </script>
@@ -646,7 +652,7 @@ window.TouchPad = (() => {
 import * as THREE from 'three';
 
 // ===========================================================================
-// Wild World (#157, W1): an endless low-poly world, animals to meet (29 since W4, #166), and you can become any of them.
+// Wild World (#157, W1): an endless low-poly world, animals to meet (29 since W4, #166; 30 with the rhino, #315), and you can become any of them.
 // Everything is built in code. Test hooks: window.__ww (bottom of this script).
 // ===========================================================================
 const $ = (id) => document.getElementById(id);
@@ -1127,10 +1133,18 @@ const MODELS = {
     P.along(0, 2.05, -0.9, -1.2 - Math.PI / 2, [[0.09, 0.6, 0.09, c, 0, 0.3, 0], [0.08, 0.14, 0.08, d, 0, 0.66, 0, 'tip']], 'tail');
     return { P, limbs: legs4(c, 0x6b4a2b, 0.18, 1.35, 0.25, 0.65) };
   },
+  rhino() {   // #315: a big gray body low on thick legs, its head held low with a big horn and a small one, a short tail that hangs
+    const c = 0x8f8b86, d = 0x5f5a54, h = 0xeee4cc, P = new Parts();
+    P.tag('body').box(1.1, 1.0, 2.0, c, 0, 1.25, 0).tag(null).box(0.9, 0.3, 1.2, c, 0, 1.8, 0.15).tag('head').box(0.62, 0.62, 0.85, c, 0, 1.22, 1.38).tag(null);
+    P.box(0.5, 0.36, 0.3, 0x9b968f, 0, 1.06, 1.88).cone(0.15, 0.6, h, 0, 1.55, 1.82, 0.35, 0, 0, 6).cone(0.1, 0.32, h, 0, 1.6, 1.5, 0.2, 0, 0, 6);   // snout, big horn, small horn
+    P.box(0.1, 0.24, 0.1, c, 0.22, 1.62, 1.06, 0, 0, -0.3).box(0.1, 0.24, 0.1, c, -0.22, 1.62, 1.06, 0, 0, 0.3); eyesSide(P, 0.315, 1.34, 1.5, 0.06);
+    P.along(0, 1.62, -0.98, -1.2 - Math.PI / 2, [[0.08, 0.5, 0.08, c, 0, 0.25, 0], [0.08, 0.14, 0.08, d, 0, 0.56, 0, 'tip']], 'tail');
+    return { P, limbs: legs4(c, d, 0.32, 0.75, 0.33, 0.68) };
+  },
 };
 
 // ===========================================================================
-// The 29 animals: where they live, how they act, how big they are, and their powers. New ones go at the end (saves keep ids).
+// The 30 animals (the rhino since #315): where they live, how they act, how big they are, and their powers. New ones go at the end (saves keep ids).
 // speed is walking m/s; flee (<= 4.5, slower than the guy's 6) only for the shy ones.
 // Where (W4, #166): biome is the place it's from (the book's hint names it); homes, if given, are all the places it spawns;
 // zone 'shore' lives where the water is shallow (and the sand by it), deep (m) is how deep its water must be, cave: in a cave's hall.
@@ -1167,6 +1181,8 @@ const ANIMALS = [
   { id: 'penguin', name: 'Penguin', biome: 'snow', where: 'the snowy peaks', beh: 'wander', speed: 3, r: 0.35, camH: 1.3, camD: 3.6, eye: 1.0, jump: 5 },
   { id: 'snake', name: 'Snake', biome: 'desert', where: 'the desert', beh: 'wander', speed: 4, r: 0.4, camH: 0.6, camD: 3.2, eye: 0.22, jump: 3 },
   { id: 'camel', name: 'Camel', biome: 'desert', where: 'the desert', beh: 'wander', speed: 6, r: 1.0, camH: 3.0, camD: 7, eye: 2.6, jump: 6 },
+  // #315
+  { id: 'rhino', name: 'Rhino', biome: 'savanna', where: 'the savanna', beh: 'wander', speed: 6, r: 1.1, camH: 2.8, camD: 7, eye: 1.4, jump: 6 },
 ];
 const HUMAN = { id: 'human', name: 'You', biome: null, speed: 6, r: 0.4, camH: 2.2, camD: 5.2, eye: 1.78, jump: 7 };
 const A = Object.fromEntries(ANIMALS.map((a) => [a.id, a]));
@@ -1223,6 +1239,10 @@ const POWERS = {
   penguin: { name: 'Belly Slide', icon: 'slide', what: 'Slides on its belly: 12 m/s for 3 s, faster down slopes, fastest on snow' },
   snake: { name: 'Slither', icon: 'slither', what: 'For 8 s slips through narrow gaps (trees and rocks do not stop it) and moves silently: shy animals stay, and a friend sees no marker' },
   camel: { name: 'Long Haul', icon: 'haul', what: 'Trots 11 m/s for 30 s; desert sand never slows a camel (it slows the others to 3/4)' },
+  // #315: the rhino's charge is the horse's gallop (on and off, 10 s), a little slower, and it rams: small trees, rocks, bushes
+  // and cacti it runs into fall over and it keeps going; what it can't knock over (big trees and rocks, snow drifts, hay, a barn)
+  // it glances off sideways instead of stopping dead
+  rhino: { name: 'Charge', icon: 'bolt', what: 'Charges 13 m/s for 10 s, ramming over small trees and rocks in its way; it glances off big ones' },
 };
 
 const MODEL_GEO = {};
@@ -1518,6 +1538,7 @@ const Sfx = {
   puff() { this.tone(900, 0.25, 'triangle', 0.15, 300); this.tone(1400, 0.2, 'sine', 0.08, 2400, 0.05); },
   meet() { [523, 659, 784, 1047].forEach((f, i) => this.tone(f, 0.22, 'triangle', 0.16, null, i * 0.08)); },
   jump() { this.tone(300, 0.14, 'sine', 0.14, 620); },
+  ram() { this.tone(140, 0.22, 'square', 0.1, 60); },   // #315: the rhino's thud
   power() { this.tone(220, 0.3, 'square', 0.07, 440); this.tone(440, 0.25, 'triangle', 0.1, 880, 0.05); },
   click() { this.tone(660, 0.06, 'triangle', 0.12, 990); },
   right() { [659, 784, 988, 1319].forEach((f, i) => this.tone(f, 0.18, 'triangle', 0.15, null, i * 0.07)); },
@@ -1718,11 +1739,12 @@ const P = {
   jumps: 0, views: 0, powers: 0, pop: 1, sniffTarget: null, lastSmash: null, swimming: false, under: false,
   // W4 (#166)
   scuttle: 0, dash: 0, ink: 0, burrow: 0, burrowing: false, buzz: 0, buzzing: false, climb: false, slide: 0, slither: 0, haul: 0, dark: 0,
+  charge: 0, rams: 0, lastRam: null,   // #315: the rhino
 };
 // every power's timers and toggles back to rest (a change, a new player)
 function resetPowers() {
   P.gallop = P.burst = P.roll = P.flutter = P.swoop = P.quiet = P.sniff = P.dig = 0; P.cd = 0; P.hop = P.leap = P.canDouble = false;
-  P.scuttle = P.dash = P.ink = P.burrow = P.buzz = P.slide = P.slither = P.haul = 0; P.burrowing = P.buzzing = P.climb = false;
+  P.scuttle = P.dash = P.ink = P.burrow = P.buzz = P.slide = P.slither = P.haul = P.charge = 0; P.burrowing = P.buzzing = P.climb = false;
 }
 P.y = groundAt(P.x, P.z);
 const cam = { yaw: 0, pitch: 0.32 };
@@ -1735,6 +1757,10 @@ function setModel(id) {
 }
 
 // ---------- powers ----------
+// knock one prop over, falling away along (fx, fz): the smashes and the rhino's ram
+function knockProp(p, fx, fz) { p.fallen = true; p.fx = fx; p.fz = fz; writeProp(p, 0); }
+// #315: what the charging rhino knocks over when it runs into it: the small things a smash takes (not big trees or rocks, not drifts)
+const rammable = (p) => !!PROP_DEFS[p.t].knock && !p.big && !PROP_DEFS[p.t].ice;
 function smash(radius, frontOnly, big, ice = false) {   // ice (W4): only snow drifts, the polar bear's; the others leave drifts alone
   let count = 0, maxD = 0, front = 0, back = 0;
   const fx = Math.sin(P.yaw), fz = Math.cos(P.yaw);
@@ -1743,7 +1769,7 @@ function smash(radius, frontOnly, big, ice = false) {   // ice (W4): only snow d
     const dx = p.x - P.x, dz = p.z - P.z, d = Math.hypot(dx, dz); if (d > radius) continue;
     const dot = d > 0.01 ? (dx * fx + dz * fz) / d : 1;
     if (frontOnly && dot < 0.5) continue;
-    p.fallen = true; p.fx = d > 0.01 ? dx / d : fx; p.fz = d > 0.01 ? dz / d : fz; writeProp(p, 0);
+    knockProp(p, d > 0.01 ? dx / d : fx, d > 0.01 ? dz / d : fz);
     count++; maxD = Math.max(maxD, d); if (dot >= 0) front++; else back++;
   }
   P.lastSmash = { count, maxD: +maxD.toFixed(2), front, back, radius, big, ice };
@@ -1803,6 +1829,7 @@ function usePower() {
     case 'penguin': if (!P.grounded) return false; P.slide = 3; P.vx = fx * 12; P.vz = fz * 12; P.cd = 3.3; break;
     case 'snake': P.slither = 8; P.cd = 9; break;
     case 'camel': P.haul = P.haul > 0 ? 0 : 30; P.cd = 0.3; break;
+    case 'rhino': P.charge = P.charge > 0 ? 0 : 10; P.cd = 0.3; break;   // #315: on and off like the horse's gallop
   }
   P.powers++; Sfx.power(); return true;
 }
@@ -1848,7 +1875,7 @@ function tickPlayer(dt, inp) {
   P.cd = Math.max(0, P.cd - dt); P.gallop = Math.max(0, P.gallop - dt); P.burst = Math.max(0, P.burst - dt); P.flutter = Math.max(0, P.flutter - dt);
   P.swoop = Math.max(0, P.swoop - dt); P.quiet = Math.max(0, P.quiet - dt); P.sniff = Math.max(0, P.sniff - dt); P.roll = Math.max(0, P.roll - dt);
   P.scuttle = Math.max(0, P.scuttle - dt); P.dash = Math.max(0, P.dash - dt); P.ink = Math.max(0, P.ink - dt); P.buzz = Math.max(0, P.buzz - dt);
-  P.slide = Math.max(0, P.slide - dt); P.slither = Math.max(0, P.slither - dt); P.haul = Math.max(0, P.haul - dt);
+  P.slide = Math.max(0, P.slide - dt); P.slither = Math.max(0, P.slither - dt); P.haul = Math.max(0, P.haul - dt); P.charge = Math.max(0, P.charge - dt);
   const x0 = P.x, z0 = P.z;
   if (P.burrowing) {   // W4: the worm under the ground, steered while power is held; it comes up when power is let go (or after 6 s)
     P.burrow = Math.max(0, P.burrow - dt);
@@ -1878,6 +1905,7 @@ function tickPlayer(dt, inp) {
   if (f === 'cheetah' && P.burst > 0) speed = 22;
   if (f === 'crab' && P.scuttle > 0) speed = 11;
   if (f === 'camel' && P.haul > 0) speed = 11;
+  if (f === 'rhino' && P.charge > 0) speed = 13;
   // W4: desert sand slows everyone but its own animals (and swimmers, who aren't on it)
   if (depth < 0.3 && f !== 'camel' && f !== 'snake' && !isSwimmer(f) && biomeRaw(P.x, P.z).b === BI.desert) speed *= 0.75;
   const deep = depth > 1.25;
@@ -1956,13 +1984,28 @@ function tickPlayer(dt, inp) {
     if (f === 'eagle' && P.grounded && inp.jump) { P.vy = 6; P.grounded = false; P.y += 0.05; }
   }
   // bump into trunks, rocks, hay and barns (not while swimming or high up; W4: nor slithering, nor climbing)
+  // #315: the charging rhino rams: what it can knock over falls away from it and it runs on; anything else it glances off sideways
+  const ramming = f === 'rhino' && P.charge > 0 && !P.swimming;
   if (!P.swimming && !(f === 'centipede' && P.climb)) {
     for (const p of propsNear(P.x, P.z, 4)) {
-      const d0 = PROP_DEFS[p.t]; if (!d0.col || p.fallen) continue;
-      if (P.slither > 0 && p.t !== 'barn') continue;   // the slithering snake slips past trunks, rocks and cacti, big ones too (a barn still stops it)
+      const d0 = PROP_DEFS[p.t]; if (p.fallen) continue;
       if (P.y > p.y + d0.h * p.s) continue;
       const r = d0.col * p.s + F.r * 0.7, dx = P.x - p.x, dz = P.z - p.z, d = Math.hypot(dx, dz);
-      if (d < r && d > 1e-4) { P.x = p.x + dx / d * r; P.z = p.z + dz / d * r; if (P.roll > 0 || P.slide > 0) { P.vx *= 0.3; P.vz *= 0.3; } }
+      if (ramming && rammable(p) && d < Math.max(r, F.r + 0.3)) {   // a bush has no collider, but the rhino rams it over too
+        knockProp(p, d > 1e-4 ? -dx / d : Math.sin(P.yaw), d > 1e-4 ? -dz / d : Math.cos(P.yaw));
+        P.rams++; P.lastRam = { t: p.t, x: +p.x.toFixed(2), z: +p.z.toFixed(2), ticks }; doPuff(p.x, p.y + 0.4, p.z, 0xd8c8a8, 1.4); Sfx.ram();
+        continue;
+      }
+      if (!d0.col) continue;
+      if (P.slither > 0 && p.t !== 'barn') continue;   // the slithering snake slips past trunks, rocks and cacti, big ones too (a barn still stops it)
+      if (d < r && d > 1e-4) {
+        const nx = dx / d, nz = dz / d; P.x = p.x + nx * r; P.z = p.z + nz * r;
+        if (P.roll > 0 || P.slide > 0) { P.vx *= 0.3; P.vz *= 0.3; }
+        if (ramming) {   // glance off: slide round it at the charge's speed, the way that's nearer where it was heading (head-on: its right)
+          const hx = P.x - x0, hz = P.z - z0, side = (-nz * hx + nx * hz) >= 0 ? 1 : -1, g = 13 * dt;
+          P.x += -nz * side * g; P.z += nx * side * g;
+        }
+      }
     }
   }
   // W4: the cave's hill is solid (you walk in by the door; over it, or climbing, you're on top); its hall has a roof
@@ -2429,7 +2472,7 @@ function pauseLabels() {
   $('pRaceBtn').innerHTML = ICON.flag + '<span>RACE</span>'; $('pTagBtn').innerHTML = ICON.tag + '<span>TAG</span>';
   $('pRaceBtn').style.display = $('pTagBtn').style.display = tg ? '' : 'none'; $('pWhoBtn').style.display = tg ? 'none' : '';
 }
-// the wheel: the guy in the middle, the 6 farm animals on the inner ring, the others on two rings outside (W4: 29 animals). The
+// the wheel: the guy in the middle, the 6 farm animals on the inner ring, the others on two rings outside (W4: 29 animals; the rhino, #315, makes 30). The
 // rings are ovals that fill the screen; where they can't fit with slots of 44 px or more (a phone on its side) it's a grid.
 const WHEEL_ORDER = ['human', ...ANIMALS.map((a) => a.id)];
 let wheelSel = 0, wheelStep = 6;
@@ -2880,14 +2923,15 @@ const TWO = { hz: 30, interp: 50, snap: 8, silent: 8000, rideReach: 2.6, tagGap:
 const TWO_WHY = 'Two players works at home: ask a parent to start the game server';
 // W4 (#166): the world's layout version, sent with hi. The same seed lays the world out differently since W4 (seven places), so a
 // W3 page and a W4 page aren't in the same world even with the same seed (a W3 page sends no w: that's 3).
-const WORLD_V = 4;
+// #315: 5, the rhino: it lives on the savanna, so the same seed puts different animals there than a page before it
+const WORLD_V = 5;
 // what the friend should see of a power, sent with every st as k (bits): 1 ink (hidden: the octopus can't be seen), 2 slither (no
 // face or arrow: the snake moves silently), 4 under the ground (the worm burrowing), 8 sliding on its belly, 16 flying (the beetle)
 const LOOK = { ink: 1, quiet: 2, under: 4, slide: 8, fly: 16 };
 const lookBits = () => (P.ink > 0 ? LOOK.ink : 0) | (P.slither > 0 ? LOOK.quiet : 0) | (P.burrowing ? LOOK.under : 0) | (P.form === 'penguin' && P.slide > 0 ? LOOK.slide : 0) | (P.form === 'beetle' && P.buzzing && !P.grounded ? LOOK.fly : 0);
 // what can be ridden, and where the rider sits: seat = the top of its back above its feet, z = how far forward of its middle
 // (the builder could add more big animals here: cow, bear and giraffe would all carry a rider)
-const RIDE = { horse: { seat: 1.75, z: -0.2 }, elephant: { seat: 2.5, z: -0.3 }, dolphin: { seat: 0.68, z: 0.05 } };
+const RIDE = { horse: { seat: 1.75, z: -0.2 }, elephant: { seat: 2.5, z: -0.3 }, dolphin: { seat: 0.68, z: 0.05 }, rhino: { seat: 1.95, z: -0.3 } };   // #315: the rhino too
 const HIP = 0.92;   // the guy's hips above his feet
 const CODE_PICS = ['horse', 'pig', 'chicken', 'cat', 'elephant', 'giraffe', 'fish', 'eagle'];   // a room code is 4 of these
 
@@ -3438,6 +3482,7 @@ window.__ww = {
       screen, overlay, manual, ticks, meetMult: P.quiet > 0 ? 2 : 1, who: who.id, level: who.level, spelling: Spell.on,
       camera: { x: camera.position.x, y: camera.position.y, z: camera.position.z }, camH: F.camH, eye: F.eye, model: P.model ? { visible: P.model.visible } : null,
       scuttle: P.scuttle, dash: P.dash, ink: P.ink, burrowing: P.burrowing, buzzing: P.buzzing, climb: P.climb, slide: P.slide, slither: P.slither, haul: P.haul, dark: +P.dark.toFixed(3),   // W4
+      charge: P.charge, rams: P.rams, lastRam: P.lastRam,   // #315
       hemi: +hemi.intensity.toFixed(3), fogNear: scene.fog.near, look: lookBits(),
       gamepadUsed: GP.used, focus: document.activeElement?.id || document.activeElement?.dataset?.id || null, touch: touch.state, biome: biomeAt(P.x, P.z), puff: +puffLife.toFixed(2), flash: +getComputedStyle($("flash")).opacity,
     };

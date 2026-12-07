@@ -13,7 +13,7 @@
 //              another origin can't open the socket, a room left empty is forgotten after --room-ttl, and a rejoin takes the free seat.
 //   together - two Chromes in one room: each sees the other's position (drawn, interpolated) within 200 ms and their change into an
 //              animal; the two play at different levels (letter tiles and typing) at once; a meet on either adds the animal to both
-//              books and both saves keep it; riding a horse, an elephant and a dolphin (mount, move with it, hop off); a form change
+//              books and both saves keep it; riding a horse, an elephant, a dolphin and a rhino (#315) (mount, move with it, hop off); a form change
 //              drops the rider safely; a race and a tag game start, finish and show the winner on both screens; a third player is
 //              refused; a reload leaves and the same code rejoins; nothing about a player but an icon and a color is ever sent
 //              (every WebSocket frame both ways is read); then, mid-tag, the line goes silent (the relay frozen with SIGSTOP, its
@@ -30,9 +30,11 @@
 //              a player who is a lent animal right then turns back into the guy; a lent change leaves no changed-into mark.
 //   w4       - W4 (#166): the new animals over the relay: each one's own new animals are lent to the friend; one met together is
 //              in both books; the octopus's ink hides it from the friend (no model, no face, no arrow) until it clears, in tag too;
-//              the snake's slither takes away its face and arrow but not its model; the camel can't be ridden; a race's flag never
+//              the snake's slither takes away its face and arrow but not its model; the camel can't be ridden; a charging rhino (#315) rams a small rock or tree over with a friend on its back and
+//              the rider stays on, sitting on its back; a race's flag never
 //              lands inside a cave's hill; a friend from a page before W4 (no world version) is told it's a different world; and a
-//              hi with all 29 animals passes the relay.
+//              hi with all 30 animals passes the relay; #315: a friend on a W4 page (world version 4, before the rhino) is told it's a
+//              different world too.
 //   keys     - one device by keyboard only (Esc, Tab, Enter: 2 PLAYERS, HOST; R rides, Space hops off; RACE), the other by gamepad
 //              only (Start, the d-pad, A: 2 PLAYERS, JOIN, the 4 pictures; X rides, A hops off; TAG).
 //   WxH      - at that size in touch mode (with a stand-in friend on a Node socket): the pause menu alone and together, the
@@ -388,7 +390,7 @@ async function runTogether(CA, CB) {
   const savedB = await CB.ev(`JSON.parse(localStorage.getItem('wildworld.book.${idB}')).met`), savedA = await CA.ev(`JSON.parse(localStorage.getItem('wildworld.book.${idA}')).met`);
   ok(`a meet on either adds the animal to both books (the host's giraffe: ${!!bookB}; the joiner's fish: ${!!bookA}), each saved in its own player's book`, bookA && bookB && savedA.includes('giraffe') && savedA.includes('fish') && savedB.includes('giraffe') && savedB.includes('fish'), { savedA, savedB });
 
-  // ---- riding: horse, elephant, dolphin
+  // ---- riding: horse, elephant, rhino (#315), dolphin
   const ride = async (form, where) => {
     if (where) { await CA.ev(`window.__ww.teleport(${where.x}, ${where.z}); window.__ww.settle()`); }
     const f = await inPage(CA, `return become('${form}').form;`);
@@ -414,9 +416,10 @@ async function runTogether(CA, CB) {
     ok(`${form}: HOP OFF puts the rider down beside it (${hd(sb2, sa).toFixed(1)} m away, ${form === 'dolphin' ? 'paddling at the top' : 'on the ground'}: y ${sb2.y}), and the ${form} carries no one (${rA2.carrying})`, off && !r2.on && safe && hd(sb2, sa) > 0.8 && hd(sb2, sa) < 4 && !rA2.carrying, { sb2, r2, rA2 });
     return sa;
   };
-  const window_seat = (form) => ({ horse: 1.75, elephant: 2.5, dolphin: 0.68 }[form] - 0.92);
+  const window_seat = (form) => ({ horse: 1.75, elephant: 2.5, dolphin: 0.68, rhino: 1.95 }[form] - 0.92);
   await ride('horse');
   await ride('elephant');
+  await ride('rhino');   // #315
   // the dolphin: deep water, 30 m of it ahead
   const sea = await inPage(CA, `const s = S(); for (let r = 40; r < 3000; r += 24) for (let k = 0; k < 48; k++) { const a = k / 48 * Math.PI * 2, x = s.x + Math.cos(a) * r, z = s.z + Math.sin(a) * r;
       let deep = true; for (let d = -6; d <= 36 && deep; d += 3) { for (const side of [-4, 0, 4]) if (W.heightAt(x + Math.sin(a) * d + Math.cos(a) * side, z + Math.cos(a) * d - Math.sin(a) * side) > -4) deep = false; }
@@ -745,6 +748,31 @@ async function runW4(CA, CB) {
   const s = await CB.ev('window.__ww.state()'); await CA.ev(`(() => { window.__ww.teleport(${s.x} + 2.2, ${s.z}); window.__ww.step(1); return true; })()`); await sleep(300); await inPage(CB, 'W.step(1); return true;');
   const ride = await CB.ev('({ r: window.__ww.ride(), m: window.__ww.mount(), form: window.__ww.peer().form })');
   ok(`a camel can't be ridden: next to it the joiner gets no RIDE (${ride.r.can}) and mounting does nothing (${ride.m})`, ride.form === 'camel' && ride.r.can === false && ride.m === false, ride);
+  // #315: a friend rides the rhino through a ram: a lane 6 m long (+x) straight at a small rock or tree, nothing else solid in it
+  const lane = await inPage(CA, `become('human'); const s0 = S(), COLS = (q) => q.col > 0 && !q.fallen;
+    for (let r = 0; r < 1500; r += 40) for (let k = 0, n = Math.max(1, Math.floor(r / 20)); k < n; k++) {
+      const a = k / n * Math.PI * 2; W.teleport(s0.x + Math.cos(a) * r, s0.z + Math.sin(a) * r); W.settle();
+      for (const p of W.propsNear(30).filter((q) => q.knock && !q.big && !q.fallen && q.col > 0 && q.t !== 'drift')) { const sx = p.x - 6, sz = p.z; let dry = true;
+        for (let d = -3; d <= 16 && dry; d += 1) for (const dz of [-3, 0, 3]) if (W.heightAt(sx + d, sz + dz) < 0.8 || W.inRock(sx + d, sz + dz, 1)) dry = false;
+        if (!dry) continue; W.teleport(sx, sz); W.settle();
+        if (!W.propsNear(26).some((q) => COLS(q) && !(q.x === p.x && q.z === p.z) && q.x > sx - 4 && q.x < p.x + 12 && Math.abs(q.z - sz) < q.col + 3.5)) return { x: sx, z: sz, px: p.x, pz: p.z, t: p.t }; } }
+    return null;`);
+  if (ok(`found a lane at a small rock or tree for the rhino (${lane ? lane.t : 'none'})`, !!lane, lane)) {
+    await CA.ev(`window.__ww.teleport(${lane.x}, ${lane.z}); window.__ww.settle()`); await inPage(CA, `become('rhino'); W.face(Math.PI / 2); W.step(2); return true;`);
+    await CB.ev(`window.__ww.teleport(${lane.x - 1.4}, ${lane.z + 0.8}); window.__ww.settle(); window.__ww.step(1)`); await sleep(350); await CB.ev('window.__ww.step(1)');
+    const can = await CB.ev('window.__ww.ride()'), m = await CB.ev('window.__ww.mount()'); await sleep(300);
+    await CA.ev('window.__ww.face(Math.PI / 2); window.__ww.input({ y: -1, powerP: true }); window.__ww.step(1)');
+    const seated = [];
+    for (let k = 0; k < 30; k++) { await CA.ev('window.__ww.input({ y: -1 }); window.__ww.step(2)'); await sleep(35); if (k % 3 === 2) { const a = await CA.ev('window.__ww.state()'), b = await CB.ev('window.__ww.state()'), on = await CB.ev('window.__ww.ride().on'); seated.push({ on, d: +hd(a, b).toFixed(2), x: +(a.x - lane.px).toFixed(1) }); } }
+    await CA.ev('window.__ww.input({})'); await sleep(350); await CB.ev('window.__ww.step(1)');
+    const sa = await CA.ev('window.__ww.state()'), sb = await CB.ev('window.__ww.state()'), on = await CB.ev('window.__ww.ride().on'), carry = await CA.ev('window.__ww.ride().carrying');
+    const fell = await CA.ev(`window.__ww.propsNear(40).find((q) => q.x === ${lane.px} && q.z === ${lane.pz}).fallen`);
+    ok(`the rhino can be ridden (RIDE offered: ${can.can}, mounted: ${m}); charging with the friend on its back it rams the ${lane.t} over (${fell}, ${sa.rams} ram) and runs ${(sa.x - lane.px).toFixed(1)} m past it`,
+      can.can && m && fell && sa.rams >= 1 && sa.lastRam?.t === lane.t && sa.x - lane.px > 3, { can, m, fell, sa });
+    ok(`the rider stays on through the ram: still riding (${on}, carried: ${carry}), sitting on its back (${hd(sa, sb).toFixed(2)} m from its middle, ${(sb.y - sa.y).toFixed(2)} m up), on all the way (${seated.map((q) => q.on ? q.x : 'off').join(' ')})`,
+      on && carry && seated.length && seated.every((q) => q.on) && hd(sa, sb) < 0.8 && Math.abs(sb.y - sa.y - (1.95 - 0.92)) < 0.35, { on, carry, seated, sa, sb });
+    await CB.ev('window.__ww.dismount()'); await sleep(200); await inPage(CA, `return become('human');`);
+  }
   // a race's flag never lands inside a cave's hill: the host 40 m out from a cave's door, facing in (60 m ahead is deep in the hill)
   const flag = await inPage(CA, `become('human'); const c = W.nearestCave(); const o = c.at(40); W.teleport(o.x, o.z); W.look(c.inYaw, 0.3); W.step(1); W.startGame('race', 30); const g = W.game();
     const straight = c.at(-20); return { m: g.marker, rock: W.inRock(g.marker.x, g.marker.z, 1), straightRock: W.inRock(straight.x, straight.z, 1) };`);
@@ -757,11 +785,19 @@ async function runW4(CA, CB) {
   const old = await CA.until('(() => { const n = window.__ww.net(); return n.state === "off" ? { n, toast: document.getElementById("toastText").textContent } : null; })()', 3000);
   ok(`a friend on a page from before W4 (no world version, the same seed) is told it's a different world ("${old?.toast}") and the game stops (${old?.n.state})`, old && /different world/.test(old.toast), old);
   try { f.close(); } catch {}
-  // all 29 animals in a hi: the relay passes it
+  // #315: nor is a W4 page (world version 4): it has no rhino, so the same seed puts other animals on its savanna
+  await CA.ev('window.__ww.host()'); const code4 = await CA.until('(() => { const n = window.__ww.net(); return n.state === "waiting" && n.code ? n.code : null; })()');
+  const f4 = await nodeClient(R); f4.put({ t: 'join', code: code4 }); await f4.next('room');
+  f4.put({ t: 'hi', v: 1, w: 4, seed: 157, av: { icon: 'rocket', color: '#5cc8ff' }, x: 0, y: 2, z: 0, form: 'horse', met: [] });
+  const w4 = await CA.until('(() => { const n = window.__ww.net(); return n.state === "off" ? { n, toast: document.getElementById("toastText").textContent } : null; })()', 3000);
+  const wv = await CA.ev('window.__ww.WORLD_V');
+  ok(`this page is world version ${wv}; a friend on a W4 page (world version 4, no rhino) is told it's a different world ("${w4?.toast}")`, wv === 5 && w4 && /different world/.test(w4.toast), w4);
+  try { f4.close(); } catch {}
+  // all 30 animals in a hi: the relay passes it
   await CA.ev(`window.__ww.ANIMALS.forEach((a) => window.__ww.meet(a.id)); true`);
   const code3 = await pair(); await sleep(300); bB = await CB.ev('window.__ww.book()');
   const all = await CA.ev('window.__ww.ANIMALS.length');
-  ok(`with every animal met (${all}), the host's hi passes the relay: the joiner can use all ${bB.canUse.length}`, code3 && all === 29 && bB.canUse.length === 29, { bB });
+  ok(`with every animal met (${all}), the host's hi passes the relay: the joiner can use all ${bB.canUse.length}`, code3 && all === 30 && bB.canUse.length === 30, { bB });
   await killRelayWait(R);
   return out;
 }
@@ -877,7 +913,7 @@ async function runSize(C, size) {
   const f = await nodeClient(R); f.put({ t: 'join', code }); await f.next('room');
   const s = await C.ev('(() => { const s = window.__ww.state(); return { x: s.x, y: s.y, z: s.z, yaw: s.camYaw }; })()');
   const at = { x: +(s.x - Math.sin(s.yaw) * 15).toFixed(2), z: +(s.z - Math.cos(s.yaw) * 15).toFixed(2) };
-  f.put({ t: 'hi', v: 1, w: 4, seed: 157, av: { icon: 'rocket', color: '#5cc8ff' }, x: at.x, y: s.y, z: at.z, form: 'elephant' });
+  f.put({ t: 'hi', v: 1, w: 5, seed: 157, av: { icon: 'rocket', color: '#5cc8ff' }, x: at.x, y: s.y, z: at.z, form: 'elephant' });   // #315: world version 5
   const pulse = setInterval(() => { try { f.put({ t: 'st', x: at.x, y: s.y, z: at.z, yaw: 0, f: 'elephant', s: 0, g: 1, rd: 0 }); } catch {} }, 50);
   try {
     const tog = await C.until('window.__ww.net().state === "together" && window.__ww.peer() && window.__ww.peer().av', 3000);

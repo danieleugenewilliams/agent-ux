@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Wild World W1 (#157): the endless world, the animals (29 since W4, #166) and changing.
+// Wild World W1 (#157): the endless world, the animals (29 since W4, #166; 30 with the rhino, #315) and changing.
 //
 // The page is served over http by this script. Each run is its own headless Chrome (muted, never detached, killed with its
 // profile deleted on every way out, and killed if the run takes over 5 minutes); the server is closed on every way out too.
@@ -12,27 +12,28 @@
 //              round trip, 3 runs each (the median of the 3), with draw calls and triangles; the km 5 and back-at-spawn medians
 //              must be within FRAME_MARGIN of the first.
 //   biomes   - the biome function sampled on a 20 m grid: all seven places (W4: snowy peaks, jungle and desert too) lie within
-//              BIOME_RADIUS of spawn, and a cave within CAVE_RADIUS; every one of the 29 animals is found live where it lives (its
+//              BIOME_RADIUS of spawn, and a cave within CAVE_RADIUS; every one of the 30 animals is found live where it lives (its
 //              places; the crab in the shallows, the whale in deep water, the centipede in a cave's hall) and still there after 10 s.
-//   anatomy  - all 29 animals built in world space (__ww.anatomy: the tagged body, head, neck, tail and tip boxes): every neck's
+//   anatomy  - all 30 animals built in world space (__ww.anatomy: the tagged body, head, neck, tail and tip boxes): every neck's
 //              low end is in the body and its top end in the head; every tail's near end is in the body and its far end behind
 //              the body (more -z) and not below the feet; the horse, cow, elephant, giraffe and lion tails hang down and back
-//              from the top of the rump (Dad's mix; the camel's too), every other tail rises; every tip sits on the far end of its tail; every
+//              from the top of the rump (Dad's mix; the camel's and the rhino's too), every other tail rises; every tip sits on the far end of its tail; every
 //              animal but the bear, crab, octopus, beetle and centipede has a tail; every animal that walks has its feet on the ground (its
-//              lowest point within 3 cm of y 0). With --shots, a contact sheet of all 29 from the side and from the play camera behind.
+//              lowest point within 3 cm of y 0). With --shots, a contact sheet of all 30 from the side and from the play camera behind.
 //   tails    - every tailed animal from the default play camera at 820x1180, 844x390 and 360x740 (__ww.tailView): how much of each
 //              tail's length faces the camera (1 side-on, 0 end-on); every line tail (at least 2x as long as wide) shows at least
 //              0.4, and no tip is wider on screen than its tail. With --shots, a contact sheet of them all from behind (440 px tiles).
-//   forms    - all 29 change in and out (requestChange, the puff), each power measured against the table in POWERS; a human who
+//   forms    - all 30 change in and out (requestChange, the puff), each power measured against the table in POWERS; a human who
 //              only steers (look + input) meets a fish, a dolphin, an eagle and a shy rabbit; the human paddles at the top of deep
 //              water and never goes under; a reload keeps the book.
 //   touch    - a touch-only round at 390x844 in real time with CDP Input.dispatchTouchEvent: the stick moves, a drag looks, the
 //              jump, power, change (pick an animal in the wheel) and view buttons each act exactly once per tap, the pause menu
 //              opens the book and resumes; 4 or fewer right-hand buttons.
 //   WxH      - at that size in touch mode: every control (stick, buttons, pause, HUD chips) on screen with no overlap and no page
-//              scroll; the wheel's 30 slots, the book's 29 cards and the pause menu fit with no overlap.
+//              scroll; the wheel's 31 slots, the book's 30 cards and the pause menu fit with no overlap.
 //   w4       - W4 (#166): the eleven new powers measured (crab, shark, octopus, whale, worm, beetle, centipede, polar bear, penguin,
-//              snake, camel), desert sand slowing all but its own animals, and a cave walked into with the stick: it gets dark (and
+//              snake, camel), the rhino's charge (#315: 13 m/s for 10 s; it rams small trees and rocks over and runs on, a walking rhino
+//              is stopped by them, and it glances off a big one instead of sticking), desert sand slowing all but its own animals, and a cave walked into with the stick: it gets dark (and
 //              light again outside, whatever the time of day), a centipede is live in its hall, its side wall stops you, the camera
 //              stays inside with you, and the hill is solid from outside. Over it: an eagle flies across high up (no dark, no drop), lands
 //              on top, a walk off the top never drops into the hall, a centipede climbs up and over; a slithering snake passes a big rock.
@@ -63,7 +64,7 @@ const SIZES = ['360x740', '568x320', '768x1024', '820x1180', '740x360', '844x390
 const FRAME_MARGIN = 0.35;    // km 5 / back at spawn may be at most 35% slower a frame than spawn (headless frame time is noisy)
 const BIOME_RADIUS = 700;     // every biome within 700 m of spawn
 const CAVE_RADIUS = 900;      // and a cave within 900 m (W4)
-const N_ANIMALS = 29;
+const N_ANIMALS = 30;
 const RUN_TIMEOUT_MS = 5 * 60 * 1000;
 const args = process.argv.slice(2);
 let json = false, target = null, shots = null; const picked = [];
@@ -227,7 +228,7 @@ async function runForms(C) {
   ok(`no emoji: ${odd.length} non-ASCII characters, all U+2026 in the copied TouchPad header`, odd.every((o) => o.ch === '2026' && o.copied), odd.slice(0, 10));
   await C.open(1280, 800, false);
   const ev = (body) => C.ev(String.raw`(() => { ${H} W.manual(true); W.start(); ${body} })()`);
-  // ---- all 29 change in and out, through requestChange; an unmet animal is refused; W2's gate holds a change until it says go
+  // ---- all 30 change in and out, through requestChange; an unmet animal is refused; W2's gate holds a change until it says go
   let r = await ev(String.raw`W.reset(); const o = { refused: W.requestChange('cow'), form0: S().form, forms: [] };
     for (const a of W.ANIMALS) { const c0 = S().changes; W.become(a.id); W.step(2); const s1 = S(); W.become('human'); W.step(2); const s2 = S();
       o.forms.push({ id: a.id, in: s1.form, out: s2.form, n: s2.changes - c0, puffIn: s1.puff, puffOut: s2.puff }); }
@@ -583,7 +584,7 @@ async function runTouch(C) {
 
 // ---- anatomy: necks meet heads, tails come out of the back end and stay on, tips stay on their tails (the boys' playtest)
 const ANAT_T = 0.03;   // "touching": within 3 cm
-const HANG = ['horse', 'cow', 'elephant', 'giraffe', 'lion', 'camel'];   // Dad's mix (hand-back 2): long tails that hang (W4: a camel's too)
+const HANG = ['horse', 'cow', 'elephant', 'giraffe', 'lion', 'camel', 'rhino'];   // #315: the rhino's short tail hangs too   // Dad's mix (hand-back 2): long tails that hang (W4: a camel's too)
 const NO_TAIL = ['bear', 'crab', 'octopus', 'beetle', 'centipede'];      // (W4: a crab, an octopus, a beetle and a centipede have none)
 const OFF_GROUND = ['eagle', 'fish', 'dolphin', 'shark', 'whale'];      // fly or swim: no feet to stand on
 function checkAnatomy(a) {
@@ -690,6 +691,40 @@ async function runW4(C) {
     W.become('human'); return o;`);
   ok(`the crab's pinch knocks over ${r.crab?.count} small thing just in front (out to ${r.crab?.maxD} m)`, r.crab && r.crab.count > 0 && r.crab.maxD <= 3 && r.crab.back === 0, r);
   ok(`the polar bear smashes snow drifts in front (${r.drifts}), nothing else (${r.others} rocks or trees); the bear's smash leaves a drift alone (${r.bearOnDrift} fell)`, r.polar && r.drifts > 0 && r.others === 0 && r.bearOnDrift === 0 && r.polar.ice, r);
+  // ---- #315: the rhino's charge, like the horse's gallop: fast and long, on and off with the power button
+  r = await ev(String.raw`${GO} const run = openRun('savanna', 80) || openRun(null, 80); if (!run) return { run: null };
+    const o = { run, human: go(run, 'human'), horse: go(run, 'horse', true), rhino: go(run, 'rhino'), charge: go(run, 'rhino', true) };
+    go(run, 'rhino', true); for (let i = 0; i < 7; i++) { W.teleport(run.x, run.z); W.input({ y: -1 }); W.step(60); } o.at8 = S().speed; o.left8 = S().charge;
+    for (let i = 0; i < 3; i++) { W.teleport(run.x, run.z); W.input({ y: -1 }); W.step(60); } o.at11 = S().speed; o.left11 = S().charge; W.input({});
+    go(run, 'rhino', true); W.step(30); W.input({ powerP: true }); W.step(1); W.input({}); o.offAgain = S().charge;
+    W.become('human'); return o;`);
+  ok(`the rhino charges: ${r.charge} m in 1 s (its walk ${r.rhino} m, the human ${r.human} m, the galloping horse ${r.horse} m)`, r.run && r.charge > r.rhino * 1.8 && r.charge > 12 && r.charge < r.horse, r);
+  ok(`the charge is long like the gallop: still ${r.at8?.toFixed(1)} m/s at 8 s (${r.left8?.toFixed(1)} s left), back to a walk by 11 s (${r.at11?.toFixed(1)} m/s, ${r.left11} s left); the button turns it off too (${r.offAgain})`,
+    r.at8 > 12.5 && r.left8 > 1 && r.at11 < 7 && r.left11 === 0 && r.offAgain === 0, r);
+  // ---- #315: the ram: a lane 6 m long straight at one thing (+x), nothing else solid in it. A walking rhino is stopped by a small rock
+  // or tree; a charging one knocks it over and runs on at full speed. A big one (or hay, a barn) it can't knock over: it glances off
+  // and gets past instead of sticking
+  r = await ev(String.raw`const COLS = (q) => q.col > 0 && !q.fallen;
+    const lane = (biomes, want) => { for (const b of biomes) for (let t = 0; t < 40; t++) { const f = findBiome(b, W.SPAWN.x + t * 97, W.SPAWN.z - t * 61); if (!f) continue; W.become('human'); W.teleport(f.x, f.z); W.settle();
+      for (const p of W.propsNear(30).filter(want)) { const sx = p.x - 6, sz = p.z; let dry = true; for (let d = -1; d <= 16 && dry; d += 1) for (const dz of [-3, 0, 3]) if (W.heightAt(sx + d, sz + dz) < 0.8 || W.inRock(sx + d, sz + dz, 1)) dry = false;
+        if (!dry) continue; W.teleport(sx, sz); W.settle();
+        const others = W.propsNear(26).filter((q) => COLS(q) && !(q.x === p.x && q.z === p.z) && q.x > sx - 2 && q.x < p.x + 12 && Math.abs(q.z - sz) < q.col + 3.5);
+        if (!others.length) return { x: sx, z: sz, px: p.x, pz: p.z, t: p.t, big: p.big }; } } return null; };
+    const at = (L) => W.propsNear(30).find((q) => q.x === L.px && q.z === L.pz);
+    const runAt = (L, power, n) => { W.become('human'); W.teleport(L.x, L.z); W.become('rhino'); W.face(Math.PI / 2); W.step(3); const rams0 = S().rams;
+      W.input({ y: -1, powerP: !!power }); let minSpeed = 99; for (let i = 0; i < n; i++) { W.step(1); if (i > 10) minSpeed = Math.min(minSpeed, S().speed); } const s = S(); W.input({});
+      return { past: +(s.x - L.px).toFixed(2), off: +(s.z - L.pz).toFixed(2), speed: +s.speed.toFixed(2), minSpeed: +minSpeed.toFixed(2), rams: s.rams - rams0, lastRam: s.lastRam, fallen: at(L).fallen }; };
+    const o = {};
+    const a = lane(['savanna', 'forest', 'farm'], (p) => p.knock && !p.big && !p.fallen && p.col > 0 && p.t !== 'drift');
+    if (a) { o.small = a; o.walk = runAt(a, false, 150); o.ram = runAt(a, true, 60); }
+    const b = lane(['forest', 'savanna', 'farm'], (p) => p.col > 0.8 && !p.fallen && p.big && p.knock && p.t !== 'drift') || lane(['farm'], (p) => p.t === 'hay' && !p.fallen);
+    if (b) { o.bigOne = b; o.walkBig = runAt(b, false, 150); o.glance = runAt(b, true, 90); }
+    W.become('human'); return o;`);
+  ok(`a walking rhino is stopped by a small ${r.small?.t} (${r.walk?.past} m short of its middle after 2.5 s; it stays up: ${!r.walk?.fallen})`, r.small && r.walk.past < 0 && !r.walk.fallen && r.walk.rams === 0, r);
+  ok(`a charging rhino rams it: the ${r.small?.t} falls over (${r.ram?.fallen}, ${r.ram?.rams} ram${r.ram?.rams === 1 ? '' : 's'}: ${JSON.stringify(r.ram?.lastRam)}), and it runs on ${r.ram?.past} m past it, never slowing below ${r.ram?.minSpeed} m/s`,
+    r.small && r.ram.fallen && r.ram.rams >= 1 && r.ram.lastRam?.t === r.small.t && r.ram.past > 3 && r.ram.minSpeed > 12.5, r);
+  ok(`a ${r.bigOne?.big ? 'big ' : ''}${r.bigOne?.t} stops a walking rhino (${r.walkBig?.past} m short) and a charging one can't knock it over (still up: ${!r.glance?.fallen}): it glances off and gets ${r.glance?.past} m past it (${r.glance?.off} m to the side), not stuck`,
+    r.bigOne && r.walkBig.past < 0 && !r.glance.fallen && r.glance.rams === 0 && r.glance.past > 2 && !r.walkBig.fallen, r);
   // ---- in the water: the shark's dash, the octopus on the floor and its ink, the whale deep and its spout, the polar bear's swim
   r = await ev(String.raw`const w = findBiome('water', W.SPAWN.x, W.SPAWN.z, { depth: -6.5 }); if (!w) return { w: null };
     const sp = (form, power) => { W.become('human'); W.teleport(w.x, w.z); W.become(form); W.look(Math.PI / 2, 0.3); W.step(30); const x0 = S().x; W.input({ y: -1, powerP: !!power }); W.step(60); W.input({}); return +(S().x - x0).toFixed(2); };
