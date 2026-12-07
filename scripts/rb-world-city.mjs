@@ -61,6 +61,9 @@
 //              doorstep (2.2 or 3 m apart), player 1 12 m out driving in on held keys, straight or 25 degrees either side:
 //              player 1 inside within 6 s every time; none ever inside or past the door's line, none into a wall circle,
 //              none buzzing (3 reversals at most each);
+//            * #296 (Daniel's yes, item 5): stop-start driving (the drive key held 0.75 s, let go 0.75 s) at three or four
+//              downed Bouncers across a 12 m tower's doorstep, straight in and 25 degrees off: player 1 in within 6 s of the
+//              same drive with no one there, sinking at most PIN_SINK (0.25 m) into a Bouncer, none inside;
 //            * #222: the Copier's saucer never passes through a tower, coming in over one to a player behind it or to a
 //              player inside it (in, scan, print and out); dropSpot's fallback, every spot round the player blocked and a
 //              tower right ahead, is outside every tower;
@@ -185,7 +188,7 @@ async function kill(S) {
 process.on('exit', () => { killSync(shared); });
 for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(sig, () => { kill(shared).finally(() => process.exit(code)); });
 // (25 min: about 11 at low load since #270's open-ground block; at 15 it ran out on a busy machine: PR #294)
-const HARD_TIMEOUT_MS = 25 * 60 * 1000;
+const HARD_TIMEOUT_MS = 30 * 60 * 1000;   // (#296: the logic run takes ~22 min on a busy laptop)
 setTimeout(() => { console.error(`hard timeout: over ${HARD_TIMEOUT_MS / 60000} min; closing Chrome`); kill(shared).finally(() => process.exit(124)); }, HARD_TIMEOUT_MS).unref();
 
 async function connect(S) {
@@ -730,6 +733,48 @@ async function runLogic(C) {
     const good = (q) => q.loaded && q.downAll && q.inAt != null && q.inAt <= 6 && q.qIn === 0 && q.minB >= 0 && q.wallQ >= -0.01 && q.flips <= 3;
     ok(`#283 (B): three or four downed Bouncers across a ${W0} m tower's doorstep, player 1 driving in straight or at 25 degrees: in within 6 s every time (${(r.rows || []).map((q) => q.n + ' at ' + q.gap + ' m ' + (q.ang ? q.ang + ' deg' : 'straight') + ': ' + (q.inAt == null ? 'still out after 10 s, at ' + q.end : q.inAt + ' s')).join('; ')}), none inside, past the door's line or into a wall circle (closest ${Math.min(...(r.rows || []).map((q) => q.wallQ))} m), at most 3 reversals (most ${Math.max(...(r.rows || []).map((q) => q.flips))})`,
       !r.none && r.rows.length === 12 && r.rows.every(good), (r.rows || []).filter((q) => !good(q)).length ? { key: r.key, bad: r.rows.filter((q) => !good(q)) } : r);
+  }
+
+  // ---- #296 (Daniel's yes, item 5): stop-start driving gets past a doorstep crowd. Driving in with the stick pushed and
+  // released every 0.75 s, the mech never got above ~1.4 m/s: each push took it ~0.27 m further between two Bouncers wedged
+  // against the 12 m doorway's corner circles, and each stop let them push it all the way back out, so it stood ~1 m out
+  // for good. Now a downed robot pinned there (put back, no way to give way) doesn't push the mech back until it is
+  // PIN_SINK (0.25 m) into it; the robot is still never moved further into the mech. Player 1 12 m out on a 12 m tower's
+  // middle line or 25 degrees off it, the drive key held 45 ticks and let go 45, for up to 50 s: with no one there, then
+  // with three downed Bouncers (straight in) or four (25 degrees off) 2.2 m apart 0.6 m out across the doorstep (the
+  // other two pairings get in too: 29.4 s and 30.9 s). In 4 m within 6 s of the empty drive
+  // (that one takes ~29 s: the pulses never get it going), at most 0.26 m into a Bouncer, none ever inside the tower.
+  {
+    r = await C.ev(String.raw`(() => { ${H} let P = null;
+      for (let k = 0; k < 30 && !P; k++) { if (!goCity(k)) break; const t = R.worldTowers().find((q) => q.w === 12); if (t) P = { k, key: t.key }; }
+      if (!P) return { none: true };
+      const rnd = Math.random; let sd = 2296; Math.random = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
+      try { const rows = [];
+        for (const [ang, n] of [[0, 0], [0, 3], [25, 0], [25, 4]]) {
+          goCity(P.k); calm(); R.step(2); const t = tw(P.key), h = t.w / 2, nx = t.door.nx, nz = t.door.nz, at = (a, b) => ({ x: t.x - nz * a + nx * b, z: t.z + nx * a + nz * b }), m = m0();
+          const A = ang * Math.PI / 180, me = at(12 * Math.sin(A), h + 12 * Math.cos(A)), dc = at(0, h), fd = Math.hypot(dc.x - me.x, dc.z - me.z);
+          ready(); pose(me.x, me.z, (dc.x - me.x) / fd, (dc.z - me.z) / fd); R.step(2);
+          const qs = Array.from({ length: n }, (_, j) => (j - (n - 1) / 2) * 2.2).map((a) => { const p = at(a, h + 0.6), s = R.spawn('bouncer', p.x + 30, p.z + 30), q = G.robots.find((o) => o.id === s.id);
+            q.pos.x = p.x; q.pos.z = p.z; q.pos.y = W.h(p.x, p.z); q.speed = 0; q.legHeading = q.torsoYaw = Math.atan2(-nx, -nz); q.ai.alert = 0;
+            R.damage(q.id, 1e6); q.downT = 99; return q; });
+          let inAt = null, qIn = 0, sink = 0, downAll = true;
+          for (let i = 0; i < 3000 && inAt == null; i++) {
+            R.hold('KeyW', i % 90 < 45); for (const q of qs) q.downT = 99;
+            R.step(1); for (const o of G.robots) if (!qs.includes(o) && o.state === 'glitched') o.pos.x += 5000; m.health = m.maxHealth;
+            for (const q of qs) { if (q.state !== 'down') downAll = false; if (W.inTower(q.pos.x, q.pos.z, 0)?.key === t.key) qIn++; sink = Math.max(sink, R.MECH.radius + q.spec.radius - Math.hypot(m.pos.x - q.pos.x, m.pos.z - q.pos.z)); }
+            const pm = loc(t, m.pos.x, m.pos.z); if (W.inTower(m.pos.x, m.pos.z, 0)?.key === t.key && pm.b < h - 4) inAt = +((i + 1) / 60).toFixed(2);
+          }
+          R.hold('KeyW', false);
+          const pm = loc(t, m.pos.x, m.pos.z);
+          rows.push({ n, ang, inAt, qIn, downAll, sink: +sink.toFixed(3), end: [pm.a.toFixed(1), (pm.b - h).toFixed(1)].join(','), loaded: !!real(P.key) });
+          for (const q of qs) { q.air = null; q.pos.x += 5000; }
+        }
+        return { key: P.key, rows };
+      } finally { Math.random = rnd; R.hold('KeyW', false); } })()`);
+    const empty = (q) => (r.rows || []).find((e) => !e.n && e.ang === q.ang)?.inAt;
+    const goodS = (q) => q.loaded && q.downAll && q.qIn === 0 && q.inAt != null && (!q.n || empty(q) != null && q.inAt <= empty(q) + 6) && q.sink <= 0.26;
+    ok(`#296 (Daniel's yes, item 5): stop-start driving (0.75 s on, 0.75 s off) at three downed Bouncers (straight in) or four (25 degrees off) across a 12 m tower's doorstep: in within 6 s of the empty drive (${(r.rows || []).map((q) => (q.n ? q.n + ' Bouncers' : 'no one') + (q.ang ? ' at ' + q.ang + ' deg' : ' straight') + ': ' + (q.inAt == null ? 'still out after 50 s, at ' + q.end : q.inAt + ' s') + (q.n ? ', ' + q.sink + ' m into one' : '')).join('; ')}), none inside`,
+      !r.none && r.rows.length === 4 && r.rows.every(goodS), (r.rows || []).filter((q) => !goodS(q)).length ? { key: r.key, bad: r.rows.filter((q) => !goodS(q)) } : r);
   }
 
   // ---- #296 (#295's review): the doorstep slide holds robots off rocks and props, as off wall circles. It checked only a
