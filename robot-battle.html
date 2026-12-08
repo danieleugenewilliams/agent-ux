@@ -18498,7 +18498,8 @@ const Two = {
     // handed over again this time together (a pause or the sweep would only send it back and forth)
     back(o, P) {
       const r = twId(o.n) && P.robots.get(o.n); if (!r || !r.net || !r.twGave) return;
-      this.adopt(r, P); r.twHeld = true;
+      const { board, wires, faults } = r; this.adopt(r, P); r.twHeld = true;
+      if (r.state === 'down' && wires) Object.assign(r, { board, wires, faults });   // (its board as it was: adopt deals a new one)
     },
     // #298: the host's page has this robot already (a copy a drop left there): this page's goes, unless it's one it keeps
     dup(o) {
