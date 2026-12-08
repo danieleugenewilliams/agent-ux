@@ -18402,6 +18402,9 @@ const Two = {
     if (Array.isArray(r.parts)) s.ps = r.parts;
     if (r.state === 'down') { s.hr = Object.fromEntries(Object.entries(r.harm).map(([a, b]) => [a, r2(b)])); s.by = r.beatenBy; s.lh = r.lastHitBy ?? null; }
     if (r.clone) s.cl = { of: 0, fired: 0 };
+    // #308: the host's robots under this one's chunk key, each [nid, mark], so the joiner's page can tell which of them the
+    // host still has (a robot paired with one it no longer has can pair again: Two.puppet)
+    if (Net.you === 0 && r.wkey && !r.ring) s.kl = Game.robots.filter((q) => q.wkey === r.wkey && !q.net).slice(0, 8).map((q) => [this.nid(q), this.from(q)]);
     return s;
   },
   say(o) { if (this.peer) this.peer.q.push(o); },
@@ -18581,7 +18584,13 @@ const Two = {
       if (pre === '1' && own.some((q) => this.nid(q)[0] === '0')) return null;
       if (pre === '0') {
         for (const q of own) if (this.nid(q)[0] === '1' && !this.keeps(q)) { this.unlist(q); this.away(q); }
-        const mineOnly = (q) => !q.twFrom || q.twFrom.startsWith(this.tag + '.');
+        // what the host has under this key (kl, each [nid, mark]; a page without it: as if it has them all). A pair whose host
+        // robot is gone (swept, its chunk gone, brought out again under a new nid) is let go, so this page's robot can pair again;
+        // and a copy a drop left whose host original is gone (replaced while apart) can pair too: else it showed twice
+        const kl = Array.isArray(o.kl) ? o.kl.slice(0, 8).filter((e) => Array.isArray(e) && twId(e[0])) : null;
+        const has = (n) => !kl || kl.some((e) => e[0] === n), hasMark = (u) => !kl || kl.some((e) => e[1] === u);
+        for (const q of Game.robots) if (q.twTwin && !q.net && q.wkey === o.k && q.twTwin !== o.n && !has(q.twTwin)) q.twTwin = null;
+        const mineOnly = (q) => !q.twFrom || q.twFrom.startsWith(this.tag + '.') || !hasMark(q.twFrom);
         const twin = Game.robots.find((q) => q.twTwin === o.n && !q.net) || Game.robots.find((q) => !q.net && !q.twTwin && q.wkey === o.k && q.type === o.y
           && this.keeps(q) && mineOnly(q) && this.nid(q)[0] === '1');
         if (twin) { twin.twTwin = o.n; return null; }
@@ -18593,7 +18602,9 @@ const Two = {
     if (twFrom(o.u)) {
       const q = Game.robots.find((c) => !c.net && c.twFrom === o.u);
       if (q && Net.you === 0) { this.say({ e: 'dup', n: o.n }); return null; }
-      if (q) { if (this.keeps(q)) return null; this.unlist(q); this.away(q); }
+      // (#308: a kept one is paired with the host's copy, so it isn't paired with another host robot as well; one paired with
+      // another already leaves this one drawn, so no host robot is hidden twice)
+      if (q && !this.keeps(q)) { this.unlist(q); this.away(q); } else if (q && (!q.twTwin || q.twTwin === o.n)) { q.twTwin = o.n; return null; }
     }
     const p = Array.isArray(o.p) ? o.p : [], x = twN(p[0]), z = twN(p[2]);
     r = o.y === 'clone' ? spawnClone({ mech: P.m, idx: 0 }, x, z) : spawnRobot(o.y, x, z); if (!r) return null;
