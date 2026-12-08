@@ -4,7 +4,7 @@
 // The same harness and Chrome hygiene as ww-world.mjs: the page is served over http by this script; each run is its own headless
 // Chrome (muted, never detached, killed with its profile deleted on every way out, and killed if the run takes over 5 minutes);
 // the server is closed on every way out too. The logic runs drive window.__ww on a manual clock.
-//   words    - the WORDS table: all 29 animals, a level 1 and a level 2 list of 5 to 8 words each, every word letters only
+//   words    - the WORDS table: all 30 animals (the rhino since #315), a level 1 and a level 2 list of 5 to 8 words each, every word letters only
 //              (lowercase-safe: no spaces, digits or marks), no word twice in one animal's lists, a clue for each, a fact for
 //              each animal; the page parses every entry; the page has no emoji.
 //   gate     - you can't change into an animal you haven't met; changing into a met one asks for a word (its name the first
@@ -29,10 +29,11 @@
 //   names    - W4 (#166): a two-word name, polar bear: at level 1 its 9 letters are the tiles (no tile for the space: the gap is
 //              filled in) and tapping them in order changes you; at level 2 it's typed as 9 letters on the game's keyboard; a miss
 //              shows the spelling with its gap; the long names' tiles (centipede 9, octopus 7) are one per letter; the word's
-//              progress ("polar bear") survives a save to a file and back.
+//              progress ("polar bear") survives a save to a file and back. #315: the rhino is met and its name, 5 tiles, changes
+//              you into it; its next change asks one of its level 1 words.
 //   w4save   - W4 (#166): a real W3 save: main's W3 page (pinned at 231d8e5) makes a profile, meets animals, spells a change and
 //              misses a word; this page then loads that profile with every met animal, its changed-into marks, its form and its word
-//              progress, writing nothing on load; after meeting a new animal (a crab) all the old progress is still there, and a
+//              progress, writing nothing on load (and no rhino met, #315); after meeting a new animal (a crab) all the old progress is still there, and a
 //              reload keeps it. wildworld.save is never written.
 //   touch    - a tap-only round with CDP Input.dispatchTouchEvent at 568x320: make a level 2 profile in the maker (yes to Guest's
 //              animals), play as it,
@@ -243,7 +244,7 @@ async function runWords(C) {
     }
   }
   const extra = Object.keys(r.raw).filter((id) => !r.animals.includes(id));
-  ok(`all 29 animals have a fact and a level 1 and a level 2 list of 5 to 8 words (${Math.min(...counts)} to ${Math.max(...counts)}), every word letters only, none twice, each with a clue`, r.animals.length === 29 && !bad.length && !extra.length, { bad, extra });
+  ok(`all ${r.animals.length} animals have a fact and a level 1 and a level 2 list of 5 to 8 words (${Math.min(...counts)} to ${Math.max(...counts)}), every word letters only, none twice, each with a clue`, r.animals.length === 30 && r.animals.includes('rhino') && !bad.length && !extra.length, { bad, extra });
   const lv1 = r.animals.flatMap((id) => r.raw[id].level1.map((s) => s.split(':')[0])), lv2 = r.animals.flatMap((id) => r.raw[id].level2.map((s) => s.split(':')[0]));
   const avg = (a) => a.reduce((s, w) => s + w.length, 0) / a.length;
   ok(`level 1 words are short (average ${avg(lv1).toFixed(1)} letters, longest ${Math.max(...lv1.map((w) => w.length))}), level 2 longer (average ${avg(lv2).toFixed(1)})`, avg(lv1) <= 4.5 && Math.max(...lv1.map((w) => w.length)) <= 6 && avg(lv2) >= 6, { lv1: avg(lv1), lv2: avg(lv2) });
@@ -512,6 +513,13 @@ async function runNames(C) {
     for (const a of ['centipede', 'octopus', 'camel', 'penguin']) { W.requestChange('human'); W.meet(a); W.requestChange(a); const q = Q(); o[a] = { word: q.word, tiles: q.tiles.length, kind: q.kind }; W.answer(q.word); }
     return o; })()`);
   ok(`the other long names are a tile a letter at level 1: ${Object.values(r).map((x) => x.word + ' ' + x.tiles).join(', ')} (9 at most)`, Object.values(r).every((x) => x.kind === 'name' && x.tiles === x.word.length && x.tiles <= 9), r);
+  // #315: the rhino, met and changed into by spelling its name; its next change asks one of its own level 1 words
+  r = await C.ev(String.raw`(() => { ${H} W.profile('${maxId}'); W.manual(true); W.start(); W.requestChange('human'); const before = S().met.includes('rhino'), refused = W.requestChange('rhino');
+    W.meet('rhino'); const met = S().met.includes('rhino'); W.requestChange('rhino'); const q = Q(); W.answer(q.word); const form = S().form;
+    W.requestChange('human'); W.requestChange('rhino'); const q2 = Q(); W.answer(q2.word); const form2 = S().form; W.requestChange('human');
+    return { before, refused, met, q: { word: q.word, tiles: q.tiles.length, kind: q.kind }, form, q2: { word: q2.word, kind: q2.kind }, form2, level1: WORDS.rhino.level1.map((w) => w.split(':')[0]), fact: WORDS.rhino.fact }; })()`);
+  ok(`the rhino (#315): unmet it's refused (${r.refused}); met, its first change asks "${r.q.word}" in ${r.q.tiles} tiles and the right answer makes you a ${r.form}; the next asks "${r.q2.word}", one of its level 1 words, and changes you again (${r.form2})`,
+    !r.before && r.refused === false && r.met && r.q.kind === 'name' && r.q.word === 'rhino' && r.q.tiles === 5 && r.form === 'rhino' && r.q2.kind !== 'name' && r.level1.includes(r.q2.word) && r.form2 === 'rhino' && /rhino/i.test(r.fact), r);
   // a save to a file and back keeps "polar bear"'s progress (the word has a space)
   r = await C.ev(String.raw`(() => { const W = window.__ww, data = W.backup(); localStorage.clear(); return { data: JSON.stringify(data), has: !!data.words['${maxId}']?.words['polar bear'] }; })()`);
   const data = r.data, had = r.has;
@@ -541,7 +549,7 @@ async function runW4Save(C) {
     const p = W.profile('${id}'), s = W.state(); return { keys, raw, n: W.ANIMALS.length, met: s.met, form: s.form, fp: s.fp, changed: p.changed, words: W.progress().words, profiles: W.profiles().map((q) => q.name) }; })()`);
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   ok(`this page (${r.n} animals) loads the W3 profile intact: every met animal (${r.met.length}), changed into ${r.changed.join(', ')}, the ${r.form} in first person, and its word progress`,
-    r.n === 29 && same([...r.met].sort(), [...book3.met].sort()) && same([...r.changed].sort(), [...book3.changed].sort()) && r.form === book3.form && r.fp === true && same(r.words, words3.words) && same(r.profiles, ['Max', 'Guest']), r);
+    r.n === 30 && !r.met.includes('rhino') && same([...r.met].sort(), [...book3.met].sort()) && same([...r.changed].sort(), [...book3.changed].sort()) && r.form === book3.form && r.fp === true && same(r.words, words3.words) && same(r.profiles, ['Max', 'Guest']), r);
   ok(`and writes nothing on load: every wildworld key byte for byte as W3 left it (${r.keys.length} keys), no wildworld.save`, same(r.keys, w3.keys) && w3.keys.every((k) => k === 'wildworld.who' || r.raw[k] === w3.raw[k]) && !r.raw['wildworld.save'], { keys: r.keys, w3: w3.keys });
   r = await C.ev(String.raw`(() => { ${H} W.profile('${id}'); W.manual(true); W.start(); W.meet('crab'); W.requestChange('crab'); W.answer(right());
     const book = JSON.parse(localStorage.getItem('wildworld.book.${id}')), words = JSON.parse(localStorage.getItem('wildworld.words.${id}'));
