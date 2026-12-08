@@ -12783,6 +12783,11 @@ function separate(dt = 1 / 60) {
   // a 12 m doorway's corners. A downed Knight wedged at a 16 or 20 m corner, a Minion on the doorstep's other side, left a
   // gap far too narrow to squeeze through; pinned, the Knight held the mech 0.25 m into it instead of pushing it round,
   // and player 1 was still out after 80 s where main gets in at ~31 s)
+  // (#296's third review: the push-back is capped at this tick's push, so PIN_SINK is how far the push itself may take the
+  // mech in, not a bound on how deep it ends up: a third body, or the other pinned robot, can leave it deeper, as on main.
+  // Pushed out to PIN_SINK the whole way instead, the mech between two downed Snipers wedged at a 12 m doorway's corners
+  // was pushed out of each one into the other, tick after tick, and player 1 was still out after 80 s where main gets in at
+  // ~12.5 s)
   const rOf = new Map(bodies.map(([B, r]) => [B, r]));
   const squeezed = (M, Q) => {
     const qx = Q.pos.x - M.pos.x, qz = Q.pos.z - M.pos.z, qd = Math.hypot(qx, qz) || 1e-3, rm = rOf.get(M);
@@ -12792,7 +12797,7 @@ function separate(dt = 1 / 60) {
   };
   for (const [M, Q, x, z, min] of shoved) if (pinned.has(Q) && squeezed(M, Q)) {
     M.pos.x -= x; M.pos.z -= z;
-    const ex = M.pos.x - Q.pos.x, ez = M.pos.z - Q.pos.z, d = Math.hypot(ex, ez) || 1e-3, o = min - d - PIN_SINK;   // (#296's second review: out to PIN_SINK, even if a third body pushed it in further)
+    const ex = M.pos.x - Q.pos.x, ez = M.pos.z - Q.pos.z, d = Math.hypot(ex, ez) || 1e-3, o = Math.min(min - d - PIN_SINK, Math.hypot(x, z));   // (never further back than this tick's push)
     if (o > 0) { M.pos.x += ex / d * o; M.pos.z += ez / d * o; }
     M.pos.y = groundH(M.pos.x, M.pos.z) + rise(M);
   }
@@ -12882,8 +12887,9 @@ const sepTop = (b) => (b.type ? ROBOT_TYPES[b.type].top : null) ?? 7.8;
 // #280: how fast (m/s) two bodies a jump has been over or beside are eased apart (separate(): ~0.2 m a tick at 60 a second,
 // so neither jumps aside)
 const SEP_EASE = 12;
-// #296 (item 5): how far (m) a player's mech may sink into a downed robot pinned on a doorstep before it pushes the mech
-// back (separate(): a held drive through two Bouncers wedged at a 12 m doorway's corners already goes ~0.2 m in)
+// #296 (item 5): how far (m) a player's push may take its mech into a downed robot pinned on a doorstep before the robot
+// pushes it back (separate(): the push-back is never more than that tick's push, so the mech can end deeper when another
+// body pushes it in; a held drive through two Bouncers wedged at a 12 m doorway's corners already goes ~0.2 m in)
 const PIN_SINK = 0.25;
 // #296 (the second review): how far round the far side of the mech (the cosine against the pinned robot's way, negated)
 // the other body that holds must be for the mech to count as squeezed (separate(): 0.5, over 120 degrees from it; 0.4 to
