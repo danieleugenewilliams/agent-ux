@@ -18564,11 +18564,16 @@ const Two = {
     if (r) { this.fill(r, o); return r; }
     if (typeof o.y !== 'string' || !Object.hasOwn(ROBOT_TYPES, o.y) || !P.m) return null;
     if (P.robots.size >= 64 || this.mine(o.n)) return null;
-    // both pages have this chunk's robots: the host's stay
+    // both pages have this chunk's robots: the host's stay. #308: but not over one of the joiner's this page keeps (beaten, being
+    // fixed: Two.keeps, as #298's copies below): then each page keeps its own of that chunk, and the host's isn't drawn here
     if (twKey(o.k)) {
       const own = Game.robots.filter((q) => q.wkey === o.k && !q.net && q.state !== 'ally' && !Game.squad.includes(q)), pre = o.n[0];
       if (pre === '1' && own.some((q) => this.nid(q)[0] === '0')) return null;
-      if (pre === '0') for (const q of own) if (this.nid(q)[0] === '1') { this.unlist(q); this.away(q); }
+      if (pre === '0') {
+        const theirs = own.filter((q) => this.nid(q)[0] === '1');
+        if (theirs.some((q) => this.keeps(q))) return null;
+        for (const q of theirs) { this.unlist(q); this.away(q); }
+      }
     }
     // #298: this page has its own copy of the robot already (one a drop left, by its mark): the host's stays, as for a chunk's
     // robots above. The host's page says no to the joiner's ('dup', so the joiner's copy goes); the joiner's page lets its

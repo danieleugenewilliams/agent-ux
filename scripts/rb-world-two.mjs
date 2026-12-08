@@ -18,7 +18,8 @@
 //   drops   - (#298) three drops and joins again, each page dropping in turn: each robot is there once on each page, never
 //             more, and after each join the host's page owns both; copies drifted apart (only the joiner's in reach): the
 //             joiner's goes; a chunk's robot beaten on the friend's page, then the line drops: it doesn't come out again here
-//             when its chunk loads again
+//             when its chunk loads again; (#308) a chunk's robot the joiner kept from a drop and beat while apart: a rejoin
+//             doesn't take it away
 //   looks   - (#311) each sees the friend's mech as the friend built it (legs, torso, arms, upgrade pieces, advanced parts, finish,
 //             paint, tiers), both ways; a change made in the garage while together shows on the other page once they're back
 //             out; and again after a leave and a join; the look frames hold only the look
@@ -711,6 +712,40 @@ const RUNS = {
     ok("a chunk's robot beaten on the friend's page, then the line drops: here it doesn't come out again when its chunk loads again",
       ck.down && seenK && k0[0].length === 1 && k0[0][0].own && k0[0][0].state === 'down' && k0[1].length === 0 && !away && back && k1.length === 0, { ck, seenK, k0, away, back, k1 });
     await B.js(`T.join(${JSON.stringify(code)}); return 1;`); ok('(and they join again)', await run(8000, together), [await A.st(), await B.st()]);
+    // #308: a chunk's robot, the host's, that the joiner's page sees; the line drops, so the joiner's page keeps its copy
+    // (#268: a glitched one is this page's now) and beats it while apart. On the rejoin the host's word of its own ('new', the
+    // same chunk key) doesn't take the joiner's beaten one away: each page keeps its own, as #298 has it for a copy a drop left,
+    // and the joiner's page has no second one. (Not the chunk above: that key is gone on the joiner's page.)
+    await A.js(QUIET + 'return 1;'); await B.js(QUIET + 'return 1;'); await run(1500); await A.js(QUIET + 'return 1;'); await B.js(QUIET + 'return 1;');
+    const hk = await A.js(`const P = T.peer.m.pos, me = m0().pos;
+      for (const ch of [...W.chunks.values()]) {
+        const key = ch.key + ':r'; if (key === '${ck.key}' || ch.ring || W.live.has(key) || W.gone.has(key)) continue;
+        W.robotsFor(ch); const L = W.live.get(key); if (!L) continue;
+        const r = L[0], far = Math.min(Math.hypot(r.home.x - P.x, r.home.z - P.z), Math.hypot(r.home.x - me.x, r.home.z - me.z));
+        if (L.length === 1 && far > 55 && Math.hypot(r.home.x - P.x, r.home.z - P.z) < 120) return { key, id: r.id, nid: T.nid(r), state: r.state };
+        for (const q of [...L]) { T.unlist(q); G.robots.includes(q) && T.away(q); }
+      }
+      return null;`);
+    if (!hk) throw new Error('no chunk with one robot in reach of both was found (#308)');
+    const seen8 = !!(await run(5000, async () => (await B.st()).peer.puppets.some((q) => q.nid === hk.nid && q.key === hk.key && q.state === 'glitched')));
+    B.drop(); await run(600);
+    const jb = await B.js(`const L = G.robots.filter((q) => q.wkey === '${hk.key}'); if (L.length !== 1) return { why: 'copies', n: L.length };
+      const r = L[0], own = !r.net; R.damage(r.id, 1e7, 'gun'); r.downT = 300;
+      return { id: r.id, own, nid: T.nid(r), key: r.wkey, state: r.state, listed: !!W.live.get('${hk.key}')?.includes(r) };`);
+    if (!jb?.id) throw new Error("the joiner's page kept no copy of the chunk's robot (#308): " + JSON.stringify(jb));
+    const pb8 = await B.js('const p = m0().pos; return [p.x, p.z];');
+    const hk0 = await A.js(`const r = G.robots.find((q) => q.id === ${hk.id} && !q.net); return r ? { state: r.state, toB: Math.hypot(r.pos.x - ${pb8[0]}, r.pos.z - ${pb8[1]}) } : null;`);
+    const f8 = Wire.frames.length;
+    await B.js(`T.join(${JSON.stringify(code)}); return 1;`); const back8 = !!(await run(8000, together));
+    const told = () => Wire.frames.slice(f8).some((f) => f.includes('"e":"new"') && f.includes(`"n":"${hk.nid}"`) && f.includes(`"k":"${hk.key}"`));
+    const told8 = !!(await run(8000, async () => told()));
+    await run(1500);   // (and a while after: nothing takes it away later)
+    const kb = await B.js(`return G.robots.filter((q) => q.wkey === '${hk.key}').map((q) => ({ id: q.id, own: !q.net, state: q.state, listed: !!W.live.get('${hk.key}')?.includes(q) }));`);
+    const ka = await A.js(`return G.robots.filter((q) => q.wkey === '${hk.key}').map((q) => ({ id: q.id, own: !q.net, state: q.state }));`);
+    ok("a chunk's robot the joiner's page kept from a drop, beaten there while apart: on the rejoin the host's word of its own ('new', that chunk key) doesn't take the beaten one away, and the joiner's page has no second copy",
+      hk.state === 'glitched' && seen8 && jb.own && jb.listed && jb.nid[0] === '1' && jb.key === hk.key && jb.state === 'down' && hk0?.state === 'glitched' && hk0.toB < 180 && back8 && told8
+        && kb.length === 1 && kb[0].id === jb.id && kb[0].own && kb[0].state === 'down' && kb[0].listed && ka.length === 1 && ka[0].id === hk.id && ka[0].own,
+      { hk, seen8, jb, hk0, back8, told8, kb, ka });
   },
   async looks(ok) {
     // #311: one reader for both pages and both builds (main's too): what the model shows
