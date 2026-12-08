@@ -1239,10 +1239,10 @@ const POWERS = {
   penguin: { name: 'Belly Slide', icon: 'slide', what: 'Slides on its belly: 12 m/s for 3 s, faster down slopes, fastest on snow' },
   snake: { name: 'Slither', icon: 'slither', what: 'For 8 s slips through narrow gaps (trees and rocks do not stop it) and moves silently: shy animals stay, and a friend sees no marker' },
   camel: { name: 'Long Haul', icon: 'haul', what: 'Trots 11 m/s for 30 s; desert sand never slows a camel (it slows the others to 3/4)' },
-  // #315: the rhino's charge is the horse's gallop (on and off, 10 s), a little slower, and it rams: small trees, rocks, bushes
-  // and cacti it runs into fall over and it keeps going; what it can't knock over (big trees and rocks, snow drifts, hay, a barn)
-  // it glances off sideways instead of stopping dead
-  rhino: { name: 'Charge', icon: 'bolt', what: 'Charges 13 m/s for 10 s, ramming over small trees and rocks in its way; it glances off big ones' },
+  // #315: the rhino's charge is the horse's gallop (on and off, 10 s), a little slower, and it rams what's in front of it: small
+  // trees, rocks, bushes, cacti and fences fall over, animals are knocked aside (the friend too) and it keeps going; what it can't
+  // knock over (big trees and rocks, snow drifts, hay, a barn) it glances off sideways instead of stopping dead
+  rhino: { name: 'Charge', icon: 'bolt', what: 'Charges 13 m/s for 10 s, ramming over small trees, rocks and fences and knocking animals aside; it glances off big ones' },
 };
 
 const MODEL_GEO = {};
@@ -1739,12 +1739,12 @@ const P = {
   jumps: 0, views: 0, powers: 0, pop: 1, sniffTarget: null, lastSmash: null, swimming: false, under: false,
   // W4 (#166)
   scuttle: 0, dash: 0, ink: 0, burrow: 0, burrowing: false, buzz: 0, buzzing: false, climb: false, slide: 0, slither: 0, haul: 0, dark: 0,
-  charge: 0, rams: 0, lastRam: null,   // #315: the rhino
+  charge: 0, rams: 0, lastRam: null, notch: 0, lastHit: null, bumpCd: 0,   // #315: the rhino
 };
 // every power's timers and toggles back to rest (a change, a new player)
 function resetPowers() {
   P.gallop = P.burst = P.roll = P.flutter = P.swoop = P.quiet = P.sniff = P.dig = 0; P.cd = 0; P.hop = P.leap = P.canDouble = false;
-  P.scuttle = P.dash = P.ink = P.burrow = P.buzz = P.slide = P.slither = P.haul = P.charge = 0; P.burrowing = P.buzzing = P.climb = false;
+  P.scuttle = P.dash = P.ink = P.burrow = P.buzz = P.slide = P.slither = P.haul = P.charge = P.notch = 0; P.burrowing = P.buzzing = P.climb = false; P.lastHit = null;
 }
 P.y = groundAt(P.x, P.z);
 const cam = { yaw: 0, pitch: 0.32 };
@@ -1761,6 +1761,48 @@ function setModel(id) {
 function knockProp(p, fx, fz) { p.fallen = true; p.fx = fx; p.fz = fz; writeProp(p, 0); }
 // #315: what the charging rhino knocks over when it runs into it: the small things a smash takes (not big trees or rocks, not drifts)
 const rammable = (p) => !!PROP_DEFS[p.t].knock && !p.big && !PROP_DEFS[p.t].ice;
+// one thing rammed: counted, a puff and a thud (what: a prop's kind, a fence, an animal or the friend)
+function rammed(t, x, y, z, what = 'prop') { P.rams++; P.lastRam = { t, what, x: +x.toFixed(2), z: +z.toFixed(2), ticks }; doPuff(x, y + 0.4, z, 0xd8c8a8, 1.4); Sfx.ram(); }
+// which way the charge throws something at (dx, dz) from the rhino: forward and off to the side it's on (head-on: one fixed side)
+function throwDir(dx, dz, fwx, fwz) {
+  const side = (dx * fwz - dz * fwx) >= 0 ? 1 : -1, x = fwx + fwz * side * 1.2, z = fwz - fwx * side * 1.2, l = Math.hypot(x, z);
+  return { x: x / l, z: z / l };
+}
+// Daniel's picks (A, 2026-12-08): the charge also knocks over fences, knocks animals aside and bumps the friend in two players.
+// Called from tickPlayer while charging, after the props; ahead(dx, dz, d) is the front-only test.
+function ramMore(fwx, fwz, ahead) {
+  const F = FORMS[P.form];
+  // fences: no collider for anyone, so they're found here, by the nearest point on the rail (4 m long, across the fence's ry)
+  for (const p of propsNear(P.x, P.z, 4)) {
+    if (p.t !== 'fence' || p.fallen || P.y > p.y + 1.1 * p.s) continue;
+    const c = Math.cos(p.ry), s = Math.sin(p.ry), dx = P.x - p.x, dz = P.z - p.z, al = clamp(dx * c - dz * s, -2.05 * p.s, 2.05 * p.s), ac = dx * s + dz * c;
+    const ex = p.x + c * al - P.x, ez = p.z - s * al - P.z, d = Math.hypot(ex, ez);
+    if (d < F.r + 0.3 && ahead(ex, ez, d)) { const k = ac >= 0 ? -1 : 1; knockProp(p, s * k, c * k); rammed('fence', p.x + c * al, p.y, p.z - s * al, 'fence'); }   // flat, away from the rhino
+  }
+  // animals (on the ground, not ones flying, swimming or on the sea floor): knocked aside onto their side; they get up and run off
+  for (const a of live.values()) {
+    const b = a.def.beh; if (b === 'fly' || b === 'swim' || b === 'floor' || a.knock > 0 || Math.abs(a.y - P.y) > 1.5) continue;
+    const dx = a.x - P.x, dz = a.z - P.z, d = Math.hypot(dx, dz);
+    if (d < F.r + a.def.r + 0.2 && ahead(dx, dz, d)) { knockAnimal(a, throwDir(dx, dz, fwx, fwz)); rammed(a.type, a.x, a.y, a.z, 'animal'); }
+  }
+  // the friend (two players): their page moves them, so it's sent; they're bumped off to the side in a little hop. Never a rider
+  // on this rhino's back, and once a second at most
+  if (Net.state === 'together' && !Two.ride && P.bumpCd <= 0) {
+    const q = Two.pose();
+    if (q && !q.rd && FORMS[q.f] && Math.abs(q.y - P.y) < 2) {
+      const dx = q.x - P.x, dz = q.z - P.z, d = Math.hypot(dx, dz);
+      if (d < F.r + FORMS[q.f].r + 0.3 && ahead(dx, dz, d)) {
+        const k = throwDir(dx, dz, fwx, fwz); Net.send({ t: 'bump', fx: +k.x.toFixed(3), fz: +k.z.toFixed(3) }); P.bumpCd = 1; rammed(q.f, q.x, q.y, q.z, 'friend');
+      }
+    }
+  }
+}
+// an animal the rhino rams: it slides away along k and lies on its side for a moment, then gets up scared (it runs off)
+const KNOCK = { t: 1.4, v: 7, up: 0.35 };
+function knockAnimal(a, k) {
+  a.knock = KNOCK.t; a.kvx = k.x * KNOCK.v; a.kvz = k.z * KNOCK.v; a.mode = 'idle'; a.call = 0; a.knocks = (a.knocks || 0) + 1;
+  a.tip = (k.x * -Math.cos(a.yaw) + k.z * Math.sin(a.yaw)) >= 0 ? 1 : -1;   // the roll that tips its back the way it's thrown
+}
 function smash(radius, frontOnly, big, ice = false) {   // ice (W4): only snow drifts, the polar bear's; the others leave drifts alone
   let count = 0, maxD = 0, front = 0, back = 0;
   const fx = Math.sin(P.yaw), fz = Math.cos(P.yaw);
@@ -1876,6 +1918,7 @@ function tickPlayer(dt, inp) {
   P.swoop = Math.max(0, P.swoop - dt); P.quiet = Math.max(0, P.quiet - dt); P.sniff = Math.max(0, P.sniff - dt); P.roll = Math.max(0, P.roll - dt);
   P.scuttle = Math.max(0, P.scuttle - dt); P.dash = Math.max(0, P.dash - dt); P.ink = Math.max(0, P.ink - dt); P.buzz = Math.max(0, P.buzz - dt);
   P.slide = Math.max(0, P.slide - dt); P.slither = Math.max(0, P.slither - dt); P.haul = Math.max(0, P.haul - dt); P.charge = Math.max(0, P.charge - dt);
+  P.notch = Math.max(0, P.notch - dt); P.bumpCd = Math.max(0, P.bumpCd - dt);
   const x0 = P.x, z0 = P.z;
   if (P.burrowing) {   // W4: the worm under the ground, steered while power is held; it comes up when power is let go (or after 6 s)
     P.burrow = Math.max(0, P.burrow - dt);
@@ -1986,16 +2029,17 @@ function tickPlayer(dt, inp) {
   // bump into trunks, rocks, hay and barns (not while swimming or high up; W4: nor slithering, nor climbing)
   // #315: the charging rhino rams: what it can knock over falls away from it and it runs on; anything else it glances off sideways
   const ramming = f === 'rhino' && P.charge > 0 && !P.swimming;
+  // Daniel's pick (B, 2026-12-08): the ram is front only, within 60 degrees of where the rhino faces (a smash's front)
+  const fwx = Math.sin(P.yaw), fwz = Math.cos(P.yaw), ahead = (dx, dz, d) => d < 1e-4 || (dx * fwx + dz * fwz) / d >= 0.5;
   // the glance happens once a tick, off the deepest contact, at the speed the rhino was really going (stick, sand and all)
-  const moved = Math.hypot(P.x - x0, P.z - z0); let hit = null;
+  const moved = Math.hypot(P.x - x0, P.z - z0); let hit = null, contacts = 0;
   const solids = !P.swimming && !(f === 'centipede' && P.climb) ? [...propsNear(P.x, P.z, 4)].filter((p) => !p.fallen && P.y <= p.y + PROP_DEFS[p.t].h * p.s) : [];
   if (solids.length) {
     for (const p of solids) {
       const d0 = PROP_DEFS[p.t]; if (p.fallen) continue;
       const r = d0.col * p.s + F.r * 0.7, dx = P.x - p.x, dz = P.z - p.z, d = Math.hypot(dx, dz);
-      if (ramming && rammable(p) && d < Math.max(r, F.r + 0.3)) {   // a bush has no collider, but the rhino rams it over too
-        knockProp(p, d > 1e-4 ? -dx / d : Math.sin(P.yaw), d > 1e-4 ? -dz / d : Math.cos(P.yaw));
-        P.rams++; P.lastRam = { t: p.t, x: +p.x.toFixed(2), z: +p.z.toFixed(2), ticks }; doPuff(p.x, p.y + 0.4, p.z, 0xd8c8a8, 1.4); Sfx.ram();
+      if (ramming && rammable(p) && d < Math.max(r, F.r + 0.3) && ahead(-dx, -dz, d)) {   // a bush has no collider, but the rhino rams it over too
+        knockProp(p, d > 1e-4 ? -dx / d : fwx, d > 1e-4 ? -dz / d : fwz); rammed(p.t, p.x, p.y, p.z);
         continue;
       }
       if (!d0.col) continue;
@@ -2003,20 +2047,28 @@ function tickPlayer(dt, inp) {
       if (d < r && d > 1e-4) {
         const nx = dx / d, nz = dz / d; P.x = p.x + nx * r; P.z = p.z + nz * r;
         if (P.roll > 0 || P.slide > 0) { P.vx *= 0.3; P.vz *= 0.3; }
-        if (ramming && (!hit || r - d > hit.depth)) hit = { nx, nz, depth: r - d };
+        if (ramming) { contacts++; if (!hit || r - d > hit.depth) hit = { nx, nz, depth: r - d, p }; }
       }
     }
-    if (hit) {   // glance off: slide round it, the way that's nearer where it was heading (head-on: its right)
+  }
+  if (ramming) {
+    // a notch: touching two things at once, or the deepest contact moving from one thing to another tick to tick. There the rhino
+    // stops the way a horse does, and the glance stays off till it has been clear of both for a moment: no shaking in place
+    if (contacts > 1 || (hit && P.lastHit && hit.p !== P.lastHit)) P.notch = 0.3;
+    P.lastHit = hit ? hit.p : null;
+    if (hit && P.notch <= 0) {   // glance off: slide round it, the way that's nearer where it was heading (head-on: its right)
       // the sideways part of this tick's move is replaced, not added to, so the whole move stays at the speed it had (no lurch);
       // and if that would put it into something else (two trunks close together) it doesn't glance at all: it's stopped, not shaken
       const { nx, nz } = hit, hx = P.x - x0, hz = P.z - z0, side = (-nz * hx + nx * hz) >= 0 ? 1 : -1, tx = -nz * side, tz = nx * side;
       const along = hx * tx + hz * tz, across = hx * nx + hz * nz, want = Math.sqrt(Math.max(0, moved * moved - across * across));
       const gx = P.x + tx * (want - along), gz = P.z + tz * (want - along);
-      const blocked = solids.some((p) => { const d0 = PROP_DEFS[p.t]; if (p.fallen || !d0.col || rammable(p)) return false;   // a small tree or rock in the way it rams next tick
+      const blocked = solids.some((p) => { const d0 = PROP_DEFS[p.t]; if (p.fallen || !d0.col) return false;
+        if (rammable(p) && ahead(p.x - P.x, p.z - P.z, Math.hypot(p.x - P.x, p.z - P.z))) return false;   // a small tree or rock in front: it rams it next tick
         return Math.hypot(gx - p.x, gz - p.z) < d0.col * p.s + F.r * 0.7 - 1e-3; });
       if (!blocked) { P.x = gx; P.z = gz; }
     }
-  }
+    ramMore(fwx, fwz, ahead);
+  } else P.lastHit = null;
   // W4: the cave's hill is solid (you walk in by the door; over it, or climbing, you're on top); its hall has a roof
   const cv = caveAt(P.x, P.z);
   if (cv) {
@@ -2069,12 +2121,22 @@ function placeAnimal(a, dt) {
   else if (b === 'fly') a.y = Math.max(g, SEA) + 3.6 + Math.sin(time * 0.8 + a.phase) * 0.5;
   else a.y = g;
   a.model.position.set(a.x, a.y, a.z); a.model.rotation.y = a.yaw + (a.type === 'crab' && a.sp > 0 ? Math.PI / 2 : 0);   // W4: a crab walks sideways
+  // #315: knocked over by the rhino: on its side (a roll about its length), getting back up over the last KNOCK.up s
+  const tipped = a.knock > 0 ? Math.min(1, (KNOCK.t - a.knock) * 8, a.knock / KNOCK.up) : 0;
+  a.model.rotation.z = a.tip ? a.tip * 1.35 * tipped : 0; a.model.position.y += a.def.r * 0.5 * tipped;
   animateModel(a.model, a.phase, Math.min(1, a.sp / 2), b === 'fly' ? 'fly' : 'walk');
 }
 function tickAnimal(a, dt) {
   const d = a.def, dx = a.x - P.x, dz = a.z - P.z, dist = Math.hypot(dx, dz) || 1e-3;
   let vx = 0, vz = 0, sp = 0;
   a.scare = Math.max(0, a.scare - dt); a.call = Math.max(0, a.call - dt);
+  if (a.knock > 0) {   // #315: rammed by the rhino: it slides off (not into water or rock), lies on its side, then gets up and runs
+    a.knock = Math.max(0, a.knock - dt); const nx = a.x + a.kvx * dt, nz = a.z + a.kvz * dt;
+    if (animalOk(a, nx, nz)) { a.x = nx; a.z = nz; } else a.kvx = a.kvz = 0;
+    const slow = Math.max(0, 1 - 5 * dt); a.kvx *= slow; a.kvz *= slow;
+    if (a.knock <= 0) a.scare = 4;
+    a.sp = 0; placeAnimal(a, dt); return;
+  }
   if (d.beh === 'fly') {   // eagles circle over the water near home
     a.ang += dt * 0.25; const tx = a.hx + Math.cos(a.ang) * 6, tz = a.hz + Math.sin(a.ang) * 6;
     if (a.scare > 0) { a.hx += dx / dist * 4 * dt; a.hz += dz / dist * 4 * dt; }
@@ -3097,6 +3159,17 @@ const Two = {
     if (Math.abs(P.x - L.x) > 0.02 || Math.abs(P.z - L.z) > 0.02 || Math.abs(P.y - L.y) > 0.02 || Math.abs(wrapA(P.yaw - L.yaw)) > 0.02 || P.form !== L.f || !!this.ride !== !!L.rd || lookBits() !== L.k) this.sendState();
   },
   sendMeet(id) { if (Net.state === 'together') Net.send({ t: 'meet', id }); },
+  // #315: the friend's charging rhino ran into this player: a little hop off to the side, along (fx, fz). Only from a rhino close
+  // by, only on the ground, never while riding (or swimming, under the ground, or in the middle of a fox's dig)
+  bumps: 0, lastBump: null,
+  onBump(m) {
+    const q = this.pose(), fx = Number(m.fx), fz = Number(m.fz), l = Math.hypot(fx, fz);
+    if (!q || q.f !== 'rhino' || this.ride || !Number.isFinite(l) || l < 0.5 || l > 1.5 || Math.hypot(q.x - P.x, q.z - P.z) > 6) return false;
+    if (!P.grounded || P.swimming || P.burrowing || P.dig > 0) return false;
+    P.vx = fx / l * 7; P.vz = fz / l * 7; P.vy = 5; P.grounded = false; P.hop = true; P.y += 0.05;
+    this.bumps++; this.lastBump = { fx: +(fx / l).toFixed(3), fz: +(fz / l).toFixed(3), x: +P.x.toFixed(2), z: +P.z.toFixed(2) };
+    doPuff(P.x, P.y + 0.4, P.z, 0xd8c8a8, 1.2); Sfx.ram(); this.sendState(); return true;
+  },
   addSnap(m) {
     const p = this.peer; if (!p || ![m.x, m.y, m.z].every(Number.isFinite) || typeof m.f !== 'string' || !Object.hasOwn(FORMS, m.f)) return;
     const s = { at: performance.now(), wall: Date.now(), x: m.x, y: m.y, z: m.z, yaw: Number.isFinite(m.yaw) ? m.yaw : 0, f: m.f, s: +m.s || 0, g: m.g !== 0, rd: !!m.rd, k: (m.k | 0) & 31 };
@@ -3352,6 +3425,7 @@ Net.on('err', (m) => {
 });
 Net.on('hi', (m) => Two.onHi(m));
 Net.on('st', (m) => Two.addSnap(m));
+Net.on('bump', (m) => Two.onBump(m));   // #315
 Net.on('meet', (m) => { if (typeof m.id === 'string' && Object.hasOwn(A, m.id)) meet(m.id, true); });
 Net.on('mount', () => { if (RIDE[P.form]) Two.carrying = true; else Net.send({ t: 'drop' }); });
 Net.on('dismount', () => { Two.carrying = false; });
@@ -3524,7 +3598,7 @@ window.__ww = {
     if (!best) return null; const c = best.c, at = (lz, lx = 0) => { const [x, z] = caveWorld(c, lx, lz); return { x, z }; };
     return { x: c.x, z: c.z, y: c.y, ry: c.ry, d: best.d, inYaw: c.ry + Math.PI, at };
   },
-  animalsNear(r = 1e9) { return [...live.values()].filter((a) => Math.hypot(a.x - P.x, a.z - P.z) < r).map((a) => ({ key: a.key, type: a.type, x: +a.x.toFixed(2), y: +a.y.toFixed(2), z: +a.z.toFixed(2), biome: biomeAt(a.x, a.z), home: biomeAt(a.hx, a.hz), d: +Math.hypot(a.x - P.x, a.z - P.z).toFixed(2), scare: a.scare, call: a.call, mode: a.mode })); },
+  animalsNear(r = 1e9) { return [...live.values()].filter((a) => Math.hypot(a.x - P.x, a.z - P.z) < r).map((a) => ({ key: a.key, type: a.type, x: +a.x.toFixed(2), y: +a.y.toFixed(2), z: +a.z.toFixed(2), biome: biomeAt(a.x, a.z), home: biomeAt(a.hx, a.hz), d: +Math.hypot(a.x - P.x, a.z - P.z).toFixed(2), scare: a.scare, call: a.call, mode: a.mode, knock: +(a.knock || 0).toFixed(2), knocks: a.knocks || 0, roll: +a.model.rotation.z.toFixed(3) })); },
   liveAnimal(key) { return live.get(key) || null; },
   spawnsAround(r) { const out = [], pcx = Math.floor(P.x / CHUNK), pcz = Math.floor(P.z / CHUNK); for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) out.push(...chunkSpawns(pcx + dx, pcz + dz)); return out; },
   nearestUnmet,
@@ -3537,7 +3611,7 @@ window.__ww = {
   },
   propsNear(r = 12) {
     const fx = Math.sin(P.yaw), fz = Math.cos(P.yaw), out = [];
-    for (const p of propsNear(P.x, P.z, r)) { const dx = p.x - P.x, dz = p.z - P.z, d = Math.hypot(dx, dz); if (d <= r) out.push({ t: p.t, x: p.x, z: p.z, d: +d.toFixed(2), dot: +((dx * fx + dz * fz) / (d || 1)).toFixed(3), big: p.big, fallen: p.fallen, knock: !!PROP_DEFS[p.t].knock, col: PROP_DEFS[p.t].col * p.s }); }
+    for (const p of propsNear(P.x, P.z, r)) { const dx = p.x - P.x, dz = p.z - P.z, d = Math.hypot(dx, dz); if (d <= r) out.push({ t: p.t, x: p.x, z: p.z, ry: p.ry, d: +d.toFixed(2), dot: +((dx * fx + dz * fz) / (d || 1)).toFixed(3), big: p.big, fallen: p.fallen, knock: !!PROP_DEFS[p.t].knock, col: PROP_DEFS[p.t].col * p.s }); }
     return out;
   },
   info() {
@@ -3632,6 +3706,7 @@ window.__ww = {
   },
   // the book while together (Dad's (y)): own = this player's own (saved) animals, lent = the friend's they can use only while together
   book() { return { own: [...P.met], lent: [...Two.lent], saved: (store.get('book.' + who.id, null) || {}).met || [], canUse: ANIMALS.map((a) => a.id).filter((id) => canUse(id)) }; },
+  bumps() { return { n: Two.bumps, last: Two.lastBump }; },   // #315
   ride() { return { on: !!Two.ride, form: Two.ride ? Two.ride.form : null, carrying: Two.carrying, can: Two.canMount(), near: Two.nearRide }; },
   mount() { return Two.mount(); }, dismount() { return Two.dismount('hop'); },
   game() {
