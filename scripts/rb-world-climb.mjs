@@ -24,6 +24,9 @@
 //              after landing, with no shove over 0.3 m;
 //              #296: and onto a downed Charger with a rock just behind it: the Charger no deeper in the rock than a
 //              walk leaves it;
+//              #296 (Daniel's yes, item 2): a running jump that comes down on a robot (a downed Charger, Minion or
+//              Bouncer, or a live Charger) lands where the same jump lands over open ground (0.1 m slack), the
+//              robot sliding out from under it, no one-tick shove of it over 0.3 m past its walk;
 //            * the camera: never below the ground on the way down, and looking over the slope on the way up;
 //            * the world's robots move as before (they never come into the climb);
 //            * the storage keys the same, nothing new in the record.
@@ -429,6 +432,39 @@ async function runLogic(C) {
   const badR = rocks.filter((f) => f.none || !f.ok || !f.landed || f.air < 30 || f.worst > 1e-6 || !(f.inRock <= walkR.inRock + 0.05));
   ok(`#296: a running jump onto a downed Charger with a rock just behind it (Hopper 2 from 9 m, spring legs 2 from 7 m): the Charger no deeper in the rock than a walk leaves it (${rocks.map((f) => f.jump + ' ' + f.inRock + ' m').join(', ')}; walk ${walkR.inRock} m), on its arc`,
     !walkR.none && walkR.ok && walkR.landed && rocks.length === 2 && !badR.length, { walk: walkR, rocks });
+
+  // ---- #296 (Daniel's yes, item 2): a jump that comes down on a robot lands where its arc goes. In the air the mech took
+  // a small share of every push off the robot it came down on, so a running jump onto a downed Charger landed about 1.3 m
+  // short of the same jump over open ground (the mech ended touching the robot's near side). The same running jump (a
+  // Hopper's level 2 from 9 m short, spring legs level 2 from 7 m and 5 m) with nothing there, then with a downed Charger,
+  // Minion or Bouncer or a live Charger in the way (free, not held), the drive held: it lands within 0.1 m of where it
+  // lands over open ground, and no robot moves more than 0.3 m in a tick past its own walk from the jump to the landing.
+  const land = [];
+  for (const [jump, at] of [['hopper', 9], ['L2', 7], ['L2', 5]]) for (const [type, live] of [[null, false], ['charger', false], ['minion', false], ['bouncer', false], ['charger', true]]) {
+    r = await C.ev(String.raw`(() => { ${H} const m = m0(); m.upg = { ...(m.upg || {}), spring: 2 }; m.adv = { ...(m.adv || {}), jets: false }; m.hop = null;
+      const fx0 = m.fx; m.fx = { ...(m.fx || {}), jump: ${jump === 'hopper' ? 1.4 : 1} };
+      const gx = 260, gz = 260, run = 30; R.worldGo(gx, gz + run); pose(gx, gz + run, gx, gz - 40); calm();
+      const saved = []; for (const ch of W.chunks.values()) for (const o of ch.obs) if (Math.hypot(o.x - gx, o.z - gz) < 45) { saved.push([o, o.r]); o.r = 0; }
+      for (const q of G.robots) if (Math.hypot(q.pos.x - gx, q.pos.z - gz) < 60) q.pos.x += 5000;
+      let q = null; if (${JSON.stringify(type)}) { const s = R.spawn(${JSON.stringify(type)}, gx, gz); q = G.robots.find((y) => y.id === s?.id); if (!q) { m.fx = fx0; return { none: true }; } if (!${live}) R.damage(q.id, 1e6, 'gun'); }
+      const dt = 1 / 60; R.hold('KeyW', true); let jumped = null, k = 0, spot = null, rStep = 0;
+      for (let i = 0; i < 700 && !spot; i++) {
+        head(gx, gz - 40); if (q && !${live}) q.downT = 99;
+        if (!jumped && m.pos.z - gz <= ${at}) jumped = R.jump(0);
+        const qx = q?.pos.x, qz = q?.pos.z, qs = Math.abs(q?.speed || 0); R.step(1); calm(); m.health = m.maxHealth;
+        if (!jumped) continue;
+        if (q) rStep = Math.max(rStep, Math.hypot(q.pos.x - qx, q.pos.z - qz) - (Math.max(qs, Math.abs(q.speed || 0)) + 1) * dt);
+        if (m.hop) k++; else if (k > 0) spot = { x: m.pos.x - gx, z: gz - m.pos.z };
+      }
+      R.hold('KeyW', false); m.fx = fx0;
+      for (const [o, rr] of saved) o.r = rr; if (q) q.pos.x += 5000; R.step(2);
+      return { ok: !!jumped?.ok, air: k, spot: spot && { x: +spot.x.toFixed(2), z: +spot.z.toFixed(2) }, rStep: +rStep.toFixed(3) }; })()`);
+    land.push({ jump, at, type, live, ...r });
+  }
+  const off = (f) => { const b = land.find((g) => g.jump === f.jump && g.at === f.at && !g.type); return b?.spot && f.spot ? Math.hypot(f.spot.x - b.spot.x, f.spot.z - b.spot.z) : 99; };
+  const badL = land.filter((f) => f.none || !f.ok || !f.spot || f.air < 30 || f.rStep > 0.3 || f.type && !(off(f) <= 0.1));
+  ok(`#296 (Daniel's yes, item 2): a running jump onto a robot (Hopper 2 from 9 m, spring legs 2 from 7 and 5 m; a downed Charger, Minion, Bouncer, a live Charger) lands where it lands over open ground (${land.filter((f) => !f.type).map((f) => f.jump + ' from ' + f.at + ' m: ' + f.spot?.z + ' m past').join(', ')}; furthest off ${Math.max(...land.filter((f) => f.type).map(off)).toFixed(2)} m), no robot shoved over 0.3 m a tick past its walk (worst ${Math.max(...land.map((f) => f.rStep ?? 9)).toFixed(2)} m)`,
+    land.length === 15 && !badL.length, json ? land : badL);
 
   // ---- the camera: coming down, never under the ground between it and the mech; going up, looking over the slope
   r = await C.ev(String.raw`(() => { ${H} const m = m0(), h = G.humans[0], s = summits()[0], f = foot(s), V = h.rig.cam.position.constructor;
