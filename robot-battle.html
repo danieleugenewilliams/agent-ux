@@ -12777,10 +12777,22 @@ function separate(dt = 1 / 60) {
   // into it. Driving in stop-start (the stick pushed and released every 0.75 s), the mech never got above ~1.4 m/s; each
   // push took it ~0.27 m further between two Bouncers wedged at the doorway's corners, and once it stopped they pushed it
   // all the way back out again, so player 1 was still outside after 30 s. A held drive already sinks ~0.2 m into them
-  // going through. The robot itself is never moved further into the mech (#278)
-  for (const [M, Q, x, z, min] of shoved) if (pinned.has(Q)) {
+  // going through. The robot itself is never moved further into the mech (#278).
+  // (#296's second review: only while the mech is squeezed between it and something else that holds, on its far side: another
+  // pinned robot or a wall circle (squeezed). That is the gap PIN_SINK lets a mech through, between two Bouncers wedged at
+  // a 12 m doorway's corners. A downed Knight wedged at a 16 or 20 m corner, a Minion on the doorstep's other side, left a
+  // gap far too narrow to squeeze through; pinned, the Knight held the mech 0.25 m into it instead of pushing it round,
+  // and player 1 was still out after 80 s where main gets in at ~31 s)
+  const rOf = new Map(bodies.map(([B, r]) => [B, r]));
+  const squeezed = (M, Q) => {
+    const qx = Q.pos.x - M.pos.x, qz = Q.pos.z - M.pos.z, qd = Math.hypot(qx, qz) || 1e-3, rm = rOf.get(M);
+    const far = (x, z, r) => { const ex = x - M.pos.x, ez = z - M.pos.z, d = Math.hypot(ex, ez); return d > 1e-3 && d < rm + r + 0.05 && (ex * qx + ez * qz) / (d * qd) < -PIN_FAR; };
+    for (const Z of pinned) if (Z !== Q && far(Z.pos.x, Z.pos.z, rOf.get(Z))) return true;
+    return obstacles.some((o) => o.wall && far(o.x, o.z, o.r));
+  };
+  for (const [M, Q, x, z, min] of shoved) if (pinned.has(Q) && squeezed(M, Q)) {
     M.pos.x -= x; M.pos.z -= z;
-    const ex = M.pos.x - Q.pos.x, ez = M.pos.z - Q.pos.z, d = Math.hypot(ex, ez) || 1e-3, o = Math.min(min - d - PIN_SINK, Math.hypot(x, z));   // (never further back than the push was)
+    const ex = M.pos.x - Q.pos.x, ez = M.pos.z - Q.pos.z, d = Math.hypot(ex, ez) || 1e-3, o = min - d - PIN_SINK;   // (#296's second review: out to PIN_SINK, even if a third body pushed it in further)
     if (o > 0) { M.pos.x += ex / d * o; M.pos.z += ez / d * o; }
     M.pos.y = groundH(M.pos.x, M.pos.z) + rise(M);
   }
@@ -12873,6 +12885,10 @@ const SEP_EASE = 12;
 // #296 (item 5): how far (m) a player's mech may sink into a downed robot pinned on a doorstep before it pushes the mech
 // back (separate(): a held drive through two Bouncers wedged at a 12 m doorway's corners already goes ~0.2 m in)
 const PIN_SINK = 0.25;
+// #296 (the second review): how far round the far side of the mech (the cosine against the pinned robot's way, negated)
+// the other body that holds must be for the mech to count as squeezed (separate(): 0.5, over 120 degrees from it; 0.4 to
+// 0.7 all give the same times on the 12 m Bouncer rows; at 0.5, Knight crowds too wide to squeeze past, stuck on main too, never pin)
+const PIN_FAR = 0.5;
 // #280: whether body a is in a jump whose peak gets its feet over body b's top (separate(): it goes over b by jumpPass's rule)
 const hopOver = (a, b) => { const J = a.hop; if (!(J?.y > 0)) return false; return (J.v > 0 ? J.y + J.v * J.v / (2 * UPGRADE.gravity) : J.peak) >= sepTop(b); };
 // #259 (#278's review): a world robot the pushing apart left in a tower's wall circle is moved straight out of it, unless

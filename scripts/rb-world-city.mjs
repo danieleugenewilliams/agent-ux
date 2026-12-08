@@ -65,7 +65,10 @@
 //              downed Bouncers across a 12 m tower's doorstep, straight in and 25 degrees off: player 1 in within 6 s of the
 //              same drive with no one there, sinking at most PIN_SINK (0.25 m) into a Bouncer, none inside; and six
 //              downed Bouncers across a 16 and a 20 m tower's doorstep, 25 degrees off: in within 60 s (the first review:
-//              locked solid, still out after 100 s; ~47 s on main);
+//              locked solid, still out after 100 s; ~47 s on main); a downed Minion and Knight across a 16 and a 20 m
+//              doorstep, 20 and 15 degrees off (1 s on, 0.5 s off): in within 35 and 22 s, at most 0.26 m into the Knight,
+//              and four Chargers and Minions across a 20 m one, 35 degrees off: in within 55 s (the second review: still
+//              out after 80 s, ~35 s and ~56 s; main ~31, ~18 and ~53 s);
 //            * #222: the Copier's saucer never passes through a tower, coming in over one to a player behind it or to a
 //              player inside it (in, scan, print and out); dropSpot's fallback, every spot round the player blocked and a
 //              tower right ahead, is outside every tower;
@@ -740,46 +743,61 @@ async function runLogic(C) {
   // ---- #296 (Daniel's yes, item 5): stop-start driving gets past a doorstep crowd. Driving in with the stick pushed and
   // released every 0.75 s, the mech never got above ~1.4 m/s: each push took it ~0.27 m further between two Bouncers wedged
   // against the 12 m doorway's corner circles, and each stop let them push it all the way back out, so it stood ~1 m out
-  // for good. Now a downed robot pinned there (put back, no way to give way) doesn't push the mech back until it is
-  // PIN_SINK (0.25 m) into it; the robot is still never moved further into the mech. Player 1 12 m out on a 12 m tower's
-  // middle line or 25 degrees off it, the drive key held 45 ticks and let go 45, for up to 50 s: with no one there, then
-  // with three downed Bouncers (straight in) or four (25 degrees off) 2.2 m apart 0.6 m out across the doorstep (the
-  // other two pairings get in too: 29.4 s and 30.9 s). In 4 m within 6 s of the empty drive
-  // (that one takes ~29 s: the pulses never get it going), at most 0.26 m into a Bouncer, none ever inside the tower.
-  // (#296's first review) And six downed Bouncers 2.2 m apart across a 16 and a 20 m tower's doorstep, 25 degrees off,
-  // for up to 80 s: in within 60 s. Every Bouncer that couldn't give way was pinned, mid-doorway ones too, so the mech sank
-  // into one there and the crowd locked: still out after 100 s, ~1.4 m across and 3.4 m out (main: ~47 s).
+  // for good. Now a downed robot pinned there (put back, no way to give way, touching a wall circle) doesn't push the mech
+  // back until it is PIN_SINK (0.25 m) into it, while the mech is squeezed between it and another pinned robot or a wall
+  // circle; the robot is still never moved further into the mech. Player 1 12 m out on a 12 m tower's middle line or 25
+  // degrees off it, the drive key held 45 ticks and let go 45, for up to 50 s: with no one there, then with three downed
+  // Bouncers (straight in) or four (25 degrees off) 2.2 m apart 0.6 m out across the doorstep (the other two pairings get
+  // in too: 29.4 s and 30.9 s). In 4 m within 6 s of the empty drive (that one takes ~29 s: the pulses never get it
+  // going), at most 0.26 m into a Bouncer, none ever inside the tower.
+  // (#296's first review) Six downed Bouncers 2.2 m apart across a 16 and a 20 m tower's doorstep, 25 degrees off, for up
+  // to 80 s: in within 60 s. Every Bouncer that couldn't give way was pinned, mid-doorway ones too, so the mech sank into
+  // one there and the crowd locked: still out after 100 s (main: ~47 s).
+  // (#296's second review) A downed Minion and a downed Knight 3 m apart 0.6 m out across a 16 and a 20 m doorstep, the
+  // Minion on the side player 1 comes from, 20 and 15 degrees off, the drive key held 60 ticks and let go 30: in within
+  // 35 s (-20) and 22 s (-15), at most 0.26 m into the Knight (main: ~31 and ~18 s). The Knight, wedged at the far corner,
+  // was pinned with nothing holding on the mech's other side, and held the mech against it: still out after 80 s, and
+  // ~35 s at -15 degrees, 0.36 m into it. (The bound is on the Knight, the one that pins: main itself goes 0.36 m into the
+  // Minion at -20 degrees, which is never pinned.) And four downed Chargers and Minions 1.8 m apart 0.8 m out across a 20 m
+  // doorstep, 35 degrees off, 45/45: in within 55 s (main ~53 s; 56.3 s with the Knight's rule).
   {
     r = await C.ev(String.raw`(() => { ${H} const P = {};
       for (let k = 0; k < 40 && !(P[12] && P[16] && P[20]); k++) { if (!goCity(k)) break; for (const w of [12, 16, 20]) { const t = !P[w] && R.worldTowers().find((q) => q.w === w); if (t) P[w] = { k, key: t.key }; } }
       if (!P[12] || !P[16] || !P[20]) return { none: true, P };
       const rnd = Math.random; let sd = 2296; Math.random = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
+      const bs = (n, g = 2.2) => Array.from({ length: n }, (_, j) => ['bouncer', (j - (n - 1) / 2) * g]), mk = [['minion', -1.5], ['knight', 1.5]];
+      const SPEC = [[12, 0, []], [12, 0, bs(3)], [12, 25, []], [12, 25, bs(4)], [16, 25, bs(6)], [20, 25, bs(6)],
+        [16, -20, mk, 60, 30], [20, -20, mk, 60, 30], [16, -15, mk, 60, 30], [20, -15, mk, 60, 30],
+        [20, -35, [['charger', -2.7], ['minion', -0.9], ['charger', 0.9], ['minion', 2.7]], 45, 45, 0.8]];
       try { const rows = [];
-        for (const [w, ang, n] of [[12, 0, 0], [12, 0, 3], [12, 25, 0], [12, 25, 4], [16, 25, 6], [20, 25, 6]]) {
+        for (const [w, ang, crowd, on = 45, off = 45, out = 0.6] of SPEC) {
           goCity(P[w].k); calm(); R.step(2); const t = tw(P[w].key), h = t.w / 2, nx = t.door.nx, nz = t.door.nz, at = (a, b) => ({ x: t.x - nz * a + nx * b, z: t.z + nx * a + nz * b }), m = m0();
           const A = ang * Math.PI / 180, me = at(12 * Math.sin(A), h + 12 * Math.cos(A)), dc = at(0, h), fd = Math.hypot(dc.x - me.x, dc.z - me.z);
           ready(); pose(me.x, me.z, (dc.x - me.x) / fd, (dc.z - me.z) / fd); R.step(2);
-          const qs = Array.from({ length: n }, (_, j) => (j - (n - 1) / 2) * 2.2).map((a) => { const p = at(a, h + 0.6), s = R.spawn('bouncer', p.x + 30, p.z + 30), q = G.robots.find((o) => o.id === s.id);
+          const qs = crowd.map(([type, a]) => { const p = at(a, h + out), s = R.spawn(type, p.x + 30, p.z + 30), q = G.robots.find((o) => o.id === s.id);
             q.pos.x = p.x; q.pos.z = p.z; q.pos.y = W.h(p.x, p.z); q.speed = 0; q.legHeading = q.torsoYaw = Math.atan2(-nx, -nz); q.ai.alert = 0;
             R.damage(q.id, 1e6); q.downT = 99; return q; });
-          let inAt = null, qIn = 0, sink = 0, downAll = true;
-          for (let i = 0; i < (w === 12 ? 3000 : 4800) && inAt == null; i++) {
-            R.hold('KeyW', i % 90 < 45); for (const q of qs) q.downT = 99;
+          const T = w === 12 && !crowd.some(([type]) => type !== 'bouncer') ? 3000 : 4800;
+          let inAt = null, qIn = 0, sink = 0, sinkK = 0, downAll = true;
+          for (let i = 0; i < T && inAt == null; i++) {
+            R.hold('KeyW', i % (on + off) < on); for (const q of qs) q.downT = 99;
             R.step(1); for (const o of G.robots) if (!qs.includes(o) && o.state === 'glitched') o.pos.x += 5000; m.health = m.maxHealth;
-            for (const q of qs) { if (q.state !== 'down') downAll = false; if (W.inTower(q.pos.x, q.pos.z, 0)?.key === t.key) qIn++; sink = Math.max(sink, R.MECH.radius + q.spec.radius - Math.hypot(m.pos.x - q.pos.x, m.pos.z - q.pos.z)); }
+            for (const q of qs) { if (q.state !== 'down') downAll = false; if (W.inTower(q.pos.x, q.pos.z, 0)?.key === t.key) qIn++;
+              const s = R.MECH.radius + q.spec.radius - Math.hypot(m.pos.x - q.pos.x, m.pos.z - q.pos.z); sink = Math.max(sink, s); if (q.type === 'knight') sinkK = Math.max(sinkK, s); }
             const pm = loc(t, m.pos.x, m.pos.z); if (W.inTower(m.pos.x, m.pos.z, 0)?.key === t.key && pm.b < h - 4) inAt = +((i + 1) / 60).toFixed(2);
           }
           R.hold('KeyW', false);
-          const pm = loc(t, m.pos.x, m.pos.z);
-          rows.push({ w, n, ang, inAt, qIn, downAll, sink: +sink.toFixed(3), end: [pm.a.toFixed(1), (pm.b - h).toFixed(1)].join(','), loaded: !!real(P[w].key) });
+          const pm = loc(t, m.pos.x, m.pos.z), kinds = [...new Set(crowd.map(([type]) => type))].join('+');
+          rows.push({ w, ang, n: crowd.length, kinds, inAt, T: T / 60, qIn, downAll, sink: +sink.toFixed(3), sinkK: +sinkK.toFixed(3), end: [pm.a.toFixed(1), (pm.b - h).toFixed(1)].join(','), loaded: !!real(P[w].key) });
           for (const q of qs) { q.air = null; q.pos.x += 5000; }
         }
         return { keys: [P[12].key, P[16].key, P[20].key], rows };
       } finally { Math.random = rnd; R.hold('KeyW', false); } })()`);
     const empty = (q) => (r.rows || []).find((e) => e.w === q.w && !e.n && e.ang === q.ang)?.inAt;
-    const goodS = (q) => q.loaded && q.downAll && q.qIn === 0 && q.inAt != null && (q.w !== 12 ? q.inAt <= 60 : !q.n || empty(q) != null && q.inAt <= empty(q) + 6) && q.sink <= 0.26;
-    ok(`#296 (Daniel's yes, item 5): stop-start driving (0.75 s on, 0.75 s off) at three downed Bouncers (straight in) or four (25 degrees off) across a 12 m tower's doorstep: in within 6 s of the empty drive; six across a 16 and a 20 m one (25 degrees off): in within 60 s (${(r.rows || []).map((q) => q.w + ' m, ' + (q.n ? q.n + ' Bouncers' : 'no one') + (q.ang ? ' at ' + q.ang + ' deg' : ' straight') + ': ' + (q.inAt == null ? 'still out after ' + (q.w === 12 ? 50 : 80) + ' s, at ' + q.end : q.inAt + ' s') + (q.n ? ', ' + q.sink + ' m into one' : '')).join('; ')}), none inside`,
-      !r.none && r.rows.length === 6 && r.rows.every(goodS), (r.rows || []).filter((q) => !goodS(q)).length ? { keys: r.keys, bad: r.rows.filter((q) => !goodS(q)) } : r);
+    const within = (q) => q.kinds === 'bouncer' ? (q.w !== 12 ? q.inAt <= 60 : empty(q) != null && q.inAt <= empty(q) + 6) : q.kinds === 'minion+knight' ? q.inAt <= (q.ang === -20 ? 35 : 22) : q.inAt <= 55;
+    const goodS = (q) => q.loaded && q.downAll && q.qIn === 0 && q.inAt != null && (!q.n || within(q)) && (q.kinds === 'minion+knight' ? q.sinkK : q.sink) <= 0.26;
+    ok(`#296 (Daniel's yes, item 5): stop-start driving at a doorstep crowd: three or four downed Bouncers across a 12 m doorstep in within 6 s of the empty drive, six across a 16 and a 20 m one in within 60 s; a downed Minion and Knight across a 16 and a 20 m one (1 s on, 0.5 s off) in within 35 s at -20 degrees and 22 s at -15; four Chargers and Minions across a 20 m one in within 55 s; at most 0.26 m into a Bouncer or the Knight, none inside (${(r.rows || []).map((q) => q.w + ' m, ' + (q.n ? q.n + ' ' + q.kinds : 'no one') + (q.ang ? ' at ' + q.ang + ' deg' : ' straight') + ': ' + (q.inAt == null ? 'still out after ' + q.T + ' s, at ' + q.end : q.inAt + ' s') + (q.n ? ', ' + (q.kinds === 'minion+knight' ? q.sinkK + ' m into the Knight' : q.sink + ' m into one') : '')).join('; ')})`,
+      !r.none && r.rows.length === 11 && r.rows.every(goodS), (r.rows || []).filter((q) => !goodS(q)).length ? { keys: r.keys, bad: r.rows.filter((q) => !goodS(q)) } : r);
   }
 
   // ---- #296 (#295's review): the doorstep slide holds robots off rocks and props, as off wall circles. It checked only a
