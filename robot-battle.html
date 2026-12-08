@@ -12765,12 +12765,15 @@ function separate(dt = 1 / 60) {
     if (!B.net && inw > 1e-6) {
       const s = Math.sign(side) || Math.sign((B.pos.x - t.x) * ux + (B.pos.z - t.z) * uz) || 1, k = side + s * inw;
       let gave = false; for (const f of [1, 0.5, 0.25]) if (giveWay(bodies, i, k * f, t)) { gave = true; break; }
-      if (!gave) pinned.add(B);
+      // (#296's first review: pinned only touching one of this tower's wall circles. A robot that couldn't give way for
+      // any other reason, mid-doorway with a neighbour against the mech, was pinned too; the mech sank into it, and then
+      // #278's rule refused every neighbour's give-way, so six Bouncers across a 16 or 20 m doorstep locked solid)
+      if (!gave && obstacles.some((o) => o.wall && Math.abs(o.x - t.x) <= t.w / 2 + 1 && Math.abs(o.z - t.z) <= t.w / 2 + 1 && Math.hypot(o.x - B.pos.x, o.z - B.pos.z) < o.r + rb + 0.05)) pinned.add(B);
     }
     B.pos.y += rise(B);
   }); else for (const [B, rb] of bodies) if (B.type && held.has(B)) offWalls(B, rb, true);
   // #296 (Daniel's yes, item 5): a downed robot pinned on a doorstep (put back off the doorway, with no way to give way
-  // along it: wedged against a corner's wall circle) doesn't push player 1's mech back off it until the mech is PIN_SINK m
+  // along it, and touching one of the tower's wall circles: wedged at a corner) doesn't push player 1's mech back off it until the mech is PIN_SINK m
   // into it. Driving in stop-start (the stick pushed and released every 0.75 s), the mech never got above ~1.4 m/s; each
   // push took it ~0.27 m further between two Bouncers wedged at the doorway's corners, and once it stopped they pushed it
   // all the way back out again, so player 1 was still outside after 30 s. A held drive already sinks ~0.2 m into them

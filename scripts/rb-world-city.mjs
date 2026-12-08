@@ -63,7 +63,9 @@
 //              none buzzing (3 reversals at most each);
 //            * #296 (Daniel's yes, item 5): stop-start driving (the drive key held 0.75 s, let go 0.75 s) at three or four
 //              downed Bouncers across a 12 m tower's doorstep, straight in and 25 degrees off: player 1 in within 6 s of the
-//              same drive with no one there, sinking at most PIN_SINK (0.25 m) into a Bouncer, none inside;
+//              same drive with no one there, sinking at most PIN_SINK (0.25 m) into a Bouncer, none inside; and six
+//              downed Bouncers across a 16 and a 20 m tower's doorstep, 25 degrees off: in within 60 s (the first review:
+//              locked solid, still out after 100 s; ~47 s on main);
 //            * #222: the Copier's saucer never passes through a tower, coming in over one to a player behind it or to a
 //              player inside it (in, scan, print and out); dropSpot's fallback, every spot round the player blocked and a
 //              tower right ahead, is outside every tower;
@@ -744,21 +746,24 @@ async function runLogic(C) {
   // with three downed Bouncers (straight in) or four (25 degrees off) 2.2 m apart 0.6 m out across the doorstep (the
   // other two pairings get in too: 29.4 s and 30.9 s). In 4 m within 6 s of the empty drive
   // (that one takes ~29 s: the pulses never get it going), at most 0.26 m into a Bouncer, none ever inside the tower.
+  // (#296's first review) And six downed Bouncers 2.2 m apart across a 16 and a 20 m tower's doorstep, 25 degrees off,
+  // for up to 80 s: in within 60 s. Every Bouncer that couldn't give way was pinned, mid-doorway ones too, so the mech sank
+  // into one there and the crowd locked: still out after 100 s, ~1.4 m across and 3.4 m out (main: ~47 s).
   {
-    r = await C.ev(String.raw`(() => { ${H} let P = null;
-      for (let k = 0; k < 30 && !P; k++) { if (!goCity(k)) break; const t = R.worldTowers().find((q) => q.w === 12); if (t) P = { k, key: t.key }; }
-      if (!P) return { none: true };
+    r = await C.ev(String.raw`(() => { ${H} const P = {};
+      for (let k = 0; k < 40 && !(P[12] && P[16] && P[20]); k++) { if (!goCity(k)) break; for (const w of [12, 16, 20]) { const t = !P[w] && R.worldTowers().find((q) => q.w === w); if (t) P[w] = { k, key: t.key }; } }
+      if (!P[12] || !P[16] || !P[20]) return { none: true, P };
       const rnd = Math.random; let sd = 2296; Math.random = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
       try { const rows = [];
-        for (const [ang, n] of [[0, 0], [0, 3], [25, 0], [25, 4]]) {
-          goCity(P.k); calm(); R.step(2); const t = tw(P.key), h = t.w / 2, nx = t.door.nx, nz = t.door.nz, at = (a, b) => ({ x: t.x - nz * a + nx * b, z: t.z + nx * a + nz * b }), m = m0();
+        for (const [w, ang, n] of [[12, 0, 0], [12, 0, 3], [12, 25, 0], [12, 25, 4], [16, 25, 6], [20, 25, 6]]) {
+          goCity(P[w].k); calm(); R.step(2); const t = tw(P[w].key), h = t.w / 2, nx = t.door.nx, nz = t.door.nz, at = (a, b) => ({ x: t.x - nz * a + nx * b, z: t.z + nx * a + nz * b }), m = m0();
           const A = ang * Math.PI / 180, me = at(12 * Math.sin(A), h + 12 * Math.cos(A)), dc = at(0, h), fd = Math.hypot(dc.x - me.x, dc.z - me.z);
           ready(); pose(me.x, me.z, (dc.x - me.x) / fd, (dc.z - me.z) / fd); R.step(2);
           const qs = Array.from({ length: n }, (_, j) => (j - (n - 1) / 2) * 2.2).map((a) => { const p = at(a, h + 0.6), s = R.spawn('bouncer', p.x + 30, p.z + 30), q = G.robots.find((o) => o.id === s.id);
             q.pos.x = p.x; q.pos.z = p.z; q.pos.y = W.h(p.x, p.z); q.speed = 0; q.legHeading = q.torsoYaw = Math.atan2(-nx, -nz); q.ai.alert = 0;
             R.damage(q.id, 1e6); q.downT = 99; return q; });
           let inAt = null, qIn = 0, sink = 0, downAll = true;
-          for (let i = 0; i < 3000 && inAt == null; i++) {
+          for (let i = 0; i < (w === 12 ? 3000 : 4800) && inAt == null; i++) {
             R.hold('KeyW', i % 90 < 45); for (const q of qs) q.downT = 99;
             R.step(1); for (const o of G.robots) if (!qs.includes(o) && o.state === 'glitched') o.pos.x += 5000; m.health = m.maxHealth;
             for (const q of qs) { if (q.state !== 'down') downAll = false; if (W.inTower(q.pos.x, q.pos.z, 0)?.key === t.key) qIn++; sink = Math.max(sink, R.MECH.radius + q.spec.radius - Math.hypot(m.pos.x - q.pos.x, m.pos.z - q.pos.z)); }
@@ -766,15 +771,15 @@ async function runLogic(C) {
           }
           R.hold('KeyW', false);
           const pm = loc(t, m.pos.x, m.pos.z);
-          rows.push({ n, ang, inAt, qIn, downAll, sink: +sink.toFixed(3), end: [pm.a.toFixed(1), (pm.b - h).toFixed(1)].join(','), loaded: !!real(P.key) });
+          rows.push({ w, n, ang, inAt, qIn, downAll, sink: +sink.toFixed(3), end: [pm.a.toFixed(1), (pm.b - h).toFixed(1)].join(','), loaded: !!real(P[w].key) });
           for (const q of qs) { q.air = null; q.pos.x += 5000; }
         }
-        return { key: P.key, rows };
+        return { keys: [P[12].key, P[16].key, P[20].key], rows };
       } finally { Math.random = rnd; R.hold('KeyW', false); } })()`);
-    const empty = (q) => (r.rows || []).find((e) => !e.n && e.ang === q.ang)?.inAt;
-    const goodS = (q) => q.loaded && q.downAll && q.qIn === 0 && q.inAt != null && (!q.n || empty(q) != null && q.inAt <= empty(q) + 6) && q.sink <= 0.26;
-    ok(`#296 (Daniel's yes, item 5): stop-start driving (0.75 s on, 0.75 s off) at three downed Bouncers (straight in) or four (25 degrees off) across a 12 m tower's doorstep: in within 6 s of the empty drive (${(r.rows || []).map((q) => (q.n ? q.n + ' Bouncers' : 'no one') + (q.ang ? ' at ' + q.ang + ' deg' : ' straight') + ': ' + (q.inAt == null ? 'still out after 50 s, at ' + q.end : q.inAt + ' s') + (q.n ? ', ' + q.sink + ' m into one' : '')).join('; ')}), none inside`,
-      !r.none && r.rows.length === 4 && r.rows.every(goodS), (r.rows || []).filter((q) => !goodS(q)).length ? { key: r.key, bad: r.rows.filter((q) => !goodS(q)) } : r);
+    const empty = (q) => (r.rows || []).find((e) => e.w === q.w && !e.n && e.ang === q.ang)?.inAt;
+    const goodS = (q) => q.loaded && q.downAll && q.qIn === 0 && q.inAt != null && (q.w !== 12 ? q.inAt <= 60 : !q.n || empty(q) != null && q.inAt <= empty(q) + 6) && q.sink <= 0.26;
+    ok(`#296 (Daniel's yes, item 5): stop-start driving (0.75 s on, 0.75 s off) at three downed Bouncers (straight in) or four (25 degrees off) across a 12 m tower's doorstep: in within 6 s of the empty drive; six across a 16 and a 20 m one (25 degrees off): in within 60 s (${(r.rows || []).map((q) => q.w + ' m, ' + (q.n ? q.n + ' Bouncers' : 'no one') + (q.ang ? ' at ' + q.ang + ' deg' : ' straight') + ': ' + (q.inAt == null ? 'still out after ' + (q.w === 12 ? 50 : 80) + ' s, at ' + q.end : q.inAt + ' s') + (q.n ? ', ' + q.sink + ' m into one' : '')).join('; ')}), none inside`,
+      !r.none && r.rows.length === 6 && r.rows.every(goodS), (r.rows || []).filter((q) => !goodS(q)).length ? { keys: r.keys, bad: r.rows.filter((q) => !goodS(q)) } : r);
   }
 
   // ---- #296 (#295's review): the doorstep slide holds robots off rocks and props, as off wall circles. It checked only a
