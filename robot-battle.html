@@ -12712,6 +12712,8 @@ function separate(dt = 1 / 60) {
   const was = Game.world ? bodies.map(([B]) => [B.pos.x, B.pos.z]) : null;
   const here = new Set(bodies.map(([B]) => B)), ease = [];
   for (const [B] of bodies) if (B.eased) for (const Y of B.eased.keys()) if (!here.has(Y)) B.eased.delete(Y);   // (#280: gone, or up or under now)
+  // #310: the robots a mech or a squadmate pushed this tick (only those may be pushed into a checkpoint's safe zone, below)
+  const byFriend = was ? new Set() : null;
   for (let a = 0; a < bodies.length; a++) for (let b = a + 1; b < bodies.length; b++) {
     const [A, ra, wa] = bodies[a], [B, rb, wb] = bodies[b];
     const dx = B.pos.x - A.pos.x, dz = B.pos.z - A.pos.z, d = Math.hypot(dx, dz) || 1e-3, min = ra + rb;
@@ -12729,6 +12731,7 @@ function separate(dt = 1 / 60) {
       // included: was at most that in all, so a held walk took most of it. Checked again after every push below: ease)
       const T = Math.max(0, Math.min(o, left) - SEP_EASE * dt); o -= T; E.set(k, T); ease.push([J, k, min, T, J === A ? wa : wb]);
     }
+    if (byFriend) { if (!A.type || Game.squad.includes(A)) byFriend.add(B); if (!B.type || Game.squad.includes(B)) byFriend.add(A); }
     const sa = wa / (wa + wb), sb = wb / (wa + wb);
     A.pos.x -= dx / d * o * sa; A.pos.z -= dz / d * o * sa; B.pos.x += dx / d * o * sb; B.pos.z += dz / d * o * sb;
     A.pos.y = groundH(A.pos.x, A.pos.z) + rise(A); B.pos.y = groundH(B.pos.x, B.pos.z) + rise(B);
@@ -12740,6 +12743,11 @@ function separate(dt = 1 / 60) {
   const held = new Set(ease.map((e) => e[1]));
   if (was) bodies.forEach(([B, rb], i) => {
     if (!B.type) return;
+    // #310: a glitched robot shoved by other robots alone isn't pushed nearer a post inside its safe zone (cpKeep, as for its
+    // own step): with player 1 jumping round post 13,3, a crowd pressed on the zone's edge shoved robots that had got out
+    // back in, to 10 m from the post. A mech's or a squadmate's push still moves one in (#271: a player driving to the post
+    // isn't held off it; cpLeave walks it back out)
+    if (!byFriend.has(B)) World.cpKeep(B, was[i][0], was[i][1], true);
     const px = B.pos.x, pz = B.pos.z, t = World.inTower(px, pz, 0);
     if (!World.keepOut(B, was[i][0], was[i][1])) { offWalls(B, rb, held.has(B) || B.state === 'down'); return; }
     // #259: put back, it gives way sideways along the doorstep instead (its push in turned along the door face), so a mech
@@ -12773,6 +12781,9 @@ function separate(dt = 1 / 60) {
       // #296: a jumping robot (a Copier clone) is put back off a tower's walls and rocks after this move too, and never
       // moved in through a door (this pass runs after keepOut and offWalls)
       if (J.type && !J.net) {
+        // (#310: nor nearer a post inside its safe zone, unless a mech or a squadmate pushed it: a Bouncer that had just
+        // landed on the zone's edge was eased 0.2 m a tick on in, to 12.5 m from the post)
+        if (was && !byFriend.has(J)) World.cpKeep(J, x0, z0, true);
         offWalls(J, J.spec.radius, true);
         if (Game.world && World.inTower(J.pos.x, J.pos.z, 0) && !World.inTower(x0, z0, 0)) { J.pos.x = x0; J.pos.z = z0; J.pos.y = groundH(x0, z0) + rise(J); }
         o = min - Math.hypot(J.pos.x - Y.pos.x, J.pos.z - Y.pos.z);
@@ -14534,13 +14545,16 @@ const World = {
   // outside (or within 1.5 m of the edge) only up to 1.5 m in, so a robot walking along a rock's face by the edge can't edge in a push at a time; from deeper in at any depth
   // (second review: one walking out pressed on a rock between it and the edge was put back into that rock every tick, for
   // good; in there its brain is off, so only a push moves it inwards, and cpLeave takes it round the rock). Never a
-  // squadmate, a puppet (the friend's page runs it) or a downed robot. true if it was put back. (Not a push in separate(): a
-  // player driving to the post would be held off it by a robot put back in front of them; cpLeave walks a robot pushed in
-  // back out.)
-  cpKeep(r, x0, z0) {
+  // squadmate, a puppet (the friend's page runs it) or a downed robot. true if it was put back. (Not a mech's or a
+  // squadmate's push in separate(): a player driving to the post would be held off it by a robot put back in front of them;
+  // cpLeave walks a robot pushed in back out. #310: other robots' pushes are held, push set: then, from deeper in than the
+  // 1.5 m, with a rock at the spot it'd go back to, it stays where it was, (x0, z0): the rock's leave to go on in is for its
+  // own walk out round the rock, and a crowd's shoves along a rock pushed a clone that had got out in to 9.4 m)
+  cpKeep(r, x0, z0, push = false) {
     if (r.state !== 'glitched' || r.net || Game.squad.includes(r)) return false;
     // (third review: nor one cpLeave is walking out of a tower's door, on its way there: that way may lie nearer the post)
-    if (r.ai?.cpOut?.door && this.inTower(x0, z0, 0)) return false;
+    // (#310: not a Ninja's dash, though: that's no walk to the door, and one on the door route dashed to 9.9 m from the post)
+    if (r.ai?.cpOut?.door && !r.dash && this.inTower(x0, z0, 0)) return false;
     const c = this.cpIn(r.pos.x, r.pos.z); if (!c) return false;
     const d = Math.hypot(r.pos.x - c.x, r.pos.z - c.z), d0 = Math.min(Math.hypot(x0 - c.x, z0 - c.z), WORLD.checkpoints.safe);
     if (d >= d0 - 1e-6) return false;
@@ -14550,7 +14564,11 @@ const World = {
     if (obstacles.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + r.spec.radius - 1e-3)) {
       // (the obstacle wins, but only so far: never more than 1.5 m in past the edge that way, so a robot walking along a
       // rock's face by the edge can't edge in a push at a time)
-      const edge = WORLD.checkpoints.safe - 1.5; if (d0 < edge || d >= edge) return false;
+      // (#310: within 0.25 m under the edge counts as at it: one put back to the edge was nudged a few cm in off the rock
+      // after, and from 'deeper in' a Charger's charge along the rock went on in to 6 m from the post)
+      const edge = WORLD.checkpoints.safe - 1.5;
+      if (push && d0 < edge - 0.25) { r.pos.x = x0; r.pos.z = z0; r.pos.y = groundH(x0, z0); r.cpKept = (r.cpKept || 0) + 1; return true; }
+      if (d0 < edge - 0.25 || d >= edge) return false;
       k = edge; x = c.x + ux / u * k; z = c.z + uz / u * k;
     }
     r.pos.x = x; r.pos.z = z; r.pos.y = groundH(x, z);

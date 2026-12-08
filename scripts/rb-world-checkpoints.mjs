@@ -13,7 +13,9 @@
 //              reboots at A, powered up, the chunks round it loaded;
 //            * reach B: knocked down far off, back at B; touch A again: A is the checkpoint again;
 //            * a squadmate (fixed into the squad in the world) comes back beside the mech at the checkpoint;
-//            * the storage keys the same, nothing new in the record (a checkpoint is kept for the run only).
+//            * the storage keys the same, nothing new in the record (a checkpoint is kept for the run only);
+//            * (#271, #310) the safe zone round each post: robots keep out of it and walk out of it, and with player 1
+//              jumping round post 13,3 none that got out comes back inside 13.4 m (attack moves and crowd shoves included).
 //   touch  - at 844 x 390 with touch: a checkpoint reached with the game's own loop running: the toast shows inside the
 //            screen, at most 4 touch buttons, no sideways scroll.
 //   sizes  - at 12 sizes (rb-no-names' 7 among them): the checkpoint toast inside the screen, off the aim reticle and the
@@ -601,6 +603,71 @@ async function runLogic(C) {
     const rb = r.robots || [], rv = rb.filter((x) => x.review), dp = rb.filter((x) => x.deep);
     ok(`with player 1 standing at post 13,3, robots inside the tower whose corner reaches into its zone (${rb.length}: the review's Sniper spot ${r.sniperSpot?.d} m from the post, and Minion, Sniper and Ninja spots ${rb.map((x) => x.d0)} m) all walk out within 20 s, not put back on most frames till they're out (out after ${rb.map((x) => x.outAt)} s; put back ${rb.map((x) => x.kept + '/' + x.frames)})`,
       r.post && r.towers.length >= 1 && rv.length === 1 && dp.length >= 2 && dp.some((x) => x.d0 >= 13.4) && rb.length >= 10 && rb.every(good), { post: r.post, towers: r.towers, sniperSpot: r.sniperSpot, bad: bad(rb) });
+  }
+  // ---- #310: player 1 jumping to a new spot 3 to 10 m from post 13,3 every second (the #299 review's probe): no robot that
+  // has got out of the safe zone comes back inside 13.4 m. Its attack moves (a Charger's charge, a Ninja's dash, on the door
+  // route out of the tower too, a Bouncer's hop) and shoves from the other robots round it never carry it back in. Two
+  // parts, 30 s each, every frame traced: 12 robots dropped inside the zone (Bouncer, Ninja, Minion, Charger; two more
+  // Ninjas inside the tower whose corner reaches into it, so they take the door route), then a crowd of 12 coming in from
+  // 18 to 32 m off. The page's Math.random is seeded for this check (wild hops, a Ninja's way round), and put back after
+  // (13.4 m, not the 13.5 m a robot walking along a rock by the edge is held to: put back there, it's nudged a few cm in off
+  // the rock after, and that hair is no way back in)
+  r = await C.ev(String.raw`(() => { ${H} calm(); const out = { safe: SAFE };
+    const rand0 = Math.random; let seed = 31013; Math.random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    try {
+      const rnd = Math.random;
+      const full = () => { m0().health = m0().maxHealth; };
+      const park = () => { for (const m of G.squad) { m.pos.x = m0().pos.x + 300; m.pos.z = m0().pos.z + 300; } };
+      const gone = (q) => { if (G.robots.includes(q)) R.damage(q.id, 1e6, 'gun'); q.pos.x += 9000; };
+      // (a Ninja's crew of minions sent off: only the robots placed here are traced)
+      const mk = (type, x, z) => { const l = [].concat(R.spawn(type, x, z) || []).map((s) => G.robots.find((r) => r.id === s.id)).filter(Boolean); for (const o of l.slice(1)) gone(o);
+        const q = l[0]; q.pos.x = x; q.pos.z = z; q.pos.y = W.h(x, z); return q; };
+      const [cx, cz] = [13, 3]; R.worldGo((cx + 0.5) * C + 110, (cz + 0.5) * C); calm(); R.step(2);
+      const P = cps().find((c) => c.key === '13,3'); if (!P) return { noPost: true };
+      out.post = { x: Math.round(P.x * 10) / 10, z: Math.round(P.z * 10) / 10 };
+      const dist = (q) => Math.hypot(q.pos.x - P.x, q.pos.z - P.z);
+      const clear = (x, z, r) => !R.obstacles.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + r + 0.3);
+      const jump = () => { for (let k = 0; k < 40; k++) { const a = rnd() * Math.PI * 2, d = 3 + rnd() * 7, x = P.x + Math.cos(a) * d, z = P.z + Math.sin(a) * d;
+        if (!W.inTower(x, z, MR + 0.5) && clear(x, z, MR) && G.robots.every((q) => q.state !== 'glitched' || Math.hypot(q.pos.x - x, q.pos.z - z) > MR + q.spec.radius + 0.5)) { R.teleport(0, x, z); return true; } } return false; };
+      const trace = (robots, secs) => {
+        const T = robots.map((q) => ({ q, type: q.type, tower: !!q.tower, out: dist(q) >= SAFE - 0.5, outAt: dist(q) >= SAFE - 0.5 ? 0 : null, back: 0, min: Infinity, how: null }));
+        for (let f = 0; f < secs * 60; f++) {
+          if (f % 60 === 0) jump(); if (f % 15 === 0) { calm(); full(); park(); }
+          const pre = T.map((t) => ({ d: dist(t.q), mode: t.q.ai?.mode, dash: !!t.q.dash, air: !!t.q.air, door: !!t.q.ai?.cpOut?.door }));
+          R.step(1);
+          T.forEach((t, i) => { if (t.q.state !== 'glitched') return; const d = dist(t.q);
+            if (!t.out) { if (d >= SAFE - 0.5) { t.out = true; t.outAt = f / 60; } return; }
+            if (d < 13.4) { t.back++; if (d < t.min) { t.min = d; t.how = { ...pre[i], to: Math.round(d * 100) / 100, s: Math.round(f / 6) / 10 }; } } });
+        }
+        for (const t of T) gone(t.q);
+        return T.map((t) => ({ type: t.type, tower: t.tower, out: t.out, outAt: t.outAt == null ? null : Math.round(t.outAt * 100) / 100, back: t.back, min: t.min === Infinity ? null : Math.round(t.min * 100) / 100, how: t.how }));
+      };
+      R.teleport(0, P.x + 2, P.z); calm(); R.step(1);
+      // part 1: dropped inside the zone, 4 to 14 m out, clear of rocks, towers and player 1; two Ninjas inside the tower
+      const inside = [], ty = ['bouncer', 'ninja', 'minion', 'charger'];
+      for (let k = 0; k < 600 && inside.length < 12; k++) { const type = ty[inside.length % 4], a = rnd() * Math.PI * 2, d = 4 + rnd() * 10, x = P.x + Math.cos(a) * d, z = P.z + Math.sin(a) * d, rad = R.ROBOT_TYPES[type].spec.radius;
+        if (!clear(x, z, rad + 1) || W.inTower(x, z, rad + 1) || Math.hypot(x - m0().pos.x, z - m0().pos.z) < MR + rad + 2 || inside.some((q) => Math.hypot(q.pos.x - x, q.pos.z - z) < q.spec.radius + rad + 1)) continue;
+        inside.push(mk(type, x, z)); }
+      const ts = new Set(); for (let x = -SAFE; x <= SAFE; x += 1) for (let z = -SAFE; z <= SAFE; z += 1) { if (Math.hypot(x, z) >= SAFE) continue; const t = W.inTower(P.x + x, P.z + z, 0); if (t) ts.add(t); }
+      const rN = R.ROBOT_TYPES.ninja.spec.radius, tspots = [];
+      for (const t of ts) for (let x = -t.w / 2; x <= t.w / 2; x += 0.5) for (let z = -t.w / 2; z <= t.w / 2; z += 0.5) { const X = t.x + x, Z = t.z + z, D = Math.hypot(X - P.x, Z - P.z);
+        if (D < SAFE - 1 && D > 3 && W.inTower(X, Z, rN + 1) === t && clear(X, Z, rN)) tspots.push({ X, Z, D }); }
+      tspots.sort((a, b) => a.D - b.D);
+      for (const sp of [tspots[0], tspots[tspots.length - 1]]) if (sp) { const q = mk('ninja', sp.X, sp.Z); q.tower = true; inside.push(q); }
+      out.inside = trace(inside, 30);
+      // part 2: a crowd coming in from outside (Chargers, Ninjas, Bouncers, Minions), 18 to 32 m off
+      R.teleport(0, P.x + 2, P.z); calm(); R.step(1);
+      const crowd = [], cty = ['charger', 'ninja', 'bouncer', 'charger', 'minion', 'bouncer'];
+      for (let k = 0; k < 600 && crowd.length < 12; k++) { const type = cty[crowd.length % cty.length], a = rnd() * Math.PI * 2, d = 18 + rnd() * 14, x = P.x + Math.cos(a) * d, z = P.z + Math.sin(a) * d, rad = R.ROBOT_TYPES[type].spec.radius;
+        if (!clear(x, z, rad + 0.5) || W.inTower(x, z, rad + 0.5)) continue; crowd.push(mk(type, x, z)); }
+      out.crowd = trace(crowd, 30);
+      out.mech = m0().state;
+    } finally { Math.random = rand0; }
+    return out; })()`);
+  {
+    const all = [...(r.inside || []), ...(r.crowd || [])], back = all.filter((x) => x.back), tw = (r.inside || []).filter((x) => x.tower);
+    ok(`with player 1 jumping to a new spot 3 to 10 m from post 13,3 every second, no robot that got out of the safe zone comes back inside 13.4 m (${all.filter((x) => x.out).length} of ${all.length} out, ${tw.length} from inside the tower; came back in: ${back.length}${back.length ? ', to ' + back.map((x) => x.type + ' ' + x.min + ' m').join(', ') : ''})`,
+      r.post && (r.inside || []).length >= 12 && tw.length >= 1 && (r.crowd || []).length >= 10 && (r.inside || []).every((x) => x.out) && back.length === 0, { post: r.post, back: back.map((x) => ({ type: x.type, tower: x.tower, frames: x.back, min: x.min, how: x.how })), notOut: all.filter((x) => !x.out).map((x) => ({ type: x.type, tower: x.tower })) });
   }
   return out;
 }
