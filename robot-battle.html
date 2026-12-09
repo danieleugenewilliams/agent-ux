@@ -12762,8 +12762,10 @@ function separate(dt = 1 / 60) {
     // #310: a glitched robot shoved by other robots alone isn't pushed nearer a post inside its safe zone (cpKeep, as for its
     // own step): with player 1 jumping round post 13,3, a crowd pressed on the zone's edge shoved robots that had got out
     // back in, to 10 m from the post. A mech's or a squadmate's push still moves one in (#271: a player driving to the post
-    // isn't held off it; cpLeave walks it back out)
-    if (!byFriend.has(B)) World.cpKeep(B, was[i][0], was[i][1], true);
+    // isn't held off it; cpLeave walks it back out). #310's third review: nor a Bouncer on a tower's doorstep (onDoorstep). A
+    // row of them landed across post 13,3's doorstep was held there, the outer one walked out to the zone's edge in front of
+    // the door, the next couldn't give way into it and player 1 never got in (main: in after about 9 s)
+    if (!byFriend.has(B) && !(B.type === 'bouncer' && World.onDoorstep(was[i][0], was[i][1], rb))) World.cpKeep(B, was[i][0], was[i][1], true);
     const px = B.pos.x, pz = B.pos.z, t = World.inTower(px, pz, 0);
     if (!World.keepOut(B, was[i][0], was[i][1])) { offWalls(B, rb, held.has(B) || B.state === 'down'); return; }
     // #259: put back, it gives way sideways along the doorstep instead (its push in turned along the door face), so a mech
@@ -14605,6 +14607,17 @@ const World = {
     const s = WORLD.climb.span, d = Math.SQRT1_2; let g = 0;
     for (const [a, b] of [[1, 0], [0, 1], [d, d], [d, -d]]) g = Math.max(g, Math.abs(this.h(x + a * s, z + b * s) - this.h(x - a * s, z - b * s)) / (2 * s));
     return g;
+  },
+  // #310's third review: the loaded tower whose doorstep a body of radius r at (x, z) stands on, or null: outside its walls,
+  // in front of its doorway (to a body's radius past either end) and less than a body's width out from the door line
+  onDoorstep(x, z, r) {
+    const C = WORLD.chunk, cx = Math.floor(x / C), cz = Math.floor(z / C);
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+      const ch = this.chunks.get(this.key(cx + dx, cz + dz)); if (!ch) continue;
+      for (const t of ch.towers) { const a = (x - t.x) * -t.nz + (z - t.z) * t.nx, b = (x - t.x) * t.nx + (z - t.z) * t.nz - t.w / 2;
+        if (b > -1e-6 && b < 2 * r && Math.abs(a) <= t.doorW / 2 + r) return t; }
+    }
+    return null;
   },
   // #271 (choice 1 C): the loaded post whose safe zone (WORLD.checkpoints.safe m, plus m) (x, z) is in, or null
   cpIn(x, z, m = 0) {
