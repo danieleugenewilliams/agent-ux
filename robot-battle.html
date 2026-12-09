@@ -12773,11 +12773,16 @@ function separate(dt = 1 / 60) {
     const ux = -t.nz, uz = t.nx, dx = px - B.pos.x, dz = pz - B.pos.z, inw = -(dx * t.nx + dz * t.nz), side = dx * ux + dz * uz;
     if (!B.net && inw > 1e-6) {
       const s = Math.sign(side) || Math.sign((B.pos.x - t.x) * ux + (B.pos.z - t.z) * uz) || 1, k = side + s * inw;
+      const gx0 = B.pos.x, gz0 = B.pos.z;
       let gave = false; for (const f of [1, 0.5, 0.25]) if (giveWay(bodies, i, k * f, t)) { gave = true; break; }
       // (#310's first review: nor nearer a post inside its safe zone, unless a mech or a squadmate pushed it, as for the
       // push itself above: post 13,3's tower has its door face running in towards the post, and a Bouncer on that doorstep,
       // pressed on by the crowd, gave way along it a few cm a tick, from the zone's edge in to 12.9 m)
-      if (gave && !byFriend.has(B)) World.cpKeep(B, was[i][0], was[i][1], true);
+      // (#310's second review: and when the spot cpKeep puts it back on is inside a tower, it doesn't give way at all: it
+      // stays where it was put back (outside the tower, keepOut's spot). cpKeep doesn't look at towers, and 13,3's tower
+      // straddles the zone's edge: Bouncers held on that doorstep were put back to the edge inside the tower, and went on
+      // in 7.5 m past the door)
+      if (gave && !byFriend.has(B) && World.cpKeep(B, was[i][0], was[i][1], true) && World.inTower(B.pos.x, B.pos.z, 0)) { B.pos.x = gx0; B.pos.z = gz0; B.pos.y = groundH(gx0, gz0); }
       // (#296's first review: pinned only touching one of this tower's wall circles. A robot that couldn't give way for
       // any other reason, mid-doorway with a neighbour against the mech, was pinned too; the mech sank into it, and then
       // #278's rule refused every neighbour's give-way, so six Bouncers across a 16 or 20 m doorstep locked solid)

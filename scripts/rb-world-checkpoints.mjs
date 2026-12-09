@@ -16,7 +16,8 @@
 //            * the storage keys the same, nothing new in the record (a checkpoint is kept for the run only);
 //            * (#271, #310) the safe zone round each post: robots keep out of it and walk out of it, and with player 1
 //              jumping round post 13,3 none that got out comes back inside 13.25 m (attack moves and crowd shoves included);
-//              a Bouncer's hop aimed into it (at a tower in it, or along its edge) comes down outside it.
+//              a Bouncer's hop aimed into it (at a tower in it, or along its edge) comes down outside it;
+//              Bouncers held on post 13,3's doorstep, player 1 driving in, never end up inside its tower.
 //   touch  - at 844 x 390 with touch: a checkpoint reached with the game's own loop running: the toast shows inside the
 //            screen, at most 4 touch buttons, no sideways scroll.
 //   sizes  - at 12 sizes (rb-no-names' 7 among them): the checkpoint toast inside the screen, off the aim reticle and the
@@ -655,6 +656,64 @@ async function runLogic(C) {
     const p13 = (r.posts || []).find((p) => p.key === '13,3'), p11 = (r.posts || []).find((p) => p.key === '1,1');
     ok(`a Bouncer's hop never goes into a post's safe zone: aimed at a tower inside post 13,3's zone from 15.3 to 19 m out (${p13?.tower} hops at ${p13?.cells} tower spots, nearest the post ${p13?.minTower} m), and from on the edge along it at 13,3 and 1,1 (${p13?.edge} and ${p11?.edge} hops, nearest ${p13?.minEdge} and ${p11?.minEdge} m); into it: ${(r.posts || []).map((p) => p.key + ' ' + (p.badN ?? '?')).join(', ')}`,
       !r.noHook && p13 && p11 && p13.cells >= 5 && p13.tower >= 30 && p13.edge >= 40 && p11.edge >= 60 && p13.badN === 0 && p11.badN === 0, r);
+  }
+  // ---- #310 (second review): Bouncers held on post 13,3's doorstep aren't put into the tower. The first review's fix had
+  // a Bouncer that gave way along a doorstep put back to the zone's edge after (cpKeep); cpKeep doesn't look at towers, and
+  // 13,3's tower straddles that edge, so a Bouncer moved from 14.8 to 14.95 m, outside the tower, to 15 m, inside it, and
+  // on in, 7.5 m past the door and 12.6 m from the post, still there 5 s later (#259/#283: a Bouncer never ends up inside a
+  // tower). Three or four Bouncers 0.6 m out from the door, 2.2 or 3 m apart, held landing (ai.mode 'land', as #259's row);
+  // player 1 drives in from 12 m out on held keys, straight and at 25 degrees, then everything runs 5 s more. Two seeds.
+  // None of the Bouncers is ever inside the tower. Player 1 reaches them on every row (ends within 4 m of the door line),
+  // and gets in within 12 s of held keys on at least 3 of the 5 (on fresh pages main and this fix take 6 to 8.7 s on all
+  // 5; after the earlier checks in this run, one row has stayed wedged on the doorstep in some runs, so not every row is
+  // held to it). How near the post they come is reported only: player 1's own push may carry one in (#271)
+  for (const seed0 of [2283, 99]) {
+    r = await C.ev(String.raw`(() => { ${H} const out = { rows: [] };
+      const rand0 = Math.random; let seed = ${seed0}; Math.random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+      try {
+        R.worldGo((13 + 0.5) * C + 110, (3 + 0.5) * C); calm(); R.step(2);
+        const P = cps().find((c) => c.key === '13,3'); if (!P) return { noPost: true };
+        // the tower whose square reaches into the zone
+        let T = null; for (let x = -SAFE; x <= SAFE && !T; x += 1) for (let z = -SAFE; z <= SAFE && !T; z += 1) if (Math.hypot(x, z) < SAFE) T = W.inTower(P.x + x, P.z + z, 0);
+        if (!T) return { noTower: true };
+        const key = T.key, t = R.worldTowers().find((q) => q.key === key), h = t.w / 2, nx = t.door.nx, nz = t.door.nz;
+        out.key = key; out.w = t.w;
+        const at = (a, b) => ({ x: t.x - nz * a + nx * b, z: t.z + nx * a + nz * b }), loc = (x, z) => ({ a: (x - t.x) * -nz + (z - t.z) * nx, b: (x - t.x) * nx + (z - t.z) * nz });
+        const dist = (q) => Math.hypot(q.pos.x - P.x, q.pos.z - P.z), m = m0();
+        // (the squad an earlier check fixed sent well off, so only player 1 and the Bouncers are on the doorstep)
+        const park = () => { for (const s of G.squad) { s.pos.x = m.pos.x + 300; s.pos.z = m.pos.z + 300; s.pos.y = W.h(s.pos.x, s.pos.z); } };
+        for (const [n, gap, deg] of [[4, 2.2, 0], [4, 2.2, 25], [4, 3, 0], [3, 3, 0], [4, 3, 25]]) {
+          R.worldGo((13 + 0.5) * C + 110, (3 + 0.5) * C); calm(); R.step(2);
+          if (m.state === 'down') { m.downT = 0; R.step(1); }
+          for (const a in m.damage) m.damage[a] = 0; m.health = m.maxHealth; m.hop = null; m.push.set(0, 0, 0);
+          // player 1 12 m out from the door's middle, straight or 25 degrees round, facing it
+          const g = deg * Math.PI / 180, ox = nx * Math.cos(g) - nz * Math.sin(g), oz = nz * Math.cos(g) + nx * Math.sin(g), d0 = at(0, h);
+          R.teleport(0, d0.x + ox * 12, d0.z + oz * 12); { const hd = Math.atan2(ox, oz); m.legHeading = hd; m.torsoYaw = hd; m.speed = 0; m.turnVel = 0; }
+          park(); R.step(2);
+          const qs = [];
+          for (let k = 0; k < n; k++) { const p = at((k - (n - 1) / 2) * gap, h + 0.6), s = R.spawn('bouncer', p.x + 30, p.z + 30), q = s && G.robots.find((o) => o.id === s.id); if (!q) continue;
+            q.pos.x = p.x; q.pos.z = p.z; q.pos.y = W.h(p.x, p.z); q.speed = 0; q.legHeading = q.torsoYaw = Math.atan2(-nx, -nz); q.ai.alert = 0; q.ai.mode = 'land'; q.ai.t = 30; qs.push(q); }
+          const row = { n, gap, deg, placed: qs.length, startIn: qs.filter((q) => W.inTower(q.pos.x, q.pos.z, 0)).length, start: qs.map((q) => +dist(q).toFixed(2)), up: qs.every((q) => q.state === 'glitched'),
+            inT: 0, deep: 0, near: Infinity, inAt: null, endIn: 0, mech: { state: m.state, at: [+loc(m.pos.x, m.pos.z).a.toFixed(1), +loc(m.pos.x, m.pos.z).b.toFixed(1)], top: 0 } };
+          const tick = () => { R.step(1); for (const o of G.robots) if (!qs.includes(o) && o.state === 'glitched' && Math.hypot(o.pos.x - P.x, o.pos.z - P.z) < 200) o.pos.x += 5000; park(); m.health = m.maxHealth;
+            for (const q of qs) { if (q.state !== 'glitched') continue; row.near = Math.min(row.near, dist(q));
+              if (W.inTower(q.pos.x, q.pos.z, 0)?.key === key) { row.inT++; row.deep = Math.max(row.deep, h - loc(q.pos.x, q.pos.z).b); } } };
+          R.hold('KeyW', true);
+          for (let i = 0; i < 900 && row.inAt == null; i++) { tick(); row.mech.top = Math.max(row.mech.top, +(m.speed || 0).toFixed(2)); const pm = loc(m.pos.x, m.pos.z); if (W.inTower(m.pos.x, m.pos.z, 0)?.key === key && pm.b < h - 4) row.inAt = +((i + 1) / 60).toFixed(2); }
+          R.hold('KeyW', false); row.mech.end = [+loc(m.pos.x, m.pos.z).a.toFixed(1), +loc(m.pos.x, m.pos.z).b.toFixed(1)]; row.mech.endState = m.state;
+          for (let i = 0; i < 300; i++) tick();
+          row.endIn = qs.filter((q) => W.inTower(q.pos.x, q.pos.z, 0)?.key === key).length;
+          row.deep = +row.deep.toFixed(2); row.near = row.near === Infinity ? null : +row.near.toFixed(2);
+          out.rows.push(row);
+          for (const q of qs) { q.air = null; if (G.robots.includes(q)) R.damage(q.id, 1e6, 'gun'); q.pos.x += 9000; }
+        }
+      } finally { Math.random = rand0; R.hold('KeyW', false); }
+      return out; })()`);
+    {
+      const rows = r.rows || [], bad = rows.filter((q) => q.inT || q.endIn);
+      ok(`(seed ${seed0}) Bouncers held landing on post 13,3's doorstep (tower ${r.key}), player 1 driving in straight and at 25 degrees, are never inside the tower (${rows.map((q) => q.n + ' at ' + q.gap + ' m, ' + q.deg + ' deg: ' + (q.inT ? q.inT + ' ticks inside, ' + q.deep + ' m past the door, ' + q.endIn + ' still in after 5 s' : 'never in') + ', player 1 ' + (q.inAt == null ? 'still out' : 'in at ' + q.inAt + ' s') + ', nearest the post ' + q.near + ' m').join('; ')})`,
+        !r.noPost && !r.noTower && rows.length === 5 && rows.every((q) => q.placed === q.n && q.startIn === 0 && q.up && q.mech.end && q.mech.end[1] <= r.w / 2 + 4) && rows.filter((q) => q.inAt != null && q.inAt <= 12).length >= 3 && bad.length === 0, r);
+    }
   }
   // ---- #310: player 1 jumping to a new spot 3 to 10 m from post 13,3 every second (the #299 review's probe): no robot that
   // has got out of the safe zone comes back inside 13.25 m. Its attack moves (a Charger's charge, a Ninja's dash, on the door
