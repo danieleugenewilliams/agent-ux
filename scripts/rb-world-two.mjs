@@ -21,7 +21,8 @@
 //             when its chunk loads again
 //   looks   - (#311) each sees the friend's mech as the friend built it (legs, torso, arms, upgrade pieces, advanced parts, finish,
 //             paint, tiers), both ways; a change made in the garage while together shows on the other page once they're back
-//             out; and again after a leave and a join; the look frames hold only the look
+//             out; and again after a leave and a join; the look frames hold only the look. (#316) The badge on its back too: the
+//             friend's own icon before their first look, their pilot's emblem after; and a fresh draw never disposes what it still draws
 //   wire    - every frame sent: no name, id or record, at most 4096 bytes, inside the relay's caps; storage keys the same
 //   touch   - 844 x 390, 740 x 360, 667 x 375: the pause menu and each page of the panel fit, at most 4 touch buttons
 //
@@ -718,14 +719,30 @@ const RUNS = {
       const hex = (role) => (md.paintMats ? [...new Set([...md.paintMats[role].values()].map((c) => '#' + c.color.getHexString()))].sort() : null);
       return { legs: md.legShape, legCount: md.legCount, torso: md.torsoShape, arms: md.armShape, kinds, finish: md.finish ?? null, body: hex('body'), trim: hex('trim'),
         decal: md.decals?.planes.some((q) => q.visible) ? md.paintNow?.decal ?? null : 'none',
-        emblem: md.decals?.planes.some((q) => q.visible) ? md.decals.mat.map?.userData?.emblem ?? null : null, tiers: md.tierNow?.tiers ?? null, extras: (md.tierX || []).length }; };`;
+        emblem: md.decals?.planes.some((q) => q.visible) ? md.decals.mat.map?.userData?.emblem ?? null : null, tiers: md.tierNow?.tiers ?? null, extras: (md.tierX || []).length,
+        badge: md.pilot?.badge.material.map?.image?.emblem?.icon ?? null }; };`;
     const mine = (C) => C.js(LOOK + 'return lookOf(m0().model);'), friend = (C) => C.js(LOOK + 'return lookOf(T.peer?.m?.model);');
     const same = (a, b) => !!a && !!b && JSON.stringify(a) === JSON.stringify(b);
     // each page's own mech as built, and its friend's as drawn here, till they match (or 6 s)
     const match = async () => { let v; await run(6000, async () => { v = { a: await mine(A), aSeen: await friend(B), b: await mine(B), bSeen: await friend(A) }; return same(v.a, v.aSeen) && same(v.b, v.bSeen); }); return v; };
+    // #316: on both pages, every geometry disposed from here on (three.js quietly uploads a disposed one again if it's still drawn,
+    // so nothing would show it), and each time the friend's mech is drawn afresh (lookOn): whether a look had come, and the
+    // emblem then on its back badge
+    const REC = `const BG = R.THREE.BufferGeometry.prototype; if (!BG.__rec) { const d = BG.dispose; window.__gone = new WeakSet(); BG.dispose = function () { window.__gone.add(this); return d.call(this); }; BG.__rec = 1; }
+      if (!T.lookOn.__rec) { const f = T.lookOn; window.__ons = []; T.lookOn = function (m, L) { const md = f.call(this, m, L); window.__ons.push({ look: !!L, badge: md.pilot?.badge.material.map?.image?.emblem?.icon ?? null, icon: this.peer?.av.icon ?? null }); return md; }; T.lookOn.__rec = 1; }
+      return 1;`;
+    await A.js(REC); await B.js(REC);
+    // the disposed geometry still in the friend's mech here, out of how much it has, and how many of the tier-4 extras' (Body.xGeo)
+    const inUse = (C) => C.js(`const md = T.peer?.m?.model, x = new Set(Object.values(R.Body.xGeo || {})), g = new Set(); md?.root.traverse((o) => { if (o.isMesh) g.add(o.geometry); });
+      return { geos: g.size, gone: [...g].filter((q) => window.__gone.has(q)).length, xGeo: [...g].filter((q) => x.has(q)).length, swaps: window.__ons.length };`);
     const code = await meet();
     let v = await match();
     ok("as they meet, each sees the friend's mech as the friend has it", same(v.a, v.aSeen) && same(v.b, v.bSeen), v);
+    // #316: the friend's mech before their first look: the stock walker, with the friend's own icon on its back badge (each
+    // page made it as the friend came, before any look; the one made then is the one recorded with no look)
+    const ons = [...(await A.js('return window.__ons;')), ...(await B.js('return window.__ons;'))], pre = ons.filter((o) => !o.look);
+    ok(`before the friend's first look, the badge on their mech's back shows their own icon (${pre.map((o) => o.badge + ' for ' + o.icon).join(', ')})`,
+      pre.length >= 2 && pre.every((o) => o.badge === o.icon && o.icon && o.icon !== 'star') && ons.some((o) => o.look), ons);
     // A: a build in the garage while together (paused, the garage open, then back out): the Spider's legs, the Brute torso, Heavy
     // fists, every upgrade up, the jets, the fusion core, the shield and chrome plating, its own paint and a decal, tier 4 shown
     const built = await A.js(`R.manual(true); document.dispatchEvent(new Event('pointerlockchange')); const g = R.garage(true, 'mech'), gr = R.Garage.rec();
@@ -749,10 +766,17 @@ const RUNS = {
     ok(`the Spider's leg count shows as it changes (${six} legs, then 4)`, six2 === six && v4.aSeen?.legCount === 4 && same(v4.a, v4.aSeen), { six, six2, v4: v4.aSeen?.legCount });
     // the emblem decal: A plays another pilot than B's (so the emblem is neither B's pilot's nor A's profile icon), the friend's
     // page draws A's pilot's emblem, not A's profile icon (or its own pilot's)
-    const em = await A.js(`const P = R.PILOTS.find((q) => q.emblemIc !== G.pilot.emblemIc && q.emblemIc !== T.av().icon); G.pilot = P; G.humans[0].pilot = P; R.paint('#ff5fa2', '#e8ecf4', 'emblem'); return { em: P.emblemIc, icon: T.av().icon };`);
+    // (#316: picked as a tap on its tile does mid-game, R.start: so this page's own badge is that pilot's too, as the friend's is)
+    const em = await A.js(`const P = R.PILOTS.find((q) => q.emblemIc !== G.pilot.emblemIc && q.emblemIc !== T.av().icon); const s = R.start(P.id); R.manual(true); R.paint('#ff5fa2', '#e8ecf4', 'emblem');
+      return { em: P.emblemIc, icon: T.av().icon, ok: s.ok && G.pilot === P, legs: m0().model.legShape, extras: (m0().model.tierX || []).length };`);
     const emB = await B.js(`return G.pilot.emblemIc;`); v = await match();
     ok(`the emblem decal shows the friend's pilot's emblem (${em.em}), not their icon (${em.icon}) or this page's pilot's (${emB})`,
-      v.a?.decal === 'emblem' && v.a.emblem === em.em && v.aSeen?.emblem === em.em && em.em !== em.icon && em.em !== emB && same(v.a, v.aSeen) && same(v.b, v.bSeen), { em, emB, v });
+      em.ok && em.legs === 'spider' && em.extras > 0 && v.a?.decal === 'emblem' && v.a.emblem === em.em && v.aSeen?.emblem === em.em && v.a.badge === em.em && v.aSeen?.badge === em.em && em.em !== em.icon && em.em !== emB && same(v.a, v.aSeen) && same(v.b, v.bSeen), { em, emB, v });
+    // #316: the friend's mech drawn afresh for each of those looks freed only its old model's own geometry: none it still draws
+    // (the tier-4 extras' and the pieces the new model shares with the old) was disposed
+    const use = await inUse(B);
+    ok(`each time the friend's mech is drawn afresh, nothing it still draws is disposed (${use.gone} of its ${use.geos} geometries, ${use.xGeo} of them the tier-4 extras', after ${use.swaps} swaps)`,
+      use.gone === 0 && use.xGeo > 0 && use.swaps >= 4, use);
     // a leave and a join: the friend's mech is made again with their look
     await B.js(`T.leave(); return 1;`); await run(500); await B.js(`T.join(${JSON.stringify(code)}); return 1;`);
     const back = await run(8000, together); v = await match();
