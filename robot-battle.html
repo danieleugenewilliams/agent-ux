@@ -18633,13 +18633,16 @@ const Two = {
       const own = Game.robots.filter((q) => q.wkey === o.k && !q.net && q.state !== 'ally' && !Game.squad.includes(q)), pre = o.n[0];
       if (pre === '1' && own.some((q) => this.nid(q)[0] === '0')) return null;
       if (pre === '0') {
-        for (const q of own) if (this.nid(q)[0] === '1' && !this.keeps(q)) { this.unlist(q); this.away(q); }
         // what the host has under this key (kl, each [nid, mark]; a page without it: as if it has them all). A pair whose host
         // robot is gone (swept, its chunk gone, brought out again under a new nid) is let go, so this page's robot can pair again;
         // and a copy a drop left whose host original is gone (replaced while apart) can pair too: else it showed twice
         const kl = Array.isArray(o.kl) ? o.kl.slice(0, 8).filter((e) => Array.isArray(e) && twId(e[0])) : null;
         const has = (n) => !kl || kl.some((e) => e[0] === n), hasMark = (u) => !kl || kl.some((e) => e[1] === u);
         for (const q of Game.robots) if (q.twTwin && !q.net && q.wkey === o.k && q.twTwin !== o.n && !has(q.twTwin)) q.twTwin = null;
+        // the joiner's untouched ones go for the host's. One still paired (twTwin) stays though it isn't kept any more (beaten,
+        // it rebooted): its host robot isn't drawn here, so taking it would leave that robot shown nowhere on this page. It goes
+        // only when its pair goes (just above), and till then each page keeps its own copy of that robot (Dad's decision on M, #308)
+        for (const q of own) if (this.nid(q)[0] === '1' && !this.keeps(q) && !q.twTwin) { this.unlist(q); this.away(q); }
         const mineOnly = (q) => !q.twFrom || q.twFrom.startsWith(this.tag + '.') || !hasMark(q.twFrom);
         const twin = Game.robots.find((q) => q.twTwin === o.n && !q.net) || Game.robots.find((q) => !q.net && !q.twTwin && q.wkey === o.k && q.type === o.y
           && this.keeps(q) && mineOnly(q) && this.nid(q)[0] === '1');

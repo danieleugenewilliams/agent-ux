@@ -22,7 +22,9 @@
 //             doesn't take it away, nor does a pause on either page after it; two robots under one key, one beaten while apart:
 //             robot by robot, the untouched one is the host's copy again; a robot both brought out while apart, the joiner's
 //             beaten: the host's copy isn't drawn on the joiner's page, nor a new one when the host's copy is swept and brought out
-//             again, nor a new one replacing (while apart) the original of a copy a drop left; a beaten robot handed back keeps its board
+//             again, nor a new one replacing (while apart) the original of a copy a drop left; a beaten robot handed back keeps its board;
+//             a beaten one paired with the host's copy that reboots isn't taken when the host tells of another robot under its key
+//             again (each page keeps its own copy of it), and goes when its pair goes
 //   looks   - (#311) each sees the friend's mech as the friend built it (legs, torso, arms, upgrade pieces, advanced parts, finish,
 //             paint, tiers), both ways; a change made in the garage while together shows on the other page once they're back
 //             out; and again after a leave and a join; the look frames hold only the look. (#316) The badge on its back too: the
@@ -845,6 +847,62 @@ const RUNS = {
     const b6 = await keyed3(B), a6 = await keyed3(A);
     ok("paired with the host's copy, then the host's copy is swept and its chunk brings the robot out again (a new nid): the joiner's page still shows that robot once, its beaten one, and the host keeps its new one",
       told6 && b6.length === 1 && b6[0].id === j3.id && b6[0].own && b6[0].state === 'down' && a6.length === 1 && a6[0].id === n6.id && a6[0].own, { n6, told6, b6, a6 });
+    // #308 (r3 finding 1, Dad's decision on M: (b)): while apart both pages bring out two chargers under one key, and the joiner
+    // beats one of its own. On the rejoin that one pairs with one host charger (its twin, not drawn here) and the other host
+    // charger is drawn. Then the beaten one reboots (glitched, kept no more) and the drawn host charger leaves the joiner's
+    // reach for a while and comes back, so the host tells of it again ('new'). The keyed rule doesn't take the rebooted one:
+    // it still has its twin, so each page keeps its own copy of that robot, and the joiner sees 2 chargers for the host's 2
+    // (before: the rebooted one went, its twin was never told of again, and the joiner saw 1). When the twin goes (swept, a
+    // new one brought out under the key), the rebooted one goes with it and the new one is drawn: 2 for 2 again
+    await A.js(QUIET + 'return 1;'); await B.js(QUIET + 'return 1;'); await run(1500); await A.js(QUIET + 'return 1;'); await B.js(QUIET + 'return 1;');
+    B.drop(); await run(600);
+    const key7 = await A.js(`const ch = [...W.chunks.values()].find((c) => !c.ring && ![${JSON.stringify(hk.key)}, ${JSON.stringify(ck.key)}, ${JSON.stringify(two.key)}, ${JSON.stringify(key3)}].includes(c.key + ':r') && !W.live.has(c.key + ':r') && !W.gone.has(c.key + ':r')); return ch ? ch.key + ':r' : null;`);
+    if (!key7) throw new Error('no free chunk key for the reboot check (#308)');
+    const at7 = await A.js(`const p = m0().pos; return { x: p.x - 30, z: p.z + 30 };`);
+    const bring2 = (C) => C.js(`const L = [R.spawn('charger', ${at7.x}, ${at7.z}), R.spawn('charger', ${at7.x} + 6, ${at7.z})].map((o) => o && G.robots.find((q) => q.id === o.id));
+      if (L.some((r) => !r)) return null; for (const r of L) { r.wkey = '${key7}'; r.home = { x: ${at7.x}, z: ${at7.z} }; } W.live.set('${key7}', L); return L.map((r) => r.id);`);
+    const h7 = await bring2(A), j7 = await bring2(B);
+    if (!h7 || !j7) throw new Error('a page did not bring out the two chargers (#308): ' + JSON.stringify({ h7, j7 }));
+    await B.js(`R.damage(${j7[0]}, 1e7, 'gun'); const r = G.robots.find((q) => q.id === ${j7[0]}); r.downT = 300; return 1;`);
+    await B.js(`T.join(${JSON.stringify(code)}); return 1;`); const back7 = !!(await run(8000, together));
+    const keyed7 = (C) => C.js(`return G.robots.filter((q) => q.wkey === '${key7}').map((q) => ({ id: q.id, own: !q.net, nid: q.nid, state: q.state, twin: q.twTwin || null }));`);
+    const h7n = h7.map((id) => '0:' + id);
+    // paired: the joiner's beaten one has a twin (one of the host's two), and the other host charger is drawn here
+    const paired7 = (b) => { const j = b.find((q) => q.id === j7[0]); return b.length === 2 && j?.own && j.state === 'down' && h7n.includes(j.twin) && b.some((q) => !q.own && q.nid !== j.twin && h7n.includes(q.nid)); };
+    await run(8000, async () => paired7(await keyed7(B))); await run(1000);
+    const b7 = await keyed7(B), twin7 = b7.find((q) => q.id === j7[0])?.twin, other7 = h7n.find((n) => n !== twin7);
+    // the beaten one reboots, as one does when nobody fixes it
+    await B.js(`const r = G.robots.find((q) => q.id === ${j7[0]}); if (r) r.downT = 0.2; return 1;`);
+    const up7 = !!(await run(6000, async () => B.js(`const r = G.robots.find((q) => q.id === ${j7[0]}); return !!r && r.state === 'glitched';`)));
+    const kept7 = await B.js(`const r = G.robots.find((q) => q.id === ${j7[0]}); return r ? T.keeps(r) : null;`);
+    // the drawn host charger out of the joiner's reach (its puppet lapses there), then back: the host tells of it again
+    const far7 = await A.js(`const r = G.robots.find((q) => q.nid === '${other7}' && !q.net), p = T.peer.m.pos; if (!r) return null; const at = [r.pos.x, r.pos.z];
+      r.pos.x = p.x + 320; r.pos.z = p.z; r.home = { x: r.pos.x, z: r.pos.z }; return at;`);
+    const pup7 = b7.find((q) => q.nid === other7)?.id;
+    let lapsed7 = !!(await run(5000, async () => !(await keyed7(B)).some((q) => q.nid === other7 && q.id === pup7)));
+    const f7 = Wire.frames.length;
+    await A.js(`const r = G.robots.find((q) => q.nid === '${other7}' && !q.net); if (r && ${JSON.stringify(far7)}) { r.pos.x = ${far7?.[0] ?? 0}; r.pos.z = ${far7?.[1] ?? 0}; r.home = { x: ${at7.x}, z: ${at7.z} }; } return 1;`);
+    const told7 = !!(await run(8000, async () => Wire.frames.slice(f7).some((f) => f.includes('"e":"new"') && f.includes(`"n":"${other7}"`))));
+    await run(6000);   // (and a while after: the bug left the twin shown nowhere for good)
+    const b7r = await keyed7(B), a7r = await keyed7(A);
+    lapsed7 ||= b7r.some((q) => q.nid === other7 && q.id !== pup7);   // (its puppet made anew: it lapsed between two looks)
+    ok("two chargers both pages brought out, the joiner's beaten one paired, then it reboots and the host's other charger is told of again: the rebooted one stays (it still has its twin), and the joiner sees 2 chargers for the host's 2, the twin never drawn",
+      back7 && paired7(b7) && up7 && kept7 === false && !!far7 && lapsed7 && told7 && b7r.length === 2 && b7r.some((q) => q.id === j7[0] && q.own && q.state === 'glitched' && q.twin === twin7)
+        && b7r.some((q) => !q.own && q.nid === other7) && !b7r.some((q) => q.nid === twin7) && a7r.length === 2 && a7r.every((q) => q.own),
+      { h7, j7, back7, b7, twin7, other7, pup7, up7, kept7, far7, lapsed7, told7, b7r, a7r });
+    // then the twin goes (as the sweep takes it) and the chunk brings a charger out again under a new nid: the pair is let go, so
+    // the rebooted one (kept no more) goes, and the new one is drawn here
+    const n7 = await A.js(`const o = G.robots.find((q) => q.nid === '${twin7}' && !q.net); if (!o) return null; T.unlist(o); G.robots.includes(o) && T.away(o);
+      const s = R.spawn('charger', ${at7.x}, ${at7.z}), r = s && G.robots.find((q) => q.id === s.id); if (!r) return null; r.wkey = '${key7}'; r.home = { x: ${at7.x}, z: ${at7.z} };
+      const L = W.live.get('${key7}'); if (L) L.push(r); else W.live.set('${key7}', [r]); return { id: r.id, nid: T.nid(r) };`);
+    if (!n7) throw new Error("the host's page didn't take the twin and bring out a new charger (#308): " + JSON.stringify({ twin7 }));
+    const f8b = Wire.frames.length;
+    const told8b = !!(await run(8000, async () => Wire.frames.slice(f8b).some((f) => f.includes('"e":"new"') && f.includes(`"n":"${n7.nid}"`))));
+    await run(2000);
+    const b7s = await keyed7(B), a7s = await keyed7(A);
+    ok("and when its twin goes (swept, a new charger brought out under the key), the rebooted one goes with it: the joiner draws the host's 2, once each",
+      told8b && b7s.length === 2 && b7s.every((q) => !q.own) && b7s.some((q) => q.nid === other7) && b7s.some((q) => q.nid === n7.nid) && !b7s.some((q) => q.id === j7[0]) && a7s.length === 2 && a7s.every((q) => q.own),
+      { n7, told8b, b7s, a7s });
   },
   async looks(ok) {
     // #311: one reader for both pages and both builds (main's too): what the model shows
