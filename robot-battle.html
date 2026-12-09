@@ -12487,8 +12487,12 @@ function allyAI(r, dt) {
   // #262: with the leader in a tower, only from in there or from in front of its door (not from behind its wall)
   const inLead = !lt || mt === lt || World.doorLined(r.pos.x, r.pos.z, lt, r.spec.radius);
   const atRing = pulled && !deep && inLead && Math.hypot(tx - lead.pos.x, tz - lead.pos.z) < ring && Math.hypot(lead.pos.x - r.pos.x, lead.pos.z - r.pos.z) < ring + 1;
+  // #317: a slot pulled in off a tower's wall, its leader and itself outside every tower: within 3 m of it, it's in its slot.
+  // By the wall, a Ninja came within 2-3 m of it and missed the 1.5 m ring; round's corner then sent it off 8-11 m and
+  // back, round and round, settling only after 30-40 s or never (the slot is a stand-in by the wall already)
+  const near = pulled && !lt && !mt && dist < 3;
   let err;
-  if (dist < 1.5 || atRing) { inp.throttle = 0; err = wrapAngle(h - r.legHeading); r.ai.mode = 'idle'; }   // in its slot: face the way the leader faces
+  if (dist < 1.5 || atRing || near) { inp.throttle = 0; err = wrapAngle(h - r.legHeading); r.ai.mode = 'idle'; }   // in its slot: face the way the leader faces
   else {
     // walk round the leader and the other squadmates, not through them
     const bodies = [{ x: lead.pos.x, z: lead.pos.z, r: MECH.radius + 1.5 }, ...Game.squad.filter((q) => q !== r).map((q) => ({ x: q.pos.x, z: q.pos.z, r: q.spec.radius + 0.5 }))];

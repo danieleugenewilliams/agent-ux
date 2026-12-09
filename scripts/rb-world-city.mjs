@@ -120,7 +120,9 @@
 //              slot 1; the same squad), stopping 2, 4 and 8 m from where it turned: once player 1 has walked 1.5 m since
 //              turning, no mate is held more than 6 m off its slot, and at each stop more than 1.5 m from where it turned
 //              none rocks (no throttle flip in the stop's last 7 s) and every mate is idle (in its slot or settled) within
-//              10 s and stays so to the end of the stop.
+//              10 s and stays so to the end of the stop. #317: the same at a 20 m tower 4 m across and a 16 m one 2 m
+//              across from the door's line, player 1 turning at the door, with 45 s stops; and at a 16 m one 4 m across,
+//              player 1 turning 3 and 6 m out.
 //   touch  - at 844 x 390 with touch: a world run, player 1 inside a tower: at most 4 touch buttons, no sideways scroll.
 //
 // Usage:
@@ -1819,12 +1821,19 @@ async function runLogic(C) {
   // player 1 walked at player 1 at the 2 m stop, backed off at the ring and came on again for good (13 throttle flips, 6
   // late), 14 m off its slot, alone and in the squad; and every stop more than 1.5 m from where player 1 turned is
   // rock-checked (only the 8 and 11 m stops were, so no row looked at the 4 m stop with player 1 4 m on)
+  // #317: the cases' 9th, how long each stop is (15 s if left out; the late flips are the last 7 s). Player 1 at a 20 m
+  // tower's door and 4 m across, and at a 16 m one and 2 m across, stopping 8 m out: the Ninja's slot, pulled in off the
+  // wall, was 2-3 m from it as it came by, and it went round and round it (round's corner taking it off 8-11 m and back),
+  // idle only after 30-40 s or never in a 90 s stop; 45 s stops, so one that goes idle and then off again shows. And a
+  // 16 m tower 4 m across, player 1 turning 3 and 6 m out: going round player 1 without turning straight for the circle
+  // when its way is well off its nose (or bent in at player 1), the Ninja and the Charger took 11-12 s to settle
   {
     const CASES = [[12, 'N', 3, 1, 1, 15], [12, 'N', 3, 0, 0, 15], [12, 'NCB', 3, 0, 0, 15], [12, 'NCB', 0, 0, 0, 3], [20, 'NCB', 0, 0, 0, 15], [20, 'NCB', 3, 0, 0, 15],
       [12, 'C', 3, 0, 1, 15, 4, [5, 7, 11]], [12, 'NCB', 3, 0, 0, 15, 4, [5, 7, 11]],
       [12, 'NCB', 0, 0, 0, 15, -4, [2, 4, 8]], [12, 'NCB', 0, 0, 0, 15, 4, [2, 4, 8]], [16, 'NCB', 3, 0, 0, 15, -6, [5, 7, 11]], [12, 'NCB', 3, 0, 0, 15, -4, [5, 7, 11]], [20, 'NCB', 0, 0, 0, 15, 2, [2, 4, 8]],
-      [16, 'NCB', 6, 0, 0, 15, -2, [8, 10, 14]], [20, 'NCB', 6, 0, 0, 15, -6, [8, 10, 14]]];
-    for (const [W0, set, gap, ti, slot, st, A = 0, STOPS = [4, 8, 11]] of CASES) {
+      [16, 'NCB', 6, 0, 0, 15, -2, [8, 10, 14]], [20, 'NCB', 6, 0, 0, 15, -6, [8, 10, 14]],
+      [20, 'NCB', 0, 0, 0, 15, 4, [2, 4, 8], 45], [16, 'NCB', 0, 0, 0, 15, 2, [2, 4, 8], 45], [16, 'NCB', 3, 0, 0, 15, 4, [5, 7, 11]], [16, 'NCB', 6, 0, 0, 15, 4, [8, 10, 14]]];
+    for (const [W0, set, gap, ti, slot, st, A = 0, STOPS = [4, 8, 11], LEN = 15] of CASES) {
       const def = { N: [['ninja', slot]], C: [['charger', slot]], NCB: [['ninja', 0], ['charger', 1], ['bouncer', 2]] }[set];
       await C.ev(`localStorage.clear()`); await C.open(1280, 800, false);
       await C.ev(String.raw`(() => { ${H} R.player('tester'); R.world(true); R.start(0); R.manual(true); R.step(2); return true; })()`);
@@ -1865,8 +1874,8 @@ async function runLogic(C) {
           for (const to of ${JSON.stringify(STOPS)}) {
             if (h + to > b) { const v = 5.5 / 60; while (b < h + to) { b = Math.min(h + to, b + v); p = at(${A}, b); pose(p.x, p.z, nx, nz); tick(); look(b); } }
             const S = qs.map(() => ({ flips: 0, late: 0, last: 0, idle: null }));
-            for (let k = 0; k < 60 * 15; k++) { tick(); look(b);
-              for (const [i, q] of qs.entries()) { const s = S[i], th = q.input.throttle, sg = th > 0.05 ? 1 : th < -0.05 ? -1 : 0; if (sg && s.last && sg !== s.last) { s.flips++; if (k >= 60 * 8) s.late++; } if (sg) s.last = sg;
+            for (let k = 0; k < 60 * ${LEN}; k++) { tick(); look(b);
+              for (const [i, q] of qs.entries()) { const s = S[i], th = q.input.throttle, sg = th > 0.05 ? 1 : th < -0.05 ? -1 : 0; if (sg && s.last && sg !== s.last) { s.flips++; if (k >= 60 * (${LEN} - 7)) s.late++; } if (sg) s.last = sg;
                 if (q.ai.mode !== 'idle') s.idle = null; else if (s.idle == null) s.idle = k / 60; } }
             stops.push({ to, mates: qs.map((q, i) => ({ type: q.type, held: !!q.ai.hold, mode: q.ai.mode, off: +off(q).toFixed(1), flips: S[i].flips, late: S[i].late, settled: S[i].idle == null ? null : +S[i].idle.toFixed(1) })) });
           }
@@ -1875,7 +1884,7 @@ async function runLogic(C) {
       const far = (r.worst || []).filter((w) => w.off > 6), rock = (r.stops || []).filter((x) => x.to - gap > 1.5).flatMap((x) => x.mates.filter((q) => q.late > 0).map((q) => q.type + ' at ' + x.to + ' m (' + q.late + ' late flips)'));
       const rocked = STOPS.filter((to) => to - gap > 1.5);
       const slow = (r.stops || []).filter((x) => x.to - gap > 1.5).flatMap((x) => x.mates.filter((q) => q.settled == null || q.settled > 10).map((q) => q.type + ' at ' + x.to + ' m (' + (q.settled == null ? q.mode + ' at the end, ' + q.off + ' m off' : 'idle from ' + q.settled + ' s') + ')'));
-      ok(`#304: ${{ N: 'a lone Ninja in slot ' + slot, C: 'a lone Charger in slot ' + slot }[set] || 'a Ninja, Charger and Bouncer'}, player 1 ${gap} m out from a ${W0} m tower's door${A ? ' and ' + A + ' m across from its line' : ''} facing it (${st} s), then turning round and walking out (stops ${STOPS.join(', ')} m out, 15 s each): once player 1 has walked 1.5 m since turning, no mate is held more than 6 m off its slot (${far.map((w) => w.type + ' ' + w.off + ' m at ' + w.at + ' m out').join('; ') || 'none'}), none rocks at the ${rocked.join(', ')} m stop${rocked.length > 1 ? 's' : ''} (${rock.join('; ') || 'none'}), and at each of them every mate is idle (in its slot or settled) within 10 s and stays so to the end of the stop (${slow.join('; ') || 'all'}); at the ${STOPS[1]} m stop: ${(r.stops?.[1]?.mates || []).map((q) => q.type + ' ' + q.off + ' m off' + (q.held ? ', held' : '') + ', ' + q.flips + ' flips').join('; ')}`,
+      ok(`#304: ${{ N: 'a lone Ninja in slot ' + slot, C: 'a lone Charger in slot ' + slot }[set] || 'a Ninja, Charger and Bouncer'}, player 1 ${gap} m out from a ${W0} m tower's door${A ? ' and ' + A + ' m across from its line' : ''} facing it (${st} s), then turning round and walking out (stops ${STOPS.join(', ')} m out, ${LEN} s each): once player 1 has walked 1.5 m since turning, no mate is held more than 6 m off its slot (${far.map((w) => w.type + ' ' + w.off + ' m at ' + w.at + ' m out').join('; ') || 'none'}), none rocks at the ${rocked.join(', ')} m stop${rocked.length > 1 ? 's' : ''} (${rock.join('; ') || 'none'}), and at each of them every mate is idle (in its slot or settled) within 10 s and stays so to the end of the stop (${slow.join('; ') || 'all'}); at the ${STOPS[1]} m stop: ${(r.stops?.[1]?.mates || []).map((q) => q.type + ' ' + q.off + ' m off' + (q.held ? ', held' : '') + ', ' + q.flips + ' flips').join('; ')}`,
         !r.none && !r.notMate && !r.lost && r.worst?.length === def.length && r.stops?.length === 3 && !far.length && !rock.length && !slow.length, { none: r.none, notMate: r.notMate, key: r.key, worst: r.worst, stops: r.stops });
     }
   }
