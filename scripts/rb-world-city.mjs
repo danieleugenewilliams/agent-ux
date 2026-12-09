@@ -122,7 +122,8 @@
 //              none rocks (no throttle flip in the stop's last 7 s) and every mate is idle (in its slot or settled) within
 //              10 s and stays so to the end of the stop. #317: the same at a 20 m tower 4 m across and a 16 m one 2 m
 //              across from the door's line, player 1 turning at the door, with 45 s stops; and at a 16 m one 4 m across,
-//              player 1 turning 3 and 6 m out.
+//              player 1 turning 3 and 6 m out. PR #334's review: 4.5 m out and 3 m across from a 12 m one (15 and 45 s
+//              stops) and 1 m across from a 20 m one, stopping 6.5, 8.5 and 12.5 m out.
 //   touch  - at 844 x 390 with touch: a world run, player 1 inside a tower: at most 4 touch buttons, no sideways scroll.
 //
 // Usage:
@@ -1826,13 +1827,17 @@ async function runLogic(C) {
   // wall, was 2-3 m from it as it came by, and it went round and round it (round's corner taking it off 8-11 m and back),
   // idle only after 30-40 s or never in a 90 s stop; 45 s stops, so one that goes idle and then off again shows. And a
   // 16 m tower 4 m across, player 1 turning 3 and 6 m out: going round player 1 without turning straight for the circle
-  // when its way is well off its nose (or bent in at player 1), the Ninja and the Charger took 11-12 s to settle
+  // when its way is well off its nose (or bent in at player 1), the Ninja and the Charger took 11-12 s to settle.
+  // PR #334's review: player 1 4.5 m out, 3 m across from a 12 m tower (15 and 45 s stops) and 1 m across from a 20 m one,
+  // stopping 6.5, 8.5 and 12.5 m out: stopping 3 m short of its pulled slot with no tower in its way, the Ninja stood in the
+  // way of the others, and the Charger went round them by the doorway, idle only from 14-18 s (the Bouncer 10-13 s)
   {
     const CASES = [[12, 'N', 3, 1, 1, 15], [12, 'N', 3, 0, 0, 15], [12, 'NCB', 3, 0, 0, 15], [12, 'NCB', 0, 0, 0, 3], [20, 'NCB', 0, 0, 0, 15], [20, 'NCB', 3, 0, 0, 15],
       [12, 'C', 3, 0, 1, 15, 4, [5, 7, 11]], [12, 'NCB', 3, 0, 0, 15, 4, [5, 7, 11]],
       [12, 'NCB', 0, 0, 0, 15, -4, [2, 4, 8]], [12, 'NCB', 0, 0, 0, 15, 4, [2, 4, 8]], [16, 'NCB', 3, 0, 0, 15, -6, [5, 7, 11]], [12, 'NCB', 3, 0, 0, 15, -4, [5, 7, 11]], [20, 'NCB', 0, 0, 0, 15, 2, [2, 4, 8]],
       [16, 'NCB', 6, 0, 0, 15, -2, [8, 10, 14]], [20, 'NCB', 6, 0, 0, 15, -6, [8, 10, 14]],
-      [20, 'NCB', 0, 0, 0, 15, 4, [2, 4, 8], 45], [16, 'NCB', 0, 0, 0, 15, 2, [2, 4, 8], 45], [16, 'NCB', 3, 0, 0, 15, 4, [5, 7, 11]], [16, 'NCB', 6, 0, 0, 15, 4, [8, 10, 14]]];
+      [20, 'NCB', 0, 0, 0, 15, 4, [2, 4, 8], 45], [16, 'NCB', 0, 0, 0, 15, 2, [2, 4, 8], 45], [16, 'NCB', 3, 0, 0, 15, 4, [5, 7, 11]], [16, 'NCB', 6, 0, 0, 15, 4, [8, 10, 14]],
+      [12, 'NCB', 4.5, 0, 0, 15, 3, [6.5, 8.5, 12.5]], [12, 'NCB', 4.5, 0, 0, 15, 3, [6.5, 8.5, 12.5], 45], [20, 'NCB', 4.5, 0, 0, 15, 1, [6.5, 8.5, 12.5]]];
     for (const [W0, set, gap, ti, slot, st, A = 0, STOPS = [4, 8, 11], LEN = 15] of CASES) {
       const def = { N: [['ninja', slot]], C: [['charger', slot]], NCB: [['ninja', 0], ['charger', 1], ['bouncer', 2]] }[set];
       await C.ev(`localStorage.clear()`); await C.open(1280, 800, false);

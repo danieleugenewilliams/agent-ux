@@ -12490,7 +12490,9 @@ function allyAI(r, dt) {
   // #317: a slot pulled in off a tower's wall, its leader and itself outside every tower: within 3 m of it, it's in its slot.
   // By the wall, a Ninja came within 2-3 m of it and missed the 1.5 m ring; round's corner then sent it off 8-11 m and
   // back, round and round, settling only after 30-40 s or never (the slot is a stand-in by the wall already)
-  const near = pulled && !lt && !mt && dist < 3;
+  // Only with the tower in its way there (World.round has a corner for it): stopped 3 m short with the way clear, the first
+  // mate stood in the others' way, and a Charger went round them by the doorway for 17 s (PR #334's review)
+  const near = pulled && !lt && !mt && dist < 3 && !!World.round(r, { pos: { x: tx, z: tz } });
   let err;
   if (dist < 1.5 || atRing || near) { inp.throttle = 0; err = wrapAngle(h - r.legHeading); r.ai.mode = 'idle'; }   // in its slot: face the way the leader faces
   else {
