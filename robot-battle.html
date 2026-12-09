@@ -18327,7 +18327,7 @@ const Two = {
       // the glitched ones are this page's, so the rest of its group still glitched here is kept (sweep's "what's left doesn't
       // come back whole"). A ring's champion needs nothing: its ring is won here too once it went down (ringTick)
       for (const k of downKeys) World.gone.add(k);
-      for (const r of Game.robots) r.nid = null;
+      for (const r of Game.robots) r.nid = r.twTwin = null, r.twHeld = r.twGave = false;   // (#308)
       for (const k of Kits.list) k.nid = null;
       for (const r of this.mates.values()) freeModel(r.model);
       this.mates.clear();
@@ -18501,6 +18501,9 @@ const Two = {
     if (Array.isArray(r.parts)) s.ps = r.parts;
     if (r.state === 'down') { s.hr = Object.fromEntries(Object.entries(r.harm).map(([a, b]) => [a, r2(b)])); s.by = r.beatenBy; s.lh = r.lastHitBy ?? null; }
     if (r.clone) s.cl = { of: 0, fired: 0 };
+    // #308: the host's robots under this one's chunk key, each [nid, mark], so the joiner's page can tell which of them the
+    // host still has (a robot paired with one it no longer has can pair again: Two.puppet)
+    if (Net.you === 0 && r.wkey && !r.ring) s.kl = Game.robots.filter((q) => q.wkey === r.wkey && !q.net).slice(0, 8).map((q) => [this.nid(q), this.from(q)]);
     return s;
   },
   say(o) { if (this.peer) this.peer.q.push(o); },
@@ -18588,11 +18591,18 @@ const Two = {
       let r = P.robots.get(o.n);
       if (!r) r = this.puppet(o, P); else this.fill(r, o);
       if (r) this.adopt(r, P);
-      if (!r) return;
+      if (!r) { this.say({ e: 'back', n: o.n }); return; }   // #308: this page won't have it (it keeps its own of it): it goes back
       const h = Game.humans[0], W = this.wants.get(o.n); this.wants.delete(o.n);
       if (W && !this.isStopped()) chooseFor(h, r, W.choice, W.name, W.picks);
     },
     no(o) { if (this.wants.delete(o.n) && o.y === 1) this.toast('Your friend is fixing that one'); },
+    // #308: a robot this page handed over (give) that the friend's page said no to: it's this page's own again, and isn't
+    // handed over again this time together (a pause or the sweep would only send it back and forth)
+    back(o, P) {
+      const r = twId(o.n) && P.robots.get(o.n); if (!r || !r.net || !r.twGave) return;
+      const { board, wires, faults } = r; this.adopt(r, P); r.twHeld = true;
+      if (r.state === 'down' && wires) Object.assign(r, { board, wires, faults });   // (its board as it was: adopt deals a new one)
+    },
     // #298: the host's page has this robot already (a copy a drop left there): this page's goes, unless it's one it keeps
     dup(o) {
       if (Net.you !== 1) return;
@@ -18663,11 +18673,30 @@ const Two = {
     if (r) { this.fill(r, o); return r; }
     if (typeof o.y !== 'string' || !Object.hasOwn(ROBOT_TYPES, o.y) || !P.m) return null;
     if (P.robots.size >= 64 || this.mine(o.n)) return null;
-    // both pages have this chunk's robots: the host's stay
+    // both pages have this chunk's robots: the host's stay. #308 (Dad's L): robot by robot. The joiner's untouched ones go for
+    // the host's, but one this page keeps (beaten, being fixed, a squadmate: Two.keeps, as #298's copies below) stays, and the
+    // host's copy of that robot isn't drawn here, so none shows twice. A copy a drop left (the host's mark) is #298's, below;
+    // one this page brought out on its own pairs with one host robot of its type under that key, and keeps that pair (twTwin:
+    // the host tells of a robot again each time it comes back in reach)
     if (twKey(o.k)) {
       const own = Game.robots.filter((q) => q.wkey === o.k && !q.net && q.state !== 'ally' && !Game.squad.includes(q)), pre = o.n[0];
       if (pre === '1' && own.some((q) => this.nid(q)[0] === '0')) return null;
-      if (pre === '0') for (const q of own) if (this.nid(q)[0] === '1') { this.unlist(q); this.away(q); }
+      if (pre === '0') {
+        // what the host has under this key (kl, each [nid, mark]; a page without it: as if it has them all). A pair whose host
+        // robot is gone (swept, its chunk gone, brought out again under a new nid) is let go, so this page's robot can pair again;
+        // and a copy a drop left whose host original is gone (replaced while apart) can pair too: else it showed twice
+        const kl = Array.isArray(o.kl) ? o.kl.slice(0, 8).filter((e) => Array.isArray(e) && twId(e[0])) : null;
+        const has = (n) => !kl || kl.some((e) => e[0] === n), hasMark = (u) => !kl || kl.some((e) => e[1] === u);
+        for (const q of Game.robots) if (q.twTwin && !q.net && q.wkey === o.k && q.twTwin !== o.n && !has(q.twTwin)) q.twTwin = null;
+        // the joiner's untouched ones go for the host's. One still paired (twTwin) stays though it isn't kept any more (beaten,
+        // it rebooted): its host robot isn't drawn here, so taking it would leave that robot shown nowhere on this page. It goes
+        // only when its pair goes (just above), and till then each page keeps its own copy of that robot (Dad's decision on M, #308)
+        for (const q of own) if (this.nid(q)[0] === '1' && !this.keeps(q) && !q.twTwin) { this.unlist(q); this.away(q); }
+        const mineOnly = (q) => !q.twFrom || q.twFrom.startsWith(this.tag + '.') || !hasMark(q.twFrom);
+        const twin = Game.robots.find((q) => q.twTwin === o.n && !q.net) || Game.robots.find((q) => !q.net && !q.twTwin && q.wkey === o.k && q.type === o.y
+          && this.keeps(q) && mineOnly(q) && this.nid(q)[0] === '1');
+        if (twin) { twin.twTwin = o.n; return null; }
+      }
     }
     // #298: this page has its own copy of the robot already (one a drop left, by its mark): the host's stays, as for a chunk's
     // robots above. The host's page says no to the joiner's ('dup', so the joiner's copy goes); the joiner's page lets its
@@ -18675,7 +18704,9 @@ const Two = {
     if (twFrom(o.u)) {
       const q = Game.robots.find((c) => !c.net && c.twFrom === o.u);
       if (q && Net.you === 0) { this.say({ e: 'dup', n: o.n }); return null; }
-      if (q) { if (this.keeps(q)) return null; this.unlist(q); this.away(q); }
+      // (#308: a kept one is paired with the host's copy, so it isn't paired with another host robot as well; one paired with
+      // another already leaves this one drawn, so no host robot is hidden twice)
+      if (q && !this.keeps(q)) { this.unlist(q); this.away(q); } else if (q && (!q.twTwin || q.twTwin === o.n)) { q.twTwin = o.n; return null; }
     }
     const p = Array.isArray(o.p) ? o.p : [], x = twN(p[0]), z = twN(p[2]);
     r = o.y === 'clone' ? spawnClone({ mech: P.m, idx: 0 }, x, z) : spawnRobot(o.y, x, z); if (!r) return null;
@@ -18789,7 +18820,7 @@ const Two = {
     const P = this.peer; if (!P || r.net) return;
     if (r.repairBy) cancelRepair(r.repairBy);
     this.say({ e: 'give', ...this.stat(r) });
-    this.unlist(r); P.known.delete(r.nid);
+    this.unlist(r); P.known.delete(r.nid); r.twGave = true;
     r.net = { snaps: [], seen: (P.clock || 0) + 2500 }; P.robots.set(r.nid, r);
     this.take(r, this.pose(r), performance.now()); r.net.seen = (P.clock || 0) + 2500;
   },
@@ -18799,14 +18830,14 @@ const Two = {
   keeps(r) { return r.state !== 'glitched' || !!r.repairBy || this.fixingHere(r) || Game.squad.includes(r); },
   giveNear() {
     const P = this.peer; if (!P?.m || P.paused) return;
-    for (const r of [...Game.robots]) if (!r.net && r.state !== 'ally' && !Game.squad.includes(r) && !this.fixingHere(r) && flatDist(r, P.m) < TWO.reach) this.give(r);
+    for (const r of [...Game.robots]) if (!r.net && !r.twHeld && r.state !== 'ally' && !Game.squad.includes(r) && !this.fixingHere(r) && flatDist(r, P.m) < TWO.reach) this.give(r);
   },
   // World's sweep or a ring's chunk going: r is far from here, but not from the friend: theirs (true)
-  hand(r) { const P = this.peer; if (!P?.m || r.net || this.fixingHere(r) || P.paused || flatDist(r, P.m) > TWO.reach) return false; this.give(r); return true; },
+  hand(r) { const P = this.peer; if (!P?.m || r.net || r.twHeld || this.fixingHere(r) || P.paused || flatDist(r, P.m) > TWO.reach) return false; this.give(r); return true; },
   // a puppet is this page's own from now on
   adopt(r, P, parting = false) {
     if (!r.net) return;
-    P.robots.delete(r.nid); r.net = null; r.repairBy = null; r.crewNid = null;
+    P.robots.delete(r.nid); r.net = null; r.repairBy = null; r.crewNid = null; r.twGave = false;
     if (parting && r.wkey && World.gone.has(r.wkey) && !r.ring && !World.live.has(r.wkey) && r.state === 'glitched') { this.away(r); return; }
     r.air = null; r.mv = null; r.dash = null; r.under = false; r.charge = null; r.ai.aimT = 0; r.ai.aimAt = null; r.push.set(0, 0, 0);
     r.ai.think = 0; r.ai.alert = 0; r.ai.t = 0.6; r.ai.mode = r.state === 'down' ? 'off' : 'recover';
