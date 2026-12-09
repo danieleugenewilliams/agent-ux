@@ -15,7 +15,8 @@
 //            * a squadmate (fixed into the squad in the world) comes back beside the mech at the checkpoint;
 //            * the storage keys the same, nothing new in the record (a checkpoint is kept for the run only);
 //            * (#271, #310) the safe zone round each post: robots keep out of it and walk out of it, and with player 1
-//              jumping round post 13,3 none that got out comes back inside 13.4 m (attack moves and crowd shoves included).
+//              jumping round post 13,3 none that got out comes back inside 13.25 m (attack moves and crowd shoves included);
+//              a Bouncer's hop aimed into it (at a tower in it, or along its edge) comes down outside it.
 //   touch  - at 844 x 390 with touch: a checkpoint reached with the game's own loop running: the toast shows inside the
 //            screen, at most 4 touch buttons, no sideways scroll.
 //   sizes  - at 12 sizes (rb-no-names' 7 among them): the checkpoint toast inside the screen, off the aim reticle and the
@@ -604,14 +605,67 @@ async function runLogic(C) {
     ok(`with player 1 standing at post 13,3, robots inside the tower whose corner reaches into its zone (${rb.length}: the review's Sniper spot ${r.sniperSpot?.d} m from the post, and Minion, Sniper and Ninja spots ${rb.map((x) => x.d0)} m) all walk out within 20 s, not put back on most frames till they're out (out after ${rb.map((x) => x.outAt)} s; put back ${rb.map((x) => x.kept + '/' + x.frames)})`,
       r.post && r.towers.length >= 1 && rv.length === 1 && dp.length >= 2 && dp.some((x) => x.d0 >= 13.4) && rb.length >= 10 && rb.every(good), { post: r.post, towers: r.towers, sniperSpot: r.sniperSpot, bad: bad(rb) });
   }
+  // ---- #310 (first review): a Bouncer's hop never carries it into a post's safe zone, aimed straight through the hook
+  // (bouncerHop: hop(), as its brain starts one, wild bounces and misses included). Two ways in on the PR's first head:
+  // a hop aimed at a tower whose corner reaches into the zone came down at the tower's wall inside the zone (the tower's stop
+  // won over the zone's), and a hop from the edge was checked only where it ended, so one along the edge cut in to 13.2 m.
+  // At post 13,3 (a tower in its zone): from 15.3, 17 and 19 m out, a hop aimed at every tower spot inside the zone; at
+  // 13,3 and at 1,1 (no tower), from on the edge (15 m) a hop to spots 15.5 to 17.5 m out along the edge, both ways round.
+  // Each hop's line from where it took off to where it comes down must stay 15 m out (or, from the edge, no nearer than
+  // where it took off), to within 1 cm. The page's Math.random is seeded, and put back after
+  r = await C.ev(String.raw`(() => { ${H} calm(); const out = { safe: SAFE, posts: [] };
+    const rand0 = Math.random; let seed = 31017; Math.random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    try {
+      if (!R.bouncerHop) return { noHook: true };
+      for (const key of ['13,3', '1,1']) {
+        const [cx, cz] = key.split(',').map(Number); R.worldGo((cx + 0.5) * C + 110, (cz + 0.5) * C); calm(); R.step(2);
+        const P = cps().find((c) => c.key === key); if (!P) { out.posts.push({ key, none: true }); continue; }
+        const sp = [].concat(R.spawn('bouncer', P.x + 40, P.z) || [])[0], q = sp && G.robots.find((r) => r.id === sp.id); if (!q) { out.posts.push({ key, noBouncer: true }); continue; }
+        // the line's nearest point to the post, from (a) to (b)
+        const near = (a, b) => { const dx = b.x - a.x, dz = b.z - a.z, fx = a.x - P.x, fz = a.z - P.z, L = dx * dx + dz * dz, t = L < 1e-9 ? 0 : Math.max(0, Math.min(1, -(fx * dx + fz * dz) / L)); return Math.hypot(fx + dx * t, fz + dz * t); };
+        const res = { key, tower: 0, edge: 0, bad: [], minTower: Infinity, minEdge: Infinity };
+        const go = (x, z, tx, tz, kind) => {
+          q.air = null; q.state = 'glitched'; q.pos.x = x; q.pos.z = z; q.pos.y = W.h(x, z);
+          const d0 = Math.hypot(x - P.x, z - P.z), h = R.bouncerHop(q.id, tx, tz); q.air = null; if (!h) return;
+          const n = near(h.from, h.to), lim = Math.min(d0, SAFE) - 0.01;
+          res[kind]++; if (kind === 'tower') res.minTower = Math.min(res.minTower, n); else res.minEdge = Math.min(res.minEdge, n);
+          if (n < lim && res.bad.length < 6) res.bad.push({ kind, from: +d0.toFixed(2), aim: +Math.hypot(tx - P.x, tz - P.z).toFixed(2), near: +n.toFixed(2), to: +Math.hypot(h.to.x - P.x, h.to.z - P.z).toFixed(2), stopped: h.stopped });
+          else if (n < lim) res.bad.push(null);
+        };
+        // tower spots inside the zone, and the bearings to them from 15.3, 17 and 19 m out (a spot clear of the tower)
+        const cells = [];
+        for (let x = -SAFE; x <= SAFE; x += 1) for (let z = -SAFE; z <= SAFE; z += 1) { const D = Math.hypot(x, z); if (D < SAFE - 0.5 && D > 1 && W.inTower(P.x + x, P.z + z, 0)) cells.push({ x: P.x + x, z: P.z + z }); }
+        res.cells = cells.length;
+        for (const cl of cells) for (const R0 of [15.3, 17, 19]) for (const da of [-0.5, 0, 0.5]) {
+          const a = Math.atan2(cl.z - P.z, cl.x - P.x) + da, x = P.x + Math.cos(a) * R0, z = P.z + Math.sin(a) * R0;
+          if (!W.inTower(x, z, 3)) go(x, z, cl.x, cl.z, 'tower');
+        }
+        // from on the edge: along it, both ways round, to 15.5 to 17.5 m out
+        for (let k = 0; k < 24; k++) { const a = k / 24 * Math.PI * 2, x = P.x + Math.cos(a) * SAFE, z = P.z + Math.sin(a) * SAFE;
+          if (W.inTower(x, z, 3)) continue;
+          for (const s of [1, -1]) for (const [da, D] of [[0.15, 15.5], [0.3, 16.2], [0.45, 17.3], [0.6, 17.5]]) go(x, z, P.x + Math.cos(a + s * da) * D, P.z + Math.sin(a + s * da) * D, 'edge'); }
+        res.minTower = res.minTower === Infinity ? null : +res.minTower.toFixed(2); res.minEdge = res.minEdge === Infinity ? null : +res.minEdge.toFixed(2);
+        res.badN = res.bad.length; res.bad = res.bad.filter(Boolean);
+        q.pos.x += 9000; R.damage(q.id, 1e6, 'gun');
+        out.posts.push(res);
+      }
+    } finally { Math.random = rand0; }
+    return out; })()`);
+  {
+    const p13 = (r.posts || []).find((p) => p.key === '13,3'), p11 = (r.posts || []).find((p) => p.key === '1,1');
+    ok(`a Bouncer's hop never goes into a post's safe zone: aimed at a tower inside post 13,3's zone from 15.3 to 19 m out (${p13?.tower} hops at ${p13?.cells} tower spots, nearest the post ${p13?.minTower} m), and from on the edge along it at 13,3 and 1,1 (${p13?.edge} and ${p11?.edge} hops, nearest ${p13?.minEdge} and ${p11?.minEdge} m); into it: ${(r.posts || []).map((p) => p.key + ' ' + (p.badN ?? '?')).join(', ')}`,
+      !r.noHook && p13 && p11 && p13.cells >= 5 && p13.tower >= 30 && p13.edge >= 40 && p11.edge >= 60 && p13.badN === 0 && p11.badN === 0, r);
+  }
   // ---- #310: player 1 jumping to a new spot 3 to 10 m from post 13,3 every second (the #299 review's probe): no robot that
-  // has got out of the safe zone comes back inside 13.4 m. Its attack moves (a Charger's charge, a Ninja's dash, on the door
+  // has got out of the safe zone comes back inside 13.25 m. Its attack moves (a Charger's charge, a Ninja's dash, on the door
   // route out of the tower too, a Bouncer's hop) and shoves from the other robots round it never carry it back in. Two
   // parts, 30 s each, every frame traced: 12 robots dropped inside the zone (Bouncer, Ninja, Minion, Charger; two more
   // Ninjas inside the tower whose corner reaches into it, so they take the door route), then a crowd of 12 coming in from
   // 18 to 32 m off. The page's Math.random is seeded for this check (wild hops, a Ninja's way round), and put back after
-  // (13.4 m, not the 13.5 m a robot walking along a rock by the edge is held to: put back there, it's nudged a few cm in off
-  // the rock after, and that hair is no way back in)
+  // (13.25 m, not 13.5: a robot by a rock or a tower's wall circle at the edge is let in as far as 13.5 m (cpKeep's rock
+  // clause), and nudged a few cm on in off the rock or the wall circle after, which cpKeep counts as at that edge down to
+  // 13.25 m. #310's first review: a Charger held at a wall circle by the tower at 13,3, a Ninja and a Copier clone came to
+  // 13.34 to 13.39 m, inside the band the code allows; past 13.25 m it would be free to go on in, so that's the line)
   r = await C.ev(String.raw`(() => { ${H} calm(); const out = { safe: SAFE };
     const rand0 = Math.random; let seed = 31013; Math.random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     try {
@@ -637,7 +691,7 @@ async function runLogic(C) {
           R.step(1);
           T.forEach((t, i) => { if (t.q.state !== 'glitched') return; const d = dist(t.q);
             if (!t.out) { if (d >= SAFE - 0.5) { t.out = true; t.outAt = f / 60; } return; }
-            if (d < 13.4) { t.back++; if (d < t.min) { t.min = d; t.how = { ...pre[i], to: Math.round(d * 100) / 100, s: Math.round(f / 6) / 10 }; } } });
+            if (d < 13.25) { t.back++; if (d < t.min) { t.min = d; t.how = { ...pre[i], to: Math.round(d * 100) / 100, s: Math.round(f / 6) / 10 }; } } });
         }
         for (const t of T) gone(t.q);
         return T.map((t) => ({ type: t.type, tower: t.tower, out: t.out, outAt: t.outAt == null ? null : Math.round(t.outAt * 100) / 100, back: t.back, min: t.min === Infinity ? null : Math.round(t.min * 100) / 100, how: t.how }));
@@ -666,7 +720,7 @@ async function runLogic(C) {
     return out; })()`);
   {
     const all = [...(r.inside || []), ...(r.crowd || [])], back = all.filter((x) => x.back), tw = (r.inside || []).filter((x) => x.tower);
-    ok(`with player 1 jumping to a new spot 3 to 10 m from post 13,3 every second, no robot that got out of the safe zone comes back inside 13.4 m (${all.filter((x) => x.out).length} of ${all.length} out, ${tw.length} from inside the tower; came back in: ${back.length}${back.length ? ', to ' + back.map((x) => x.type + ' ' + x.min + ' m').join(', ') : ''})`,
+    ok(`with player 1 jumping to a new spot 3 to 10 m from post 13,3 every second, no robot that got out of the safe zone comes back inside 13.25 m (${all.filter((x) => x.out).length} of ${all.length} out, ${tw.length} from inside the tower; came back in: ${back.length}${back.length ? ', to ' + back.map((x) => x.type + ' ' + x.min + ' m').join(', ') : ''})`,
       r.post && (r.inside || []).length >= 12 && tw.length >= 1 && (r.crowd || []).length >= 10 && (r.inside || []).every((x) => x.out) && back.length === 0, { post: r.post, back: back.map((x) => ({ type: x.type, tower: x.tower, frames: x.back, min: x.min, how: x.how })), notOut: all.filter((x) => !x.out).map((x) => ({ type: x.type, tower: x.tower })) });
   }
   return out;

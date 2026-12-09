@@ -10432,7 +10432,8 @@ function hop(r, target, plan) {
   // #236: never down inside a tower it isn't in: it stops at the wall, on the ground there (the chain ends)
   // (#271: nor into a checkpoint's safe zone: it comes down at its edge)
   // (#305: nor through a tower's wall circles on the way: it comes down short of the first one it would go into)
-  const st0 = Game.world && (World.hopStop(from.x, from.z, to.x, to.z, r.spec.radius) || World.cpHopStop(r, from.x, from.z, to.x, to.z));
+  // (#310: whichever of the tower and the zone it meets first: hopEnd)
+  const st0 = Game.world && World.hopEnd(r, from.x, from.z, to.x, to.z);
   const stop = Game.world && (World.hopWalls(from.x, from.z, st0 || to, r.spec.radius) || st0);
   if (stop) { to.x = stop.x; to.z = stop.z; to.y = landY(null, to); off = { x: 0, z: 0 }; target = { x: to.x, z: to.z }; plan = []; r.hopStops = (r.hopStops || 0) + 1; }
   const dist = Math.hypot(to.x - from.x, to.z - from.z);
@@ -10446,7 +10447,7 @@ function bouncerFly(r, dt) {
   const A = r.air; if (!A) return false;
   A.u += dt / A.dur;
   if (A.body?.type && Game.robots.includes(A.body)) {
-    const x = A.body.pos.x + A.off.x, z = A.body.pos.z + A.off.z, stop = Game.world && (World.hopStop(A.from.x, A.from.z, x, z, r.spec.radius) || World.cpHopStop(r, A.from.x, A.from.z, x, z) || World.hopWalls(A.from.x, A.from.z, { x, z }, r.spec.radius));
+    const x = A.body.pos.x + A.off.x, z = A.body.pos.z + A.off.z, stop = Game.world && (World.hopEnd(r, A.from.x, A.from.z, x, z) || World.hopWalls(A.from.x, A.from.z, { x, z }, r.spec.radius));
     // (#236: one it's following into a tower: it lets it go and comes down where it was heading, its way there clear)
     if (stop) { A.to.y = landY(null, A.to); A.body = null; A.plan = []; A.stopped = true; r.hopStops = (r.hopStops || 0) + 1; }
     else { A.to.x = x; A.to.z = z; A.to.y = landY(A.body, A.to); }
@@ -12773,6 +12774,10 @@ function separate(dt = 1 / 60) {
     if (!B.net && inw > 1e-6) {
       const s = Math.sign(side) || Math.sign((B.pos.x - t.x) * ux + (B.pos.z - t.z) * uz) || 1, k = side + s * inw;
       let gave = false; for (const f of [1, 0.5, 0.25]) if (giveWay(bodies, i, k * f, t)) { gave = true; break; }
+      // (#310's first review: nor nearer a post inside its safe zone, unless a mech or a squadmate pushed it, as for the
+      // push itself above: post 13,3's tower has its door face running in towards the post, and a Bouncer on that doorstep,
+      // pressed on by the crowd, gave way along it a few cm a tick, from the zone's edge in to 12.9 m)
+      if (gave && !byFriend.has(B)) World.cpKeep(B, was[i][0], was[i][1], true);
       // (#296's first review: pinned only touching one of this tower's wall circles. A robot that couldn't give way for
       // any other reason, mid-doorway with a neighbour against the mech, was pinned too; the mech sank into it, and then
       // #278's rule refused every neighbour's give-way, so six Bouncers across a 16 or 20 m doorstep locked solid)
@@ -13547,6 +13552,15 @@ const World = {
       const u = this.segHit(x0, z0, x1, z1, t.x, t.z, t.w / 2 + wr + rad + 0.3); if (u < tu) tu = u;
     }
     return tu === Infinity ? null : { x: x0 + (x1 - x0) * tu, z: z0 + (z1 - z0) * tu };
+  },
+  // #310: where robot r's hop from (x0, z0) to (x1, z1) comes down instead, stopped at a tower (hopStop) or at a checkpoint's
+  // safe zone (cpHopStop), whichever its way meets first; null when its way is clear of both. Tower first (||), a hop aimed
+  // at a tower whose corner reaches into a zone came down at the tower's wall, inside the zone: with player 1 jumping round
+  // post 13,3 a Bouncer hopped in from about 18 m and landed 9.3 m from the post
+  hopEnd(r, x0, z0, x1, z1) {
+    const a = this.hopStop(x0, z0, x1, z1, r.spec.radius), b = this.cpHopStop(r, x0, z0, x1, z1);
+    if (!a || !b) return a || b;
+    return Math.hypot(a.x - x0, a.z - z0) <= Math.hypot(b.x - x0, b.z - z0) ? a : b;
   },
   // #231: the way round a tower for a robot outside it chasing a foe who isn't in it: when the straight line to the foe
   // crosses a loaded tower (its walls, their wall circles and the robot's body), a corner of that tower just past its wall
@@ -14716,10 +14730,16 @@ const World = {
     const S = WORLD.checkpoints.safe; let tu = Infinity;
     for (const c of this.cps.values()) {
       const d0 = Math.hypot(x0 - c.x, z0 - c.z);
+      const dx = x1 - x0, dz = z1 - z0, fx = x0 - c.x, fz = z0 - c.z, A = dx * dx + dz * dz;
       // (one stood on the edge, where the last hop put it, counts as in: the line's way in there works out a hair before
-      // its start, u < 0, and its next hop went straight in)
-      if (d0 < S + 1e-3) { if (Math.hypot(x1 - c.x, z1 - c.z) < d0) tu = 0; continue; }
-      const dx = x1 - x0, dz = z1 - z0, fx = x0 - c.x, fz = z0 - c.z, A = dx * dx + dz * dz, B = 2 * (fx * dx + fz * dz), Cc = fx * fx + fz * fz - S * S, D = B * B - 4 * A * Cc;
+      // its start, u < 0, and its next hop went straight in. #310: it stays put if the line comes any nearer the post on its
+      // way, not only if it ends nearer: a hop along the edge, 15 m out to 17.3 m out, cut in to 13.2 m from the post)
+      if (d0 < S + 1e-3) {
+        const t = A < 1e-9 ? 0 : Math.max(0, Math.min(1, -(fx * dx + fz * dz) / A));
+        if (Math.hypot(fx + dx * t, fz + dz * t) < d0 - 1e-3) tu = 0;
+        continue;
+      }
+      const B = 2 * (fx * dx + fz * dz), Cc = fx * fx + fz * fz - S * S, D = B * B - 4 * A * Cc;
       if (A < 1e-9 || D < 0) continue;
       const u = (-B - Math.sqrt(D)) / (2 * A); if (u >= 0 && u <= 1 && u < tu) tu = u;
     }
@@ -19741,6 +19761,13 @@ window.__rb = {
   // #121: spawn('clone', x, z) drops a clone of player 1 as it is now (as the copier's scan makes one) and returns its state
   // #120: spawn('ninja', x, z, n) drops a Ninja with n minions (left out: as many as the wave out now brings, minionsFor)
   // and returns the list of their states, the Ninja first
+  // #310: Bouncer id starts a hop at the ground spot (x, z) now, as its brain does (hop(): its wild bounces and misses, and
+  // where a tower or a checkpoint's safe zone stops it); returns { from, to, stopped } of the hop, or null
+  bouncerHop(id, x, z) {
+    const r = Game.robots.find((q) => q.id === id && q.type === 'bouncer'); if (!r || r.air) return null;
+    hop(r, { x, z }, []); const A = r.air; if (!A) return null;
+    return { from: { x: A.from.x, z: A.from.z }, to: { x: A.to.x, z: A.to.z }, stopped: !!A.stopped };
+  },
   // #167 slice 8: who robot id goes for now (nearestFoe): 'me' (player 1's mech), 'friend' (the friend's), 'squad', or null
   target(id) { const r = Game.robots.find((q) => q.id === id); if (!r) return undefined; const t = nearestFoe(r); return !t ? null : t === Game.humans[0]?.mech ? 'me' : t === Two.peer?.m ? 'friend' : t.type ? 'squad' : 'other'; },
   spawn(type, x, z, n) {
