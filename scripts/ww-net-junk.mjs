@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Wild World two players (#249): a frame off the wire whose type is a prototype key ('__proto__', 'constructor', 'toString',
 // 'hasOwnProperty', 'valueOf') finds no handler in Net.emit: no page error, and the line carries on (a real frame after them
-// is still handled).
+// is still handled). #319: junk 'fell' frames (bad lists, junk entries, ids of the wrong type or out of range, kinds that
+// can't be knocked over) knock nothing over and throw nothing; real props sent with a missing or non-finite direction still
+// fall, and every prop's matrix stays finite.
 //
 // One headless Chrome (muted, not detached, killed with its profile deleted on every way out, and after 5 minutes at most).
 // Nothing listens and no relay runs: the page is answered from this repo through CDP (Fetch) at http://ww.test/, with the one
@@ -130,6 +132,43 @@ async function main() {
   n = await C.until(`(() => { const n = window.__ww.net(); return n.state === 'together' ? n : null; })()`);
   await sleep(300); const hi = C.sent.some((f) => f.t === 'hi');
   ok(`a real frame after them is still handled: a friend joins (${n?.state}, Two page ${n?.page}) and the page says hi (${hi})`, n && n.state === 'together' && hi, { n, sent: C.sent.map((f) => f.t) });
+
+  // ---- #319: junk 'fell' frames from the friend's side knock nothing over and throw nothing; a real prop with a missing or
+  // non-finite direction still falls, and every prop's matrix stays finite. The frames are written out by hand, so 1e400 reaches
+  // the page as Infinity, as it would from a raw client
+  await C.ev('window.__ww.settle(); window.__ww.step(1); true');
+  const W0 = await C.ev(`(() => { const W = window.__ww, [pcx, pcz] = W.state().chunk, KN = ['pine', 'oak', 'acacia', 'rock', 'bush', 'snowpine', 'drift', 'jtree'];
+    const ids = [], other = []; for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) { const c = W.chunk(pcx + dx, pcz + dz); if (!c) continue; const n = {};
+      for (const [t] of c.props) { const k = n[t] = (n[t] ?? -1) + 1; (KN.includes(t) ? ids : other).push([pcx + dx, pcz + dz, t, k]); } }
+    return { pcx, pcz, ids, other: other.filter((q) => q[2] !== 'fence') }; })()`);
+  const fallen = () => C.ev(`(() => { const W = window.__ww, [pcx, pcz] = W.state().chunk; let bad = 0, n = 0;
+    for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) { const c = W.chunk(pcx + dx, pcz + dz); if (c) for (const a of c.props) { n++; if (!a.slice(1).every(Number.isFinite)) bad++; } }
+    return { down: W.propsNear(400).filter((q) => q.fallen).length, in: (W.fells?.() || { in: 0 }).in, bad, n }; })()`);
+  ok(`#319: real props loaded around the player to name (${W0.ids.length} that can be knocked over, ${W0.other.length} that can't)`, W0.ids.length >= 5 && W0.other.length >= 1, W0);
+  const sendRaw = async (texts) => { const g0 = (await C.ev('window.__ww.net()')).got; for (const t of texts) await C.toPage('msg', t);
+    await C.until(`window.__ww.net().got >= ${g0 + texts.length}`); await sleep(200); for (let i = 0; i < 3; i++) await C.ev('window.__ww.step(1)'); };
+  const [cx, cz, t0, k0] = W0.ids[0], [ox, oz, ot, ok0] = W0.other[0], q = (v) => JSON.stringify(v);
+  const pad = Array.from({ length: 60 }, () => '[0,0,"nope",0,0,1]').join(',');
+  const JUNKF = ['{"t":"fell"}', '{"t":"fell","ps":5}', '{"t":"fell","ps":"abc"}', '{"t":"fell","ps":null}', '{"t":"fell","ps":{}}', '{"t":"fell","ps":{"length":3}}',
+    '{"t":"fell","ps":[null,1,true,"x",{},[]]}',
+    `{"t":"fell","ps":[[${q(String(cx))},${cz},${q(t0)},${k0},1,0],[${cx},${q(String(cz))},${q(t0)},${k0},1,0],[${cx},${cz},${q(t0)},${q(String(k0))},1,0]]}`,
+    `{"t":"fell","ps":[[${cx}.5,${cz},${q(t0)},${k0},1,0],[1e400,${cz},${q(t0)},${k0},1,0],[[${cx}],${cz},${q(t0)},${k0},1,0],[${cx},${cz},${q(t0)},${k0}.5,1,0],[${cx},${cz},${q(t0)},1e400,1,0],[${cx},${cz},${q(t0)},[${k0}],1,0]]}`,
+    `{"t":"fell","ps":[[${cx},${cz},"__proto__",${k0},1,0],[${cx},${cz},"constructor",0,1,0],[${cx},${cz},"toString",0,1,0],[${cx},${cz},"barn",0,1,0],[${cx},${cz},7,${k0},1,0],[${cx},${cz},null,${k0},1,0]]}`,
+    `{"t":"fell","ps":[[${ox},${oz},${q(ot)},${ok0},1,0]]}`,
+    `{"t":"fell","ps":[[${cx},${cz},${q(t0)},-1,1,0],[${cx},${cz},${q(t0)},1e20,1,0],[${cx},${cz},${q(t0)},${k0 + 1000},1,0],[${cx},${cz},"fence",999,1,0],[${cx + 900},${cz},${q(t0)},${k0},1,0]]}`,
+    `{"t":"fell","ps":[${pad},[${cx},${cz},${q(t0)},${k0},1,0]]}`];
+  const e1 = C.errs.length, j0 = await fallen(); await sendRaw(JUNKF); const j1 = await fallen();
+  ok(`#319: ${JUNKF.length} junk 'fell' frames (no list, a number, a string, null, junk entries, ids as strings, fractions, 1e400 and arrays, prototype and wrong kinds, a prop that can't be knocked, numbers out of range, a real one at entry 61) throw nothing (${C.errs.length - e1} page errors)`,
+    C.errs.length === e1, C.errs.slice(e1, e1 + 10));
+  ok(`#319: and knock nothing over (${j1.down - j0.down} down, ${j1.in - j0.in} counted from the friend)`, j1.down === j0.down && j1.in === j0.in && j0.bad === 0, { j0, j1 });
+  // real props with a direction that's missing, Infinity, zero or strings: they fall (straight away from +z), every matrix finite
+  const four = W0.ids.slice(1, 5), dirs = ['', ',1e400,0', ',0,0', ',"a","b"'];
+  const DIRF = [`{"t":"fell","ps":[${four.map(([x, z, t, k], i) => `[${x},${z},${q(t)},${k}${dirs[i]}]`).join(',')}]}`];
+  const e2 = C.errs.length; await sendRaw(DIRF); const j2 = await fallen();
+  ok(`#319: real props sent with no direction, 1e400, 0,0 and strings all fall (${j2.down - j1.down} of 4 down, ${j2.in - j1.in} counted), no page errors (${C.errs.length - e2})`,
+    j2.down - j1.down === 4 && j2.in - j1.in === 4 && C.errs.length === e2, { j1, j2, errs: C.errs.slice(e2, e2 + 10) });
+  ok(`#319: every prop's matrix is still finite (${j2.bad} of ${j2.n} not)`, j2.bad === 0 && j2.n > 50, j2);
+  ok(`#319: still together after all of it (${(await C.ev('window.__ww.net()')).state})`, (await C.ev('window.__ww.net()')).state === 'together');
   ok('no page errors', C.errs.length === 0, C.errs.slice(0, 10));
   return out;
 }

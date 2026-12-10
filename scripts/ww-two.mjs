@@ -32,7 +32,7 @@
 //              in both books; the octopus's ink hides it from the friend (no model, no face, no arrow) until it clears, in tag too;
 //              the snake's slither takes away its face and arrow but not its model; the camel can't be ridden; a charging rhino (#315) rams a small rock or tree over with a friend on its back and
 //              the rider stays on, sitting on its back, never bumped, and the rock or tree is down on the rider's page too (#319); a bear's Smash
-//              and an elephant's Stomp knock over the same props on the friend's page, and a fence the rhino knocks flat is flat there (#319); a friend on foot in its way is bumped aside (Daniel's pick); a race's flag never
+//              and an elephant's Stomp knock over the same props on the friend's page, and a fence the rhino knocks flat is flat there, and none of those falls is sent back (#319); a friend on foot in its way is bumped aside (Daniel's pick); a race's flag never
 //              lands inside a cave's hill; a friend from a page before W4 (no world version) is told it's a different world; and a
 //              hi with all 30 animals passes the relay; #315: a friend on a W4 page (world version 4, before the rhino) is told it's a
 //              different world too.
@@ -749,6 +749,7 @@ async function runW4(CA, CB) {
   const s = await CB.ev('window.__ww.state()'); await CA.ev(`(() => { window.__ww.teleport(${s.x} + 2.2, ${s.z}); window.__ww.step(1); return true; })()`); await sleep(300); await inPage(CB, 'W.step(1); return true;');
   const ride = await CB.ev('({ r: window.__ww.ride(), m: window.__ww.mount(), form: window.__ww.peer().form })');
   ok(`a camel can't be ridden: next to it the joiner gets no RIDE (${ride.r.can}) and mounting does nothing (${ride.m})`, ride.form === 'camel' && ride.r.can === false && ride.m === false, ride);
+  const fr0 = CA.frames.length;   // #319: from here on only the host knocks props over, so it should get no 'fell' back
   // #315: a friend rides the rhino through a ram: a lane 6 m long (+x) straight at a small rock or tree, nothing else solid in it
   const lane = await inPage(CA, `become('human'); const s0 = S(), COLS = (q) => q.col > 0 && !q.fallen;
     for (let r = 0; r < 1500; r += 40) for (let k = 0, n = Math.max(1, Math.floor(r / 20)); k < n; k++) {
@@ -832,6 +833,9 @@ async function runW4(CA, CB) {
       const fbn = await CB.until(`(() => { const q = window.__ww.propsNear(80).find((q) => q.x === ${fen.fx} && q.z === ${fen.fz}); return q && q.fallen ? q : null; })()`, 2000);
       ok(`#319: the charging rhino knocks a fence flat (${fa.fallen}, ${fa.last?.what}, ${fa.rams - r0} rams) and it's flat on the friend's page too (${!!fbn})`, fa.fallen && fa.last?.what === 'fence' && !!fbn, { fen, fa, fbn });
     }
+    // #319: a fall that came from the friend isn't sent back: after the ram, the smash, the stomp and the fence, the host got no 'fell'
+    const echo = CA.frames.slice(fr0).filter((f) => f.dir === 'got' && /"t":"fell"/.test(f.data)), sentF = CA.frames.slice(fr0).filter((f) => f.dir === 'sent' && /"t":"fell"/.test(f.data)).length;
+    ok(`#319: the friend sends none of those falls back: the host sent ${sentF} 'fell' messages and got ${echo.length}`, sentF >= 3 && echo.length === 0, echo.slice(0, 3).map((f) => f.data.slice(0, 200)));
     await inPage(CA, `return become('human');`);
   }
   // a race's flag never lands inside a cave's hill: the host 40 m out from a cave's door, facing in (60 m ahead is deep in the hill)
