@@ -12801,12 +12801,22 @@ function separate(dt = 1 / 60) {
     for (const Z of pinned) if (Z !== Q && far(Z.pos.x, Z.pos.z, rOf.get(Z))) return true;
     return obstacles.some((o) => o.wall && far(o.x, o.z, o.r));
   };
-  for (const [M, Q, x, z, min] of shoved) if (pinned.has(Q) && squeezed(M, Q)) {
-    M.pos.x -= x; M.pos.z -= z;
-    const ex = M.pos.x - Q.pos.x, ez = M.pos.z - Q.pos.z, d = Math.hypot(ex, ez) || 1e-3, o = Math.min(min - d - PIN_SINK, Math.hypot(x, z));   // (never further back than this tick's push)
-    if (o > 0) { M.pos.x += ex / d * o; M.pos.z += ez / d * o; }
-    M.pos.y = groundH(M.pos.x, M.pos.z) + rise(M);
+  // (#332) Every pinned pair's push is undone first, then given back together, a few passes over the pairs, each pair never
+  // more in all than its own push this tick (left). Done one pair at a time, each pair's push-back was worked out with the
+  // other pair's push still on the mech, so between two downed Snipers wedged at a 12 m doorway's corners (their ways
+  // nearly opposite) where the mech came to rest hung on how far it walked that tick: ~0.037 m deeper with the stick held
+  // than let go. Stop-start (45 ticks on, 45 off) it went in on every push and back out on every let-go, ~80 turns in 80 s.
+  // Now it rests at PIN_SINK into both whatever the walk, as still with the stick held as without
+  const pins = shoved.filter(([M, Q]) => pinned.has(Q) && squeezed(M, Q)), left = pins.map(([, , x, z]) => Math.hypot(x, z));
+  for (const [M, , x, z] of pins) { M.pos.x -= x; M.pos.z -= z; }
+  for (let pass = 0, moved = pins.length > 0; pass < PIN_PASSES && moved; pass++) {
+    moved = false;
+    pins.forEach(([M, Q, , , min], j) => {
+      const ex = M.pos.x - Q.pos.x, ez = M.pos.z - Q.pos.z, d = Math.hypot(ex, ez) || 1e-3, o = Math.min(min - d - PIN_SINK, left[j]);   // (never further back than this tick's push)
+      if (o > 1e-6) { M.pos.x += ex / d * o; M.pos.z += ez / d * o; left[j] -= o; if (o > 1e-5) moved = true; }
+    });
   }
+  for (const [M] of pins) M.pos.y = groundH(M.pos.x, M.pos.z) + rise(M);
   // #280 (#288's second review): an eased pair still further in than its push left it (the other was pushed back into it
   // by a third body, or put back off a tower's walls: a downed robot with another just behind it gave way ~0.08 m a tick
   // and the mech stood up to 3 m inside it for over a second): the jumper takes the rest itself, at most SEP_EASE·dt a
@@ -12901,6 +12911,10 @@ const PIN_SINK = 0.25;
 // the other body that holds must be for the mech to count as squeezed (separate(): 0.5, over 120 degrees from it; 0.4 to
 // 0.7 all give the same times on the 12 m Bouncer rows; at 0.5, Knight crowds too wide to squeeze past, stuck on main too, never pin)
 const PIN_FAR = 0.5;
+// #332: how many passes separate() makes over the pinned pairs when it gives their pushes back (it stops early once nothing
+// moves). Two Snipers' ways from the mech are nearly opposite, so each pass only gets part way: the mech's swing over the
+// last 40 s of the stop-start rows was 0.049 m at 1 pass, 0.020 at 2, 0.0065 at 4, 0.0012 at 8, nothing measurable at 24
+const PIN_PASSES = 24;
 // #280: whether body a is in a jump whose peak gets its feet over body b's top (separate(): it goes over b by jumpPass's rule)
 const hopOver = (a, b) => { const J = a.hop; if (!(J?.y > 0)) return false; return (J.v > 0 ? J.y + J.v * J.v / (2 * UPGRADE.gravity) : J.peak) >= sepTop(b); };
 // #259 (#278's review): a world robot the pushing apart left in a tower's wall circle is moved straight out of it, unless

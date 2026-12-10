@@ -71,6 +71,11 @@
 //              out after 80 s, ~35 s and ~56 s; main ~31, ~18 and ~53 s); and at a 12 m doorstep, two downed Snipers (10
 //              and -20 degrees), a Sniper, a Bouncer and a Sniper, and a Charger and a Ninja on a held drive: in no later than
 //              main (12.5, 13, 12.5 and 4.95 s; the third review: all still out after 80 s);
+//            * #332: stop-start (45 ticks on, 45 off) for 80 s between two downed Snipers wedged at a 12 m doorway's
+//              corners (3 or 3.8 m either side, 25 degrees either way), a crowd it can't get past: it doesn't rock (at most
+//              12 turns round, none in the last 40 s, a swing under 0.005 m; main turned ~80 times); and the squeeze's reach:
+//              0.2 m into a downed Sniper pinned at the corner, it is pushed back with a test wall circle 100 or 70 degrees
+//              round, or 150 degrees round but 0.1 to 1.4 m clear, and held only with one 150 degrees round touching;
 //            * #222: the Copier's saucer never passes through a tower, coming in over one to a player behind it or to a
 //              player inside it (in, scan, print and out); dropSpot's fallback, every spot round the player blocked and a
 //              tower right ahead, is outside every tower;
@@ -126,12 +131,13 @@
 //              stops) and 1 m across from a 20 m one, stopping 6.5, 8.5 and 12.5 m out.
 //   touch  - at 844 x 390 with touch: a world run, player 1 inside a tower: at most 4 touch buttons, no sideways scroll.
 //
-// Usage:
-//   node scripts/rb-world-city.mjs                     # ./robot-battle.html: logic, then touch
-//   node scripts/rb-world-city.mjs --logic             # the logic run only
-//   node scripts/rb-world-city.mjs path/or/url.html --json
+// Usage (#332: in parts, each its own process, Chrome and 15 min cap; run them one by one, --part 1 to --part 9):
+//   node scripts/rb-world-city.mjs --part N            # ./robot-battle.html: part N (1-8 the logic run, 9 the touch run)
+//   node scripts/rb-world-city.mjs                     # every part, one after the other, each as its own process
+//   node scripts/rb-world-city.mjs --logic             # parts 1-8 only
+//   node scripts/rb-world-city.mjs path/or/url.html --part N --json
 // Chrome: CHROME=/path, else Playwright's chrome-headless-shell, else Google Chrome / Chromium. Node 22+.
-// Exit 0 only if every check in every run passes with no page errors; 1 on a failed check; 2 if a run could not finish.
+// Exit 0 only if every check in every part passes with no page errors; 1 on a failed check; 2 if a part could not finish.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -139,13 +145,13 @@ import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 
 const args = process.argv.slice(2);
-let target = null, json = false, logicOnly = false;
+let target = null, json = false, logicOnly = false, part = null;
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--json') json = true;
   else if (args[i] === '--logic') logicOnly = true;
+  else if (args[i] === '--part') part = +args[++i];
   else target = args[i];
 }
-const runs = logicOnly ? ['logic'] : ['logic', 'touch'];
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 target ||= path.join(repo, 'robot-battle.html');
 const url = /^(https?|file):/.test(target) ? target : pathToFileURL(path.resolve(target)).href;
@@ -195,11 +201,13 @@ async function kill(S) {
   for (let i = 0; i < 50 && !S.exited; i++) await sleep(20);
   killSync(S);
 }
-process.on('exit', () => { killSync(shared); });
-for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(sig, () => { kill(shared).finally(() => process.exit(code)); });
-// (25 min: about 11 at low load since #270's open-ground block; at 15 it ran out on a busy machine: PR #294)
-const HARD_TIMEOUT_MS = 30 * 60 * 1000;   // (#296: the logic run takes ~22 min on a busy laptop)
-setTimeout(() => { console.error(`hard timeout: over ${HARD_TIMEOUT_MS / 60000} min; closing Chrome`); kill(shared).finally(() => process.exit(124)); }, HARD_TIMEOUT_MS).unref();
+const children = new Set();   // (runAll's part processes)
+process.on('exit', () => { killSync(shared); for (const c of children) try { c.kill('SIGKILL'); } catch {} });
+for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(sig, () => { for (const c of children) try { c.kill(sig); } catch {} kill(shared).finally(() => process.exit(code)); });
+// (#332) Each part's own cap. Whole, the logic run had 30 min (about 11 at low load once #270's open-ground block went
+// in, ~22 on a busy laptop by #296, and 1798 s, then over the cap, by #320); split, the longest part is PART_SLOWEST
+const PART_TIMEOUT_MS = 15 * 60 * 1000;
+if (part) setTimeout(() => { console.error(`hard timeout: part ${part} over ${PART_TIMEOUT_MS / 60000} min; closing Chrome`); kill(shared).finally(() => process.exit(124)); }, PART_TIMEOUT_MS).unref();
 
 async function connect(S) {
   let tgt, port;
@@ -284,11 +292,90 @@ const H = String.raw`
 // #259: how far body q is clear of tower t's wall circles (negative: into one)
 const WALLGAP = String.raw`const wallGap = (t, q) => { let g = Infinity; for (const o of R.obstacles) if (o.wall && Math.abs(o.x - t.x) <= t.w / 2 + 3 && Math.abs(o.z - t.z) <= t.w / 2 + 3) g = Math.min(g, Math.hypot(o.x - q.pos.x, o.z - q.pos.z) - o.r - q.spec.radius); return g; };`;
 
-async function runLogic(C) {
+// #236: Bouncer helpers in the page (moved here from runLogic in #332: the #236 and #208 blocks are in different parts)
+const FZ = String.raw`const others = (q, t) => { for (const o of G.robots) if (o !== q && o.state === 'glitched' && Math.abs(o.pos.x - t.x) < 2000) { o.air = null; o.pos.x += 5000; } };
+  const bounce = (p, fx, fz) => { const s = R.spawn('bouncer', p.x + 30, p.z + 30), q = G.robots.find((o) => o.id === s.id);
+    q.pos.x = p.x; q.pos.z = p.z; q.pos.y = W.h(p.x, p.z); q.speed = 0; q.legHeading = q.torsoYaw = Math.atan2(-fx, -fz); q.ai.mode = 'stalk'; q.ai.t = 0.6; q.ai.alert = 0; return q; };
+  const watch = (q, t, me, n, stop) => { let inside = 0, still = 0, worst = 0, ax = q.pos.x, az = q.pos.z, hitAt = null, near = Infinity; const st0 = q.stomps || 0;
+    for (let k = 0; k < n; k++) { pose(me.x, me.z, -t.door.nx, -t.door.nz); R.step(1); others(q, t); const m = m0(); m.health = m.maxHealth || 100;
+      if (W.inTower(q.pos.x, q.pos.z, 0)?.key === t.key) inside++;
+      if (q.air || Math.hypot(q.pos.x - ax, q.pos.z - az) > 0.5) { ax = q.pos.x; az = q.pos.z; still = 0; } else worst = Math.max(worst, ++still);
+      near = Math.min(near, Math.hypot(q.pos.x - me.x, q.pos.z - me.z));
+      if (hitAt == null && (q.stomps || 0) > st0) hitAt = +((k + 1) / 60).toFixed(1); if (stop && hitAt != null) break; }
+    return { inside, still: +(worst / 60).toFixed(1), hitAt, near: +near.toFixed(1), mode: q.ai.mode, end: [loc(t, q.pos.x, q.pos.z).a.toFixed(1), loc(t, q.pos.x, q.pos.z).b.toFixed(1)].join(',') }; };`;
+// #245: fixing a squadmate in the page (moved here from runLogic in #332: used across parts)
+const SOLVE = String.raw`
+  const st = (id) => R.state().robots.find((q) => q.id === id);
+  const solve = (id) => {
+    for (let pass = 0; pass < 12; pass++) {
+      const s = st(id); if (!s || s.state === 'ally') return true;
+      for (const [k, q] of (s.board?.puzzles || []).entries()) if (!q.done) R.puzzle(id, k, q.answer);
+      const t = st(id); if (!t || t.state === 'ally') return true;
+      const Wi = t.wires; if (!Wi) break;
+      for (let i = 0; i < Wi.plugs.length; i++) {
+        if (Wi.link[i] >= 0) continue;
+        if (Wi.burnt[i]) { R.patch(id, i); continue; }
+        if (Wi.typed[i]) { R.type(id, i, Wi.facts[i].answer, 1500); continue; }
+        const j = Wi.facts ? Wi.answers.findIndex((a, j) => a === Wi.facts[i].answer && !Wi.link.includes(j)) : Wi.ports.findIndex((p, j) => p.color === Wi.plugs[i].color && !Wi.link.includes(j));
+        if (j >= 0) R.wire(id, [[i, j]], 1500);
+      }
+    }
+    const s = st(id); return !s || s.state === 'ally';
+  };`;
+
+// #231 (below, in runLogic's parts): one run per [tower size, metres behind its back wall] (#332: its seven runs are
+// split across two parts)
+async function check231(C, ok, runs) {
+  let r;
+  for (const [W0, back] of runs) {
+    r = await C.ev(String.raw`(() => { ${H} let P = null;
+      for (let k = 0; k < 30 && !P; k++) { if (!goCity(k)) break; const t = R.worldTowers().find((q) => q.w === ${W0}); if (t) P = { k, key: t.key }; }
+      if (!P) return { none: true };
+      const rnd = Math.random; let sd = 231; Math.random = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
+      try {
+        goCity(P.k); calm(); R.step(2); const t = tw(P.key), h = t.w / 2, nx = t.door.nx, nz = t.door.nz;
+        const at = (b) => ({ x: t.x + nx * b, z: t.z + nz * b }), me = at(-(h + ${back})), start = at(h + 8);
+        pose(me.x, me.z, nx, nz); R.step(2); const p0 = { x: m0().pos.x, z: m0().pos.z };
+        const s = R.spawn('bouncer', start.x + 30, start.z + 30), q = G.robots.find((o) => o.id === s.id);
+        q.pos.x = start.x; q.pos.z = start.z; q.pos.y = R.World.h(start.x, start.z); q.legHeading = q.torsoYaw = Math.atan2(nx, nz); q.ai.mode = 'stalk'; q.ai.t = 0.6; q.ai.alert = 0;
+        const st0 = q.stomps || 0; let entries = 0, hopIns = 0, insideN = 0, wasIn = false, wasAir = false, engagedT = 0, roundAt = null, maxIn = -Infinity, moved = 0, closest = Infinity;
+        for (let k = 0; k < 720; k++) { R.step(5); calm(); const m = m0(); m.health = m.maxHealth || 100; moved = Math.max(moved, Math.hypot(m.pos.x - p0.x, m.pos.z - p0.z));
+          if (q.ai.mode !== 'roam') engagedT++;
+          const inT = W.inTower(q.pos.x, q.pos.z, 0)?.key === t.key; if (inT) { insideN++; maxIn = Math.max(maxIn, h - loc(t, q.pos.x, q.pos.z).b); if (!wasIn) { if (wasAir || q.air) hopIns++; else entries++; } } wasIn = inT; wasAir = !!q.air;
+          const lp = loc(t, q.pos.x, q.pos.z); closest = Math.min(closest, Math.hypot(q.pos.x - m.pos.x, q.pos.z - m.pos.z));
+          if (roundAt == null && !inT && (lp.b < -h || (q.stomps || 0) > st0)) roundAt = +((k + 1) * 5 / 60).toFixed(1); }
+        const e = loc(t, q.pos.x, q.pos.z), res = { key: P.key, w: t.w, D: t.door.width, entries, hopIns, insideN, engagedT, roundAt, stomps: (q.stomps || 0) - st0, maxIn: +maxIn.toFixed(2), closest: +closest.toFixed(1), moved: +moved.toFixed(2), mode: q.ai.mode, end: { a: +e.a.toFixed(1), b: +e.b.toFixed(1) }, loaded: !!real(P.key) };
+        q.air = null; q.pos.x += 5000; return res;
+      } finally { Math.random = rnd; } })()`);
+    ok(`#231: a Bouncer chasing player 1, who stands still ${back} m behind a ${W0} m tower (${r.D} m door) for 60 s, goes round it, not in and out of the doorway (${r.entries} times in at the door, ${r.hopIns} hops in, ${r.insideN} of 720 samples inside; round at ${r.roundAt} s, ${r.stomps} stomps)`, !r.none && r.w === W0 && r.loaded && r.engagedT > 0 && r.moved < 0.5 && r.entries <= 1 && r.hopIns === 0 && r.roundAt != null, r);
+  }
+}
+
+async function runLogic(C, part) {
   const out = [], ok = (name, pass, got) => { out.push({ name: 'logic: ' + name, pass: !!pass, got: pass && !json ? undefined : got }); return !!pass; };
   await C.open(1280, 800, false);
   if (!(await C.ev(`typeof window.__rb.worldTowers === 'function'`))) { ok('__rb.worldTowers exists', false, 'missing'); return out; }
+  await part(C, ok);
+  return out;
+}
 
+// #332: a part that starts partway through what was one shared page starts its own: a fresh page, a world run started,
+// player 1 in the first city with its chunks loaded (as the world-run block below), the storage keys and the record
+// noted for that part's saves check
+async function fresh(C) {
+  await C.ev(`localStorage.clear()`); await C.open(1280, 800, false);
+  const c = await C.ev(String.raw`(() => { ${H} R.player('tester'); R.world(true); R.start(0); R.manual(true); R.step(2); window.__k0 = keys(); window.__r0 = Object.keys(rec() || {}).sort();
+    const c = goCity(); if (!c) return null; R.step(2); return c; })()`);
+  if (!c) throw new Error('no city found for a fresh page');
+}
+// the storage keys the same as when the page started, nothing new in the record (the shared page's last check; #332:
+// at the end of each part that starts one)
+async function saves(C, ok) {
+  const r = await C.ev(String.raw`(() => { ${H} return { k0: window.__k0, k1: keys(), r0: window.__r0, r1: Object.keys(rec() || {}).sort() }; })()`);
+  ok('the storage keys the same, nothing new in the record', JSON.stringify(r.k0) === JSON.stringify(r.k1) && r.r0.every((k) => r.r1.includes(k)) && r.r1.every((k) => r.r0.includes(k) || !/tower|people|inside|city/i.test(k)), r);
+}
+
+async function logic1(C, ok) {
   // ---- waves, untouched
   let r = await C.ev(String.raw`(() => { ${H} R.player('tester'); R.start(0); R.manual(true); R.step(30); const s = W.status();
     return { wave: G.wave, world: G.world, chunks: s.chunks, towers: s.towers, people: s.people, inTower: s.inTower, robots: G.robots.length }; })()`);
@@ -745,6 +832,11 @@ async function runLogic(C) {
       !r.none && r.rows.length === 12 && r.rows.every(good), (r.rows || []).filter((q) => !good(q)).length ? { key: r.key, bad: r.rows.filter((q) => !good(q)) } : r);
   }
 
+  await saves(C, ok);
+}
+
+async function logic2(C, ok) {
+  let r; await fresh(C);
   // ---- #296 (Daniel's yes, item 5): stop-start driving gets past a doorstep crowd. Driving in with the stick pushed and
   // released every 0.75 s, the mech never got above ~1.4 m/s: each push took it ~0.27 m further between two Bouncers wedged
   // against the 12 m doorway's corner circles, and each stop let them push it all the way back out, so it stood ~1 m out
@@ -817,6 +909,95 @@ async function runLogic(C) {
     const goodS = (q) => q.loaded && q.downAll && q.qIn === 0 && q.inAt != null && (!q.n || within(q)) && deep(q);
     ok(`#296 (Daniel's yes, item 5): stop-start driving at a doorstep crowd: three or four downed Bouncers across a 12 m doorstep in within 6 s of the empty drive, six across a 16 and a 20 m one in within 60 s; a downed Minion and Knight across a 16 and a 20 m one (1 s on, 0.5 s off) in within 35 s at -20 degrees and 22 s at -15; four Chargers and Minions across a 20 m one in within 55 s; two downed Snipers across a 12 m one in within 12.5 s at 10 degrees and 13 s at -20, Sniper, Bouncer, Sniper within 12.5 s, a Charger and a Ninja (held drive) within 4.95 s; at most 0.26 m into a Bouncer or the Knight (0.45 into a Sniper, 0.65 with the Ninja), none inside (${(r.rows || []).map((q) => q.w + ' m, ' + (q.n ? q.n + ' ' + q.kinds : 'no one') + (q.ang ? ' at ' + q.ang + ' deg' : ' straight') + ': ' + (q.inAt == null ? 'still out after ' + q.T + ' s, at ' + q.end : q.inAt + ' s') + (q.n ? ', ' + (q.kinds === 'minion+knight' ? q.sinkK + ' m into the Knight' : q.sink + ' m into one') : '')).join('; ')})`,
       !r.none && r.rows.length === 15 && r.rows.every(goodS), (r.rows || []).filter((q) => !goodS(q)).length ? { keys: r.keys, bad: r.rows.filter((q) => !goodS(q)) } : r);
+  }
+
+  await saves(C, ok);
+}
+
+async function logic3(C, ok) {
+  let r; await fresh(C);
+  // ---- #332: the mech doesn't rock against a pinned robot in a crowd it can't get past. Two downed Snipers 3 m either side
+  // of a 12 m doorway's middle 0.2 m out (and 3.8 m either side), player 1 12 m out 25 degrees either side of the middle
+  // line, the drive key held 45 ticks and let go 45, for 80 s: both Snipers wedge at the corners and pin, and the mech
+  // between them never gets in (nor on main). Measured with this check on main (90b1d18): the mech turned round 77 to 79
+  // times in 80 s (a step of 0.02 m or more back the other way), 53 of them in the last 40 s, swinging 0.037 to 0.047 m
+  // towards and away from the door over the last 40 s, in on every push and back out on every let-go: separate() gave each
+  // pinned pair's push back one at a time, each worked out with the other pair's push still on the mech, so where it came
+  // to rest hung on how far it walked that tick. Each row passes when the mech turns round at most 12 times (settling in,
+  // all in the first 40 s) and none in the last 40 s, swings less than 0.005 m over them, and is still never more than
+  // PIN_SINK (0.25 m, +0.01) into either Sniper at the end
+  r = await C.ev(String.raw`(() => { ${H} let P = null;
+    for (let k = 0; k < 40 && !P; k++) { if (!goCity(k)) break; const t = R.worldTowers().find((q) => q.w === 12); if (t) P = { k, key: t.key }; }
+    if (!P) return { none: true };
+    const rnd = Math.random; let sd = 332; Math.random = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
+    try { const rows = [];
+      for (const [ang, a] of [[25, 3.0], [-25, 3.0], [25, 3.8]]) {
+        goCity(P.k); calm(); R.step(2); const t = tw(P.key), h = t.w / 2, nx = t.door.nx, nz = t.door.nz, at = (u, b) => ({ x: t.x - nz * u + nx * b, z: t.z + nx * u + nz * b }), m = m0();
+        const A = ang * Math.PI / 180, me = at(12 * Math.sin(A), h + 12 * Math.cos(A)), dc = at(0, h), fd = Math.hypot(dc.x - me.x, dc.z - me.z);
+        ready(); pose(me.x, me.z, (dc.x - me.x) / fd, (dc.z - me.z) / fd); R.step(2);
+        const qs = [-a, a].map((u) => { const p = at(u, h + 0.2), s = [].concat(R.spawn('sniper', p.x + 30, p.z + 30, 0))[0], q = G.robots.find((o) => o.id === s.id);
+          q.pos.x = p.x; q.pos.z = p.z; q.pos.y = W.h(p.x, p.z); q.speed = 0; q.legHeading = q.torsoYaw = Math.atan2(-nx, -nz); q.ai.alert = 0;
+          R.damage(q.id, 1e6); q.downT = 99; return q; });
+        const T = 4800; let inAt = null, qIn = 0, flips = 0, late = 0, dir = 0, lx = m.pos.x, lz = m.pos.z, bmin = Infinity, bmax = -Infinity;
+        for (let i = 0; i < T && inAt == null; i++) {
+          R.hold('KeyW', i % 90 < 45); for (const q of qs) q.downT = 99;
+          R.step(1); for (const o of G.robots) if (!qs.includes(o) && o.state === 'glitched') o.pos.x += 5000; m.health = m.maxHealth;
+          for (const q of qs) if (W.inTower(q.pos.x, q.pos.z, 0)?.key === t.key) qIn++;
+          const dx = m.pos.x - lx, dz = m.pos.z - lz;
+          if (Math.hypot(dx, dz) >= 0.02) { const s = Math.sign(dx * nx + dz * nz); if (dir && s !== dir) { flips++; if (i >= T / 2) late++; } dir = s; lx = m.pos.x; lz = m.pos.z; }
+          const pm = loc(t, m.pos.x, m.pos.z); if (i >= T / 2) { bmin = Math.min(bmin, pm.b); bmax = Math.max(bmax, pm.b); }
+          if (W.inTower(m.pos.x, m.pos.z, 0)?.key === t.key && pm.b < h - 4) inAt = +((i + 1) / 60).toFixed(2);
+        }
+        R.hold('KeyW', false);
+        const pm = loc(t, m.pos.x, m.pos.z), endSink = qs.map((q) => +(R.MECH.radius + q.spec.radius - Math.hypot(m.pos.x - q.pos.x, m.pos.z - q.pos.z)).toFixed(3));
+        rows.push({ ang, a, inAt, qIn, flips, late, swing: +(bmax - bmin).toFixed(4), endSink, down: qs.every((q) => q.state === 'down'), end: [pm.a.toFixed(2), (pm.b - h).toFixed(2)].join(','), loaded: !!real(P.key) });
+        for (const q of qs) { q.air = null; q.pos.x += 5000; }
+      }
+      return { key: P.key, rows };
+    } finally { Math.random = rnd; R.hold('KeyW', false); } })()`);
+  {
+    const still = (q) => q.loaded && q.down && q.inAt == null && q.qIn === 0 && q.flips <= 12 && q.late === 0 && q.swing < 0.005 && q.endSink.every((s) => s <= 0.26);
+    ok(`#332: player 1 stop-start (45 ticks on, 45 off) between two downed Snipers wedged at a 12 m doorway's corners for 80 s doesn't rock: at most 12 turns round, none in the last 40 s, a swing under 0.005 m (${(r.rows || []).map((q) => `${q.ang} deg, ±${q.a} m: ${q.flips} turns, ${q.late} late, swing ${q.swing} m, ${q.endSink.join('/')} m in`).join('; ')})`,
+      !r.none && r.rows.length === 3 && r.rows.every(still), (r.rows || []).filter((q) => !still(q)).length ? { key: r.key, bad: r.rows.filter((q) => !still(q)) } : r);
+  }
+
+  // ---- #332: how far round, and how near, the body that holds on the mech's far side must be for the mech to count as
+  // squeezed (separate(): over 120 degrees round from the pinned robot's way, PIN_FAR 0.5, and within 0.05 m of touching
+  // the mech). A downed Sniper wedged at a 12 m doorway's corner (player 1 pushed into it from out and towards the door's
+  // middle, tick by tick, until it stops moving: pinned), player 1 put 0.2 m into it from there, standing; a test wall
+  // circle (1 m across) beside the mech, then one tick. With nothing there, or the circle 100 or 70 degrees round from
+  // the Sniper's way (touching), or 150 degrees round but 0.1, 0.75 or 1.4 m clear of the mech, the mech is pushed back its
+  // ordinary push (to 0.16 m in); 150 degrees round and touching, it is held 0.2 m in (squeezed: under PIN_SINK, no push
+  // back). Measured with this check: PIN_FAR 0 (90 degrees) holds it at 100 degrees, PIN_FAR -0.5 (60 degrees) at 100 and
+  // 70, a reach 1.5 m further (rm + r + 1.55) at 0.1, 0.75 and 1.4 m clear; each fails here
+  r = await C.ev(String.raw`(() => { ${H} let P = null;
+    for (let k = 0; k < 40 && !P; k++) { if (!goCity(k)) break; const t = R.worldTowers().find((q) => q.w === 12); if (t) P = { k, key: t.key }; }
+    if (!P) return { none: true };
+    const rows = [], n0 = R.obstacles.length;
+    for (const [th, g] of [[null, 0], [150, 0], [100, 0], [70, 0], [150, 0.1], [150, 0.75], [150, 1.4]]) {
+      goCity(P.k); calm(); R.step(2); const t = tw(P.key), h = t.w / 2, nx = t.door.nx, nz = t.door.nz, at = (a, b) => ({ x: t.x - nz * a + nx * b, z: t.z + nx * a + nz * b }), m = m0();
+      const p = at(3.0, h + 0.2), s = [].concat(R.spawn('sniper', p.x + 30, p.z + 30, 0))[0], q = G.robots.find((o) => o.id === s.id);
+      q.pos.x = p.x; q.pos.z = p.z; q.pos.y = W.h(p.x, p.z); q.speed = 0; q.ai.alert = 0; R.damage(q.id, 1e6); q.downT = 99;
+      R.teleport(0, at(-20, h + 20).x, at(-20, h + 20).z); R.step(3);
+      // player 1 0.2 m into it from (-3.4, 1) off it in the tower's frame (out, and towards the door's middle), facing it
+      const min = R.MECH.radius + q.spec.radius, ul = Math.hypot(3.4, 1), ua = -3.4 / ul, ub = 1 / ul;
+      const put = () => { const lq = loc(t, q.pos.x, q.pos.z), me = at(lq.a + ua * (min - 0.2), lq.b + ub * (min - 0.2)); ready(); pose(me.x, me.z, nz * ua - nx * ub, -nx * ua - nz * ub); m.speed = 0; };
+      let moved = 1, k = 0; for (; k < 60 && moved > 1e-4; k++) { const x0 = q.pos.x, z0 = q.pos.z; put(); q.downT = 99; R.step(1); moved = Math.hypot(q.pos.x - x0, q.pos.z - z0); }
+      put(); let wall = null;
+      if (th != null) { const A = Math.atan2(-ub, -ua) + th * Math.PI / 180, dd = R.MECH.radius + 1 + g, lm = loc(t, m.pos.x, m.pos.z), c = at(lm.a + Math.cos(A) * dd, lm.b + Math.sin(A) * dd);
+        wall = { x: c.x, z: c.z, r: 1, h: 3, kind: 'rock', prop: null, wall: true }; R.obstacles.push(wall); }
+      const s0 = min - Math.hypot(m.pos.x - q.pos.x, m.pos.z - q.pos.z), lq0 = loc(t, q.pos.x, q.pos.z);
+      q.downT = 99; R.step(1);
+      const s1 = min - Math.hypot(m.pos.x - q.pos.x, m.pos.z - q.pos.z), lq1 = loc(t, q.pos.x, q.pos.z);
+      if (wall) R.obstacles.splice(R.obstacles.indexOf(wall), 1);
+      rows.push({ th, g, wedged: moved <= 1e-4, ticks: k, s0: +s0.toFixed(3), s1: +s1.toFixed(3), still: Math.hypot(lq1.a - lq0.a, lq1.b - lq0.b) < 1e-3, down: q.state === 'down', at: [lq1.a.toFixed(2), (lq1.b - h).toFixed(2)].join(',') });
+      q.air = null; q.pos.x += 5000;
+    }
+    return { key: P.key, rows, left: R.obstacles.length - n0, loaded: !!real(P.key) }; })()`);
+  {
+    const held = (q) => q.th === 150 && q.g === 0, fair = (q) => q.wedged && q.still && q.down && Math.abs(q.s0 - 0.2) < 0.002 && (held(q) ? q.s1 >= 0.195 : q.s1 <= 0.17);
+    ok(`#332: squeezed only by a body over 120 degrees round on the mech's far side and touching it: player 1 0.2 m into a downed Sniper pinned at a 12 m doorway's corner is pushed back with no wall circle there, one 100 or 70 degrees round, or one 150 degrees round 0.1, 0.75 or 1.4 m clear; held with one 150 degrees round touching (${(r.rows || []).map((q) => `${q.th == null ? 'none' : q.th + ' deg ' + q.g + ' m'}: ${q.s1} m in`).join('; ')})`,
+      !r.none && r.loaded && r.left === 0 && r.rows.length === 7 && r.rows.every(fair), (r.rows || []).filter((q) => !fair(q)).length ? { key: r.key, bad: r.rows.filter((q) => !fair(q)) } : r);
   }
 
   // ---- #296 (#295's review): the doorstep slide holds robots off rocks and props, as off wall circles. It checked only a
@@ -994,6 +1175,11 @@ async function runLogic(C) {
       !r.none && r.rows.length === 6 && r.rows.every(good), r);
   }
 
+  await saves(C, ok);
+}
+
+async function logic4(C, ok) {
+  let r; await fresh(C);
   // ---- #244: a Bouncer stopped at a tower's wall doesn't bounce on robots' heads in place. Seen: Chargers under the spot a
   // hop at player 1 inside stops (World.hopStop), and it sprang off their heads at player 1 again and again, stopped at the
   // same wall each time: up to 22 bounces in one chain (before #236, 5 at most). Forced: player 1 3 m inside a 16 m tower,
@@ -1075,16 +1261,7 @@ async function runLogic(C) {
   // again within 30 s. (2) Forced: a Bouncer in 'stalk' on a 12, 16 or 20 m tower's doorstep facing in, on the middle line
   // and 2 m off it, player 1 straight out, off to a side, or behind: never still (under 0.5 m moved, and never off the
   // ground) for 8 s, never inside, and it stomps player 1 within 40 s
-  const FZ = String.raw`const others = (q, t) => { for (const o of G.robots) if (o !== q && o.state === 'glitched' && Math.abs(o.pos.x - t.x) < 2000) { o.air = null; o.pos.x += 5000; } };
-    const bounce = (p, fx, fz) => { const s = R.spawn('bouncer', p.x + 30, p.z + 30), q = G.robots.find((o) => o.id === s.id);
-      q.pos.x = p.x; q.pos.z = p.z; q.pos.y = W.h(p.x, p.z); q.speed = 0; q.legHeading = q.torsoYaw = Math.atan2(-fx, -fz); q.ai.mode = 'stalk'; q.ai.t = 0.6; q.ai.alert = 0; return q; };
-    const watch = (q, t, me, n, stop) => { let inside = 0, still = 0, worst = 0, ax = q.pos.x, az = q.pos.z, hitAt = null, near = Infinity; const st0 = q.stomps || 0;
-      for (let k = 0; k < n; k++) { pose(me.x, me.z, -t.door.nx, -t.door.nz); R.step(1); others(q, t); const m = m0(); m.health = m.maxHealth || 100;
-        if (W.inTower(q.pos.x, q.pos.z, 0)?.key === t.key) inside++;
-        if (q.air || Math.hypot(q.pos.x - ax, q.pos.z - az) > 0.5) { ax = q.pos.x; az = q.pos.z; still = 0; } else worst = Math.max(worst, ++still);
-        near = Math.min(near, Math.hypot(q.pos.x - me.x, q.pos.z - me.z));
-        if (hitAt == null && (q.stomps || 0) > st0) hitAt = +((k + 1) / 60).toFixed(1); if (stop && hitAt != null) break; }
-      return { inside, still: +(worst / 60).toFixed(1), hitAt, near: +near.toFixed(1), mode: q.ai.mode, end: [loc(t, q.pos.x, q.pos.z).a.toFixed(1), loc(t, q.pos.x, q.pos.z).b.toFixed(1)].join(',') }; };`;
+  // (the Bouncer helpers, FZ: with the page helpers, above runLogic)
   r = await C.ev(String.raw`(() => { ${H} ${FZ} let P = null;
     for (let k = 0; k < 30 && !P; k++) { if (!goCity(k)) break; const t = R.worldTowers().find((q) => q.w === 16); if (t) P = { k, key: t.key }; }
     if (!P) return { none: true };
@@ -1138,6 +1315,11 @@ async function runLogic(C) {
     } finally { Math.random = rnd; } })()`);
   ok(`#236: a Bouncer beside a 12 m tower's wall facing it, player 1 outside on that side, goes for them (${(r.rows || []).map((q) => 'from ' + q.a0 + ',' + q.b0 + ': still ' + q.still + ' s at most, ' + (q.hitAt == null ? 'no stomp in 40 s' : 'stomped at ' + q.hitAt + ' s')).join('; ')})`, !r.none && r.rows.length === 2 && r.rows.every((q) => q.loaded && q.inside === 0 && q.still < 8 && q.hitAt != null), r);
 
+  await saves(C, ok);
+}
+
+async function logic5(C, ok) {
+  let r; await fresh(C);
   // ---- #208: on a sloped city block the mech stands on the floor the people stand on (no floating, no sinking). The
   // tower with the most slope under it (its hillside before flattening, World.baseH, over its walls) of the cities near
   // the start; the ground the mech walks on (World.h) across its inside against its floor; then a drive in on held keys
@@ -1288,28 +1470,13 @@ async function runLogic(C) {
   // Hop-ins are counted apart from walking in: with player 1 this close to the back wall a spring off their head came down
   // inside before #236; now a hop stops at the wall (World.hopStop), so any hop-in fails. Math.random is seeded for each
   // run (timing still varies run to run)
-  for (const [W0, back] of [[12, 10], [12, 14], [12, 20], [16, 10], [16, 14], [20, 10], [20, 14]]) {
-    r = await C.ev(String.raw`(() => { ${H} let P = null;
-      for (let k = 0; k < 30 && !P; k++) { if (!goCity(k)) break; const t = R.worldTowers().find((q) => q.w === ${W0}); if (t) P = { k, key: t.key }; }
-      if (!P) return { none: true };
-      const rnd = Math.random; let sd = 231; Math.random = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
-      try {
-        goCity(P.k); calm(); R.step(2); const t = tw(P.key), h = t.w / 2, nx = t.door.nx, nz = t.door.nz;
-        const at = (b) => ({ x: t.x + nx * b, z: t.z + nz * b }), me = at(-(h + ${back})), start = at(h + 8);
-        pose(me.x, me.z, nx, nz); R.step(2); const p0 = { x: m0().pos.x, z: m0().pos.z };
-        const s = R.spawn('bouncer', start.x + 30, start.z + 30), q = G.robots.find((o) => o.id === s.id);
-        q.pos.x = start.x; q.pos.z = start.z; q.pos.y = R.World.h(start.x, start.z); q.legHeading = q.torsoYaw = Math.atan2(nx, nz); q.ai.mode = 'stalk'; q.ai.t = 0.6; q.ai.alert = 0;
-        const st0 = q.stomps || 0; let entries = 0, hopIns = 0, insideN = 0, wasIn = false, wasAir = false, engagedT = 0, roundAt = null, maxIn = -Infinity, moved = 0, closest = Infinity;
-        for (let k = 0; k < 720; k++) { R.step(5); calm(); const m = m0(); m.health = m.maxHealth || 100; moved = Math.max(moved, Math.hypot(m.pos.x - p0.x, m.pos.z - p0.z));
-          if (q.ai.mode !== 'roam') engagedT++;
-          const inT = W.inTower(q.pos.x, q.pos.z, 0)?.key === t.key; if (inT) { insideN++; maxIn = Math.max(maxIn, h - loc(t, q.pos.x, q.pos.z).b); if (!wasIn) { if (wasAir || q.air) hopIns++; else entries++; } } wasIn = inT; wasAir = !!q.air;
-          const lp = loc(t, q.pos.x, q.pos.z); closest = Math.min(closest, Math.hypot(q.pos.x - m.pos.x, q.pos.z - m.pos.z));
-          if (roundAt == null && !inT && (lp.b < -h || (q.stomps || 0) > st0)) roundAt = +((k + 1) * 5 / 60).toFixed(1); }
-        const e = loc(t, q.pos.x, q.pos.z), res = { key: P.key, w: t.w, D: t.door.width, entries, hopIns, insideN, engagedT, roundAt, stomps: (q.stomps || 0) - st0, maxIn: +maxIn.toFixed(2), closest: +closest.toFixed(1), moved: +moved.toFixed(2), mode: q.ai.mode, end: { a: +e.a.toFixed(1), b: +e.b.toFixed(1) }, loaded: !!real(P.key) };
-        q.air = null; q.pos.x += 5000; return res;
-      } finally { Math.random = rnd; } })()`);
-    ok(`#231: a Bouncer chasing player 1, who stands still ${back} m behind a ${W0} m tower (${r.D} m door) for 60 s, goes round it, not in and out of the doorway (${r.entries} times in at the door, ${r.hopIns} hops in, ${r.insideN} of 720 samples inside; round at ${r.roundAt} s, ${r.stomps} stomps)`, !r.none && r.w === W0 && r.loaded && r.engagedT > 0 && r.moved < 0.5 && r.entries <= 1 && r.hopIns === 0 && r.roundAt != null, r);
-  }
+  await check231(C, ok, [[12, 10], [12, 14]]);
+  await saves(C, ok);
+}
+
+async function logic6(C, ok) {
+  let r; await fresh(C);
+  await check231(C, ok, [[12, 20], [16, 10], [16, 14], [20, 10], [20, 14]]);
 
   // ---- #222: the Copier and the towers. (1) Its saucer sent in from 30 m past the nearest tower's door side to player 1
   // standing 20 m behind its back wall, so the straight way in runs through the tower (at COPIER.fly, 16 m up, under every
@@ -1363,9 +1530,11 @@ async function runLogic(C) {
     !r.none && r.restored && r.drops.length === 3 && r.drops.every((q) => q.inside === r.key && q.stubbed === 48 && q.inTower === null && q.near === null) && r.all > 0 && r.bad.length === 0, r);
 
   // ---- saves
-  r = await C.ev(String.raw`(() => { ${H} return { k0: window.__k0, k1: keys(), r0: window.__r0, r1: Object.keys(rec() || {}).sort() }; })()`);
-  ok('the storage keys the same, nothing new in the record', JSON.stringify(r.k0) === JSON.stringify(r.k1) && r.r0.every((k) => r.r1.includes(k)) && r.r1.every((k) => r.r0.includes(k) || !/tower|people|inside|city/i.test(k)), r);
+  await saves(C, ok);
+}
 
+async function logic7(C, ok) {
+  let r;
   // ---- #283: a downed robot of any kind stays out of a tower, not only a Bouncer. keepOut put back only roaming robots and
   // Bouncers, so player 1 driving past a downed robot on a doorstep pushed it in. Measured with this check on the game
   // before #291 (1514532): a Charger, clone or Knight inside for 92 to 443 ticks (the Knight longest), up to 0.12 m into a
@@ -1423,24 +1592,7 @@ async function runLogic(C) {
   // ---- #245: a squadmate whose leader goes past a tower goes round it and catches up (on a fresh page, after the saves
   // check, as fixing a robot saves the squad). It steered straight at its slot, so it stood behind the wall or walked in
   // at the door and stayed there
-  const SOLVE = String.raw`
-    const st = (id) => R.state().robots.find((q) => q.id === id);
-    const solve = (id) => {
-      for (let pass = 0; pass < 12; pass++) {
-        const s = st(id); if (!s || s.state === 'ally') return true;
-        for (const [k, q] of (s.board?.puzzles || []).entries()) if (!q.done) R.puzzle(id, k, q.answer);
-        const t = st(id); if (!t || t.state === 'ally') return true;
-        const Wi = t.wires; if (!Wi) break;
-        for (let i = 0; i < Wi.plugs.length; i++) {
-          if (Wi.link[i] >= 0) continue;
-          if (Wi.burnt[i]) { R.patch(id, i); continue; }
-          if (Wi.typed[i]) { R.type(id, i, Wi.facts[i].answer, 1500); continue; }
-          const j = Wi.facts ? Wi.answers.findIndex((a, j) => a === Wi.facts[i].answer && !Wi.link.includes(j)) : Wi.ports.findIndex((p, j) => p.color === Wi.plugs[i].color && !Wi.link.includes(j));
-          if (j >= 0) R.wire(id, [[i, j]], 1500);
-        }
-      }
-      const s = st(id); return !s || s.state === 'ally';
-    };`;
+  // (the squad-fixing helper, SOLVE: with the page helpers, above runLogic)
   for (const [type, W0, how, SL] of [['bouncer', 12, 'moved', 0], ['charger', 16, 'moved', 0], ['bouncer', 16, 'walks round', 1], ['charger', 16, 'walks round', 0]]) {
     await C.ev(`localStorage.clear()`); await C.open(1280, 800, false);
     await C.ev(String.raw`(() => { ${H} R.player('tester'); R.world(true); R.start(0); R.manual(true); R.step(2); return true; })()`);
@@ -1809,6 +1961,10 @@ async function runLogic(C) {
       }
     }
   }
+}
+
+async function logic8(C, ok) {
+  let r;
   // ---- #304 (PR #294's last review): player 1 stands gap m out from a tower's door facing the tower, the mates in their
   // slots (standing there `st` s), then turns to face away and walks out (5.5 m/s), stopping 4, 8 and 11 m out from the
   // door, 15 s each. A Ninja rocked at the 8 m stop (still by the tower) and was held there 11-15 m off its slot, alone and
@@ -1961,7 +2117,6 @@ async function runLogic(C) {
         !r.none && !r.notMate && walks.length === TURNS.length && !rock.length && !slow.length && res.every((x) => !x.lost), { none: r.none, notMate: r.notMate, at: r.at, res });
     }
   }
-  return out;
 }
 const WI_PEOPLE = () => '2-4';
 
@@ -1982,34 +2137,53 @@ async function runTouch(C) {
 }
 
 
-async function main() {
-  const all = []; const unfinished = [];
-  for (const run of runs) {
-    const S = launch(); const t0 = Date.now();
-    try {
-      const C = await connect(S);
-      const res = run === 'logic' ? await runLogic(C) : await runTouch(C);
-      if (C.errs.length) res.push({ name: run + ': no page errors', pass: false, got: C.errs.slice(0, 10) });
-      else res.push({ name: run + ': no page errors', pass: true });
-      all.push(...res);
-      const bad = res.filter((r) => !r.pass);
-      if (!json) {
-        console.log(`${run}: ${res.length - bad.length}/${res.length} pass  (${((Date.now() - t0) / 1000).toFixed(1)} s)${bad.length ? '  FAIL' : ''}`);
-        for (const r of bad) console.log('  FAIL ' + r.name + '\n       ' + JSON.stringify(r.got)?.slice(0, 900));
-      }
-    } catch (e) {
-      unfinished.push(run + ': ' + (e?.message || e));
-      if (!json) console.log(`${run}: did not finish: ${e?.message || e}`);
-    } finally { await kill(S); }
-  }
+// #332: the logic run is in parts, each run by itself with --part N: its own node process, its own Chrome and its own hard
+// cap (PART_TIMEOUT_MS). Whole, it took up to 30 min on a busy laptop, past what one test command is given; each part is a
+// few minutes. The touch run is the last part. With no --part every part runs, one after the other, each as its own
+// process (node scripts/rb-world-city.mjs --part N), so none of them shares a page, a Chrome or a clock with another
+const LOGIC = [logic1, logic2, logic3, logic4, logic5, logic6, logic7, logic8];
+const PARTS = LOGIC.length + 1;
+
+async function runPart(n) {
+  if (!(Number.isInteger(n) && n >= 1 && n <= PARTS)) { console.log(`--part takes 1 to ${PARTS} (${PARTS}: the touch run), not ${n}`); return 2; }
+  const all = []; const unfinished = []; const run = n <= LOGIC.length ? 'logic' : 'touch', name = `part ${n} of ${PARTS} (${run})`;
+  const S = launch(); const t0 = Date.now();
+  try {
+    const C = await connect(S);
+    const res = run === 'logic' ? await runLogic(C, LOGIC[n - 1]) : await runTouch(C);
+    if (C.errs.length) res.push({ name: run + ': no page errors', pass: false, got: C.errs.slice(0, 10) });
+    else res.push({ name: run + ': no page errors', pass: true });
+    all.push(...res);
+    const bad = res.filter((r) => !r.pass);
+    if (!json) {
+      console.log(`${name}: ${res.length - bad.length}/${res.length} pass  (${((Date.now() - t0) / 1000).toFixed(1)} s)${bad.length ? '  FAIL' : ''}`);
+      for (const r of bad) console.log('  FAIL ' + r.name + '\n       ' + JSON.stringify(r.got)?.slice(0, 900));
+    }
+  } catch (e) {
+    unfinished.push(name + ': ' + (e?.message || e));
+    if (!json) console.log(`${name}: did not finish: ${e?.message || e}`);
+  } finally { await kill(S); }
   const failed = all.filter((r) => !r.pass);
-  if (json) console.log(JSON.stringify({ url, runs, checks: all, failed: failed.length, unfinished }, null, 1));
-  else console.log(`${url}\n${all.length - failed.length}/${all.length} checks pass${unfinished.length ? `, ${unfinished.length} run(s) did not finish` : ''}: ${failed.length || unfinished.length ? 'FAIL' : 'PASS'}`);
+  if (json) console.log(JSON.stringify({ url, part: n, parts: PARTS, checks: all, failed: failed.length, unfinished }, null, 1));
+  else console.log(`${url} ${name}\n${all.length - failed.length}/${all.length} checks pass${unfinished.length ? `, did not finish` : ''}: ${failed.length || unfinished.length ? 'FAIL' : 'PASS'}`);
   return unfinished.length ? 2 : failed.length ? 1 : 0;
 }
 
+// every part, one after the other, each its own process; exit 2 if any part could not finish, else 1 if any failed
+async function runAll() {
+  const list = Array.from({ length: logicOnly ? LOGIC.length : PARTS }, (_, i) => i + 1), codes = [];
+  for (const n of list) {
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), target, '--part', String(n), ...(json ? ['--json'] : [])], { stdio: 'inherit' });
+    children.add(child);
+    codes.push(await new Promise((r) => child.on('exit', (c) => { children.delete(child); r(c ?? 2); })));
+  }
+  const worst = codes.some((c) => c !== 0 && c !== 1) ? 2 : codes.some((c) => c === 1) ? 1 : 0;
+  if (!json) console.log(`${url}\nall ${list.length} parts: ${list.map((n, i) => `${n} ${codes[i] === 0 ? 'pass' : codes[i] === 1 ? 'FAIL' : 'did not finish'}`).join(', ')}: ${worst ? 'FAIL' : 'PASS'}`);
+  return worst;
+}
+
 let code = 2;
-try { code = await main(); }
+try { code = part ? await runPart(part) : await runAll(); }
 catch (e) { console.error('check failed: ' + (e?.stack || e?.message || e)); }
 finally { await kill(shared); }
 process.exit(code);
