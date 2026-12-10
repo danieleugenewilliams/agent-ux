@@ -3174,7 +3174,7 @@ const Two = {
     if (!Array.isArray(m.ps)) return 0; let n = 0;
     for (const q of m.ps.slice(0, 60)) {
       if (!Array.isArray(q)) continue; const [cx, cz, t, k] = q, fx = Number(q[4]), fz = Number(q[5]), l = Math.hypot(fx, fz);
-      if (!Number.isInteger(cx) || !Number.isInteger(cz) || !Number.isInteger(k) || typeof t !== 'string' || !Object.hasOwn(PROP_DEFS, t) || !PROP_DEFS[t].knock) continue;
+      if (!Number.isInteger(cx) || !Number.isInteger(cz) || !Number.isInteger(k) || typeof t !== 'string' || !Object.hasOwn(PROP_DEFS, t) || !(PROP_DEFS[t].knock || t === 'fence')) continue;   // a fence: only the charge knocks it flat
       const c = chunks.get(cx + ',' + cz); if (!c) continue;   // not loaded here (the friend is far off): nothing to show
       const p = c.props.find((o) => o.t === t && o.k === k); if (!p || p.fallen) continue;
       const ok = Number.isFinite(l) && l > 0.5 && l < 1.5; knockProp(p, ok ? fx / l : 0, ok ? fz / l : 1, true); n++;

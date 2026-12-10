@@ -32,7 +32,8 @@
 //   WxH      - at that size in touch mode: every control (stick, buttons, pause, HUD chips) on screen with no overlap and no page
 //              scroll; the wheel's 31 slots, the book's 30 cards and the pause menu fit with no overlap.
 //   w4       - W4 (#166): the eleven new powers measured (crab, shark, octopus, whale, worm, beetle, centipede, polar bear, penguin,
-//              snake, camel), the rhino's charge (#315: 13 m/s for 10 s; it rams small trees and rocks over and runs on, a walking rhino
+//              snake, camel), the rhino's charge (#315: 13 m/s for 10 s; it rams small trees and rocks over and runs on, the ram tick neither
+//              pushing it back nor turning it (#319), a walking rhino
 //              is stopped by them, and it glances off a big one instead of sticking, never faster than it was going, a gentle stick included, and
 //              at a wedge of two big things close together it gets through or stops, never shaking back and forth), desert sand slowing all but its own animals, and a cave walked into with the stick: it gets dark (and
 //              light again outside, whatever the time of day), a centipede is live in its hall, its side wall stops you, the camera

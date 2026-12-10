@@ -32,7 +32,7 @@
 //              in both books; the octopus's ink hides it from the friend (no model, no face, no arrow) until it clears, in tag too;
 //              the snake's slither takes away its face and arrow but not its model; the camel can't be ridden; a charging rhino (#315) rams a small rock or tree over with a friend on its back and
 //              the rider stays on, sitting on its back, never bumped, and the rock or tree is down on the rider's page too (#319); a bear's Smash
-//              and an elephant's Stomp knock over the same props on the friend's page (#319); a friend on foot in its way is bumped aside (Daniel's pick); a race's flag never
+//              and an elephant's Stomp knock over the same props on the friend's page, and a fence the rhino knocks flat is flat there (#319); a friend on foot in its way is bumped aside (Daniel's pick); a race's flag never
 //              lands inside a cave's hill; a friend from a page before W4 (no world version) is told it's a different world; and a
 //              hi with all 30 animals passes the relay; #315: a friend on a W4 page (world version 4, before the rhino) is told it's a
 //              different world too.
@@ -810,6 +810,27 @@ async function runW4(CA, CB) {
       const f = await CB.ev('(window.__ww.fells?.() || { in: 0 })');
       ok(`#319: the ${form}'s power knocks over ${sm?.count} at once (${want} down near it on its page); on the friend's page the same ${b1.filter((q) => q[2]).length} are down and the rest still up (${same}; ${b0.filter((q) => q[2]).length} were down before; ${f.in - in0} knocked over from the friend)`,
         sm?.count >= 1 && want >= 1 && same && f.in - in0 >= sm.count && b0.filter((q) => q[2]).length < want, { sm, a1, b0, b1, f, in0 });
+    }
+    // #319: a fence the charging rhino knocks flat is flat on the friend's page too (fences aren't a smash's, so they're named apart)
+    const fen = await inPage(CA, `become('human'); const s0 = S();
+      for (let r = 0; r < 3000; r += 40) for (let k = 0, n = Math.max(1, Math.floor(r / 20)); k < n; k++) {
+        const a = k / n * Math.PI * 2; W.teleport(s0.x + Math.cos(a) * r, s0.z + Math.sin(a) * r); W.settle();
+        for (const f of W.propsNear(30).filter((q) => q.t === 'fence' && !q.fallen)) { const c = Math.cos(f.ry), s = Math.sin(f.ry), bx = f.x - s * 6, bz = f.z - c * 6; let dry = true;
+          for (let d = -1; d <= 10 && dry; d++) for (const w of [-2, 0, 2]) { const x = bx + s * d + c * w, z = bz + c * d - s * w; if (W.heightAt(x, z) < 0.8 || W.inRock(x, z, 1)) dry = false; }
+          if (!dry) continue; W.teleport(bx, bz); W.settle();
+          if (W.propsNear(20).some((q) => q.col > 0 && !q.fallen && Math.abs((q.x - bx) * c - (q.z - bz) * s) < q.col + 2.5 && (q.x - bx) * s + (q.z - bz) * c > -2 && (q.x - bx) * s + (q.z - bz) * c < 11)) continue;
+          return { x: bx, z: bz, fx: f.x, fz: f.z, yaw: Math.atan2(s, c), c, s }; } }
+      return null;`);
+    if (ok(`#319: found a fence with a clear run at it for the rhino`, !!fen, fen)) {
+      await inPage(CA, `become('rhino'); W.face(${fen.yaw}); W.step(2); return true;`);
+      await CB.ev(`window.__ww.teleport(${fen.x + fen.c * 4}, ${fen.z - fen.s * 4}); window.__ww.settle(); window.__ww.step(1)`); await sleep(300);
+      const r0 = (await CA.ev('window.__ww.state()')).rams;
+      await CA.ev(`window.__ww.face(${fen.yaw}); window.__ww.input({ y: -1, powerP: true }); window.__ww.step(1)`);
+      for (let k = 0; k < 35; k++) { await CA.ev('window.__ww.input({ y: -1 }); window.__ww.step(2)'); await sleep(20); }
+      await CA.ev('window.__ww.input({})'); await sleep(200); await CA.ev('window.__ww.step(1)');
+      const fa = await CA.ev(`(() => { const q = window.__ww.propsNear(80).find((q) => q.x === ${fen.fx} && q.z === ${fen.fz}); return { fallen: q && q.fallen, last: window.__ww.state().lastRam, rams: window.__ww.state().rams }; })()`);
+      const fbn = await CB.until(`(() => { const q = window.__ww.propsNear(80).find((q) => q.x === ${fen.fx} && q.z === ${fen.fz}); return q && q.fallen ? q : null; })()`, 2000);
+      ok(`#319: the charging rhino knocks a fence flat (${fa.fallen}, ${fa.last?.what}, ${fa.rams - r0} rams) and it's flat on the friend's page too (${!!fbn})`, fa.fallen && fa.last?.what === 'fence' && !!fbn, { fen, fa, fbn });
     }
     await inPage(CA, `return become('human');`);
   }
