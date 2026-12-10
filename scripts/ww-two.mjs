@@ -31,7 +31,8 @@
 //   w4       - W4 (#166): the new animals over the relay: each one's own new animals are lent to the friend; one met together is
 //              in both books; the octopus's ink hides it from the friend (no model, no face, no arrow) until it clears, in tag too;
 //              the snake's slither takes away its face and arrow but not its model; the camel can't be ridden; a charging rhino (#315) rams a small rock or tree over with a friend on its back and
-//              the rider stays on, sitting on its back, never bumped; a friend on foot in its way is bumped aside (Daniel's pick); a race's flag never
+//              the rider stays on, sitting on its back, never bumped, and the rock or tree is down on the rider's page too (#319); a bear's Smash
+//              and an elephant's Stomp knock over the same props on the friend's page (#319); a friend on foot in its way is bumped aside (Daniel's pick); a race's flag never
 //              lands inside a cave's hill; a friend from a page before W4 (no world version) is told it's a different world; and a
 //              hi with all 30 animals passes the relay; #315: a friend on a W4 page (world version 4, before the rhino) is told it's a
 //              different world too.
@@ -481,7 +482,7 @@ async function runTogether(CA, CB) {
 
   // ---- privacy: every frame both ways, on both Chromes
   const allFrames = [...CA.frames, ...CB.frames], names = [...NAMES, idA, idB], found = [];
-  const okTypes = new Set(['host', 'join', 'leave', 'room', 'peer-join', 'peer-left', 'err', 'hi', 'st', 'meet', 'mount', 'dismount', 'drop', 'game', 'want', 'reach', 'it', 'over', 'bump']);
+  const okTypes = new Set(['host', 'join', 'leave', 'room', 'peer-join', 'peer-left', 'err', 'hi', 'st', 'meet', 'mount', 'dismount', 'drop', 'game', 'want', 'reach', 'it', 'over', 'bump', 'fell']);
   for (const f of allFrames) { for (const n of names) if (f.data.includes(n)) found.push(n + ' in ' + f.data.slice(0, 120)); let m = null; try { m = JSON.parse(f.data); } catch {} if (!m || !okTypes.has(m.t) || /level|name|words|who/i.test(Object.keys(m).join(' ')) || (m.av && Object.keys(m.av).sort().join() !== 'color,icon')) found.push('odd frame ' + f.data.slice(0, 120)); }
   ok(`nothing about a player goes over the wire but an icon and a color: ${allFrames.length} WebSocket frames read, no name, profile id, level or words`, allFrames.length > 50 && !found.length, found.slice(0, 8));
 
@@ -771,6 +772,9 @@ async function runW4(CA, CB) {
       can.can && m && fell && sa.rams >= 1 && sa.lastRam?.t === lane.t && sa.x - lane.px > 3, { can, m, fell, sa });
     ok(`the rider stays on through the ram: still riding (${on}, carried: ${carry}), sitting on its back (${hd(sa, sb).toFixed(2)} m from its middle, ${(sb.y - sa.y).toFixed(2)} m up), on all the way (${seated.map((q) => q.on ? q.x : 'off').join(' ')})`,
       on && carry && seated.length && seated.every((q) => q.on) && hd(sa, sb) < 0.8 && Math.abs(sb.y - sa.y - (1.95 - 0.92)) < 0.35, { on, carry, seated, sa, sb });
+    // #319: the rammed prop falls on the rider's page too, not just on the rhino's
+    const fellB = await CB.until(`(() => { const q = window.__ww.propsNear(60).find((q) => q.x === ${lane.px} && q.z === ${lane.pz}); return q && q.fallen ? { q, f: (window.__ww.fells?.() || { in: 0 }) } : null; })()`, 2000);
+    ok(`#319: the ${lane.t} the rhino rammed is down on the rider's page too (${!!fellB}, ${fellB?.f.in} knocked over from the friend), not just on the rhino's (${fell})`, fell && !!fellB && fellB.f.in >= 1, { fell, fellB });
     await CB.ev('window.__ww.dismount()'); await sleep(200);
     // #315, Daniel's pick (A, 2026-12-08): the charge bumps the friend too. Never the rider on its back (not once in that ride); a
     // friend on foot in its way is bumped off to the side in a little hop, and the rhino runs on
@@ -784,6 +788,29 @@ async function runW4(CA, CB) {
     const fb = await CB.ev('window.__ww.bumps()'), fs1 = await CB.ev('window.__ww.state()'), ca = await CA.ev('window.__ww.state()');
     ok(`the charge bumps the friend: never the rider on its back (${nRide} bumps in that ride); a friend on foot in its way is bumped ${fb.n} time${fb.n === 1 ? '' : 's'} off to the side (${hd(fs1, fb0).toFixed(2)} m, ${(fs1.z - fb0.z).toFixed(2)} m sideways) and lands (${fs1.grounded}); the rhino runs on ${(ca.x - fb0.x).toFixed(1)} m past them (${ca.rams - rams0} rams)`,
       nRide === 0 && fb.n >= 1 && fb.n <= 2 && hd(fs1, fb0) > 1.2 && Math.abs(fs1.z - fb0.z) > 0.8 && fs1.grounded && ca.x - fb0.x > 2 && ca.rams > rams0, { nRide, fb, fb0, fs1, ca });
+    // #319: a bear's Smash and an elephant's Stomp: everything they knock over is down on the friend's page too (the stomp knocks
+    // over many at once). The friend stands near; each compares the props within 14 m of the smash on both pages
+    const downs = (C, x, z) => C.ev(`window.__ww.propsNear(80).filter((q) => q.knock && Math.hypot(q.x - ${x}, q.z - ${z}) < 14).map((q) => [q.x, q.z, q.fallen])`);
+    for (const [form, pick, need] of [['bear', '!q.big && q.t !== "drift" && q.t !== "fence"', 1], ['elephant', 'q.t !== "drift"', 8]]) {
+      const at = await inPage(CA, `become('human'); const s0 = S();
+        for (let r = 0; r < 1500; r += 40) for (let k = 0, n = Math.max(1, Math.floor(r / 20)); k < n; k++) {
+          const a = k / n * Math.PI * 2; W.teleport(s0.x + Math.cos(a) * r, s0.z + Math.sin(a) * r); W.settle();
+          const all = W.propsNear(40).filter((q) => q.knock && !q.fallen && ${pick});
+          const p = all.find((q) => Math.hypot(q.x - S().x, q.z - S().z) < 30 && W.heightAt(q.x - 2.5, q.z) > 0.8 && !W.inRock(q.x - 2.5, q.z, 1) && all.filter((o) => Math.hypot(o.x - q.x + 2.5, o.z - q.z) < 9).length >= ${need});
+          if (p) { W.teleport(p.x - 2.5, p.z); W.settle(); become('${form}'); W.face(Math.PI / 2); W.step(2); return { x: S().x, z: S().z, px: p.x, pz: p.z, t: p.t }; } }
+        return null;`);
+      if (!ok(`#319: found a spot for the ${form} by a ${at?.t}`, !!at, at)) continue;
+      await CB.ev(`window.__ww.teleport(${at.x - 4}, ${at.z + 4}); window.__ww.settle(); window.__ww.step(1)`); await sleep(300);
+      const in0 = (await CB.ev('(window.__ww.fells?.() || { in: 0 })')).in, b0 = await downs(CB, at.x, at.z);
+      const sm = await CA.ev('window.__ww.power()'); await CA.ev('window.__ww.step(1)'); await sleep(150); await CA.ev('window.__ww.step(1)');
+      const a1 = await downs(CA, at.x, at.z), want = a1.filter((q) => q[2]).length;
+      const b1 = await CB.until(`(() => { const d = ${JSON.stringify(a1.filter((q) => q[2]).map((q) => [q[0], q[1]]))}; const b = window.__ww.propsNear(80).filter((q) => q.knock && Math.hypot(q.x - ${at.x}, q.z - ${at.z}) < 14);
+        return d.every(([x, z]) => b.some((q) => q.x === x && q.z === z && q.fallen)) ? b.map((q) => [q.x, q.z, q.fallen]) : null; })()`, 2000) || await downs(CB, at.x, at.z);
+      const same = a1.length === b1.length && a1.every((q) => b1.some((o) => o[0] === q[0] && o[1] === q[1] && o[2] === q[2]));
+      const f = await CB.ev('(window.__ww.fells?.() || { in: 0 })');
+      ok(`#319: the ${form}'s power knocks over ${sm?.count} at once (${want} down near it on its page); on the friend's page the same ${b1.filter((q) => q[2]).length} are down and the rest still up (${same}; ${b0.filter((q) => q[2]).length} were down before; ${f.in - in0} knocked over from the friend)`,
+        sm?.count >= 1 && want >= 1 && same && f.in - in0 >= sm.count && b0.filter((q) => q[2]).length < want, { sm, a1, b0, b1, f, in0 });
+    }
     await inPage(CA, `return become('human');`);
   }
   // a race's flag never lands inside a cave's hill: the host 40 m out from a cave's door, facing in (60 m ahead is deep in the hill)

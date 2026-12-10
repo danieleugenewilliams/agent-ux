@@ -713,14 +713,19 @@ async function runW4(C) {
         if (!others.length) return { x: sx, z: sz, px: p.x, pz: p.z, t: p.t, big: p.big }; } } return null; };
     const at = (L) => W.propsNear(30).find((q) => q.x === L.px && q.z === L.pz);
     const runAt = (L, power, n, stick = 1) => { W.become('human'); W.teleport(L.x, L.z); W.become('rhino'); W.face(Math.PI / 2); W.step(3); const rams0 = S().rams;
-      W.input({ y: -stick, powerP: !!power }); let minSpeed = 99, maxSpeed = 0; for (let i = 0; i < n; i++) { W.step(1); maxSpeed = Math.max(maxSpeed, S().speed); if (i > 10) minSpeed = Math.min(minSpeed, S().speed); } const s = S(); W.input({});
-      return { past: +(s.x - L.px).toFixed(2), off: +(s.z - L.pz).toFixed(2), speed: +s.speed.toFixed(2), minSpeed: +minSpeed.toFixed(2), maxSpeed: +maxSpeed.toFixed(2), rams: s.rams - rams0, lastRam: s.lastRam, fallen: at(L).fallen }; };
+      W.input({ y: -stick, powerP: !!power }); let minSpeed = 99, maxSpeed = 0, minStep = 99, maxOff = 0, px = S().x;
+      for (let i = 0; i < n; i++) { W.step(1); const q = S(); maxSpeed = Math.max(maxSpeed, q.speed); if (i > 10) { minSpeed = Math.min(minSpeed, q.speed); minStep = Math.min(minStep, q.x - px); } maxOff = Math.max(maxOff, Math.abs(q.z - L.z)); px = q.x; } const s = S(); W.input({});
+      return { minStep: +minStep.toFixed(3), maxOff: +maxOff.toFixed(3), past: +(s.x - L.px).toFixed(2), off: +(s.z - L.pz).toFixed(2), speed: +s.speed.toFixed(2), minSpeed: +minSpeed.toFixed(2), maxSpeed: +maxSpeed.toFixed(2), rams: s.rams - rams0, lastRam: s.lastRam, fallen: at(L).fallen }; };
     const o = {};
     const a = lane(['savanna', 'forest', 'farm'], (p) => p.knock && !p.big && !p.fallen && p.col > 0 && p.t !== 'drift');
     if (a) { o.small = a; o.walk = runAt(a, false, 150); o.ram = runAt(a, true, 60); }
     const b = lane(['forest', 'savanna', 'farm'], (p) => p.col > 0.8 && !p.fallen && p.big && p.knock && p.t !== 'drift') || lane(['farm'], (p) => p.t === 'hay' && !p.fallen);
     if (b) { o.bigOne = b; o.walkBig = runAt(b, false, 150); o.glance = runAt(b, true, 90); o.soft = runAt(b, true, 150, 0.4); }
     W.become('human'); return o;`);
+  // #319: the ram is clean: the tick it knocks the thing over, it's neither pushed back off it nor sent glancing sideways (the
+  // continue after a ram in tickPlayer): every tick it goes the full 13 m/s along the lane, never off it
+  ok(`the ram doesn't stop or turn the rhino: through the ram every tick moves it ${r.ram?.minStep} m or more along the lane (13 m/s is ${(13 / 60).toFixed(3)} a tick) and it's never more than ${r.ram?.maxOff} m off the lane`,
+    r.small && r.ram.minStep > 0.9 * 13 / 60 && r.ram.maxOff < 0.05, r);
   ok(`a walking rhino is stopped by a small ${r.small?.t} (${r.walk?.past} m short of its middle after 2.5 s; it stays up: ${!r.walk?.fallen})`, r.small && r.walk.past < 0 && !r.walk.fallen && r.walk.rams === 0, r);
   ok(`a charging rhino rams it: the ${r.small?.t} falls over (${r.ram?.fallen}, ${r.ram?.rams} ram${r.ram?.rams === 1 ? '' : 's'}: ${JSON.stringify(r.ram?.lastRam)}), and it runs on ${r.ram?.past} m past it, never slowing below ${r.ram?.minSpeed} m/s`,
     r.small && r.ram.fallen && r.ram.rams >= 1 && r.ram.lastRam?.t === r.small.t && r.ram.past > 3 && r.ram.minSpeed > 12.5, r);
