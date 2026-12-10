@@ -35,7 +35,9 @@
 //              snake, camel), the rhino's charge (#315: 13 m/s for 10 s; it rams small trees and rocks over and runs on, the ram tick neither
 //              pushing it back nor turning it (#319), a walking rhino
 //              is stopped by them, and it glances off a big one instead of sticking, never faster than it was going, a gentle stick included, and
-//              at a wedge of two big things close together it gets through or stops, never shaking back and forth), desert sand slowing all but its own animals, and a cave walked into with the stick: it gets dark (and
+//              at a wedge of two big things close together it gets through or stops, never shaking back and forth), steep snow slopes and
+//              tight wedges (#322: the horse, cheetah and rhino, walking and with their powers, never faster than top speed + 1 m/s, never
+//              ending a tick more than 0.02 m inside a collider, and still climbing the slopes), desert sand slowing all but its own animals, and a cave walked into with the stick: it gets dark (and
 //              light again outside, whatever the time of day), a centipede is live in its hall, its side wall stops you, the camera
 //              stays inside with you, and the hill is solid from outside. Over it: an eagle flies across high up (no dark, no drop), lands
 //              on top, a walk off the top never drops into the hall, a centipede climbs up and over; a slithering snake passes a big rock.
@@ -852,6 +854,58 @@ async function runW4(C) {
     W.become('human'); return { notches: notches.map((q) => q.t + ' ' + q.gap + ' m'), named: notches.filter((q) => named.some(([x, z]) => Math.hypot(q.mx - x, q.mz - z) < 6)).length, runs, worstFlips, worstYaw, shaky, through, stopped, nNeither: neither.length, neither: neither.slice(0, 5), worst };`);
   ok(`a charging rhino in a notch stops cleanly (${r.notches?.length} notches, ${r.named} of them at the spots round-3 review named: ${r.notches?.join(', ')}; ${r.runs} runs of 100-200 ticks): ${r.shaky} runs shake, at most ${r.worstFlips} back-and-forth moves and ${r.worstYaw} yaw swings in a run; ${r.through} got through, ${r.stopped} stopped or steered off, ${r.nNeither} neither`,
     r.notches?.length >= 6 && r.named >= 2 && r.worstFlips <= 2 && r.worstYaw <= 2 && r.nNeither === 0, r);
+  // ---- #322: steep snow slopes (a grade of about 1) and tight wedges, for the horse, the cheetah and the rhino, walking and with their
+  // powers (gallop 14, burst 22, charge 13 m/s). On a slope a rock or drift the animal was above (the slope's higher than its top on
+  // the uphill side) shoved it out sideways the tick it dropped below the top: 30-110 m/s. In a wedge the second push-out left it up
+  // to 0.45 m inside the first and two in a tick lurched it across. Now: no tick faster than its top speed + SPIKE_SLACK m/s, never more
+  // than WEDGE_IN m inside a collider (by the game's own reach, the collider's radius + 0.7 of the animal's) at the end of any tick, and
+  // it still climbs: straight up the slopes it covers at least 0.4 of its flat ground in a second (the slope slows it, as it did before:
+  // main's page gives the same distances, horse 6.89 m of 9.15, cheetah's burst 10.35 of 22.37) and ends every run higher
+  const SPIKE_SLACK = 1, WEDGE_IN = 0.02;
+  r = await ev(String.raw`const TOP = { horse: [9, 14], cheetah: [8, 22], rhino: [6, 13] }, spots = [];
+    for (let t = 0; t < 200 && spots.length < 12; t++) { const f = findBiome('snow', W.SPAWN.x + t * 71, W.SPAWN.z - t * 53); if (!f) continue;
+      for (let k = 0; k < 400 && spots.length < 12; k++) { const x = f.x + (k % 20) * 3 - 30, z = f.z + Math.floor(k / 20) * 3 - 30; if (W.biomeAt(x, z) !== 'snow') continue;
+        const gx = W.heightAt(x + 0.5, z) - W.heightAt(x - 0.5, z), gz = W.heightAt(x, z + 0.5) - W.heightAt(x, z - 0.5), gr = Math.hypot(gx, gz);
+        if (gr > 0.9 && W.heightAt(x, z) > 1 && !spots.some((s) => Math.hypot(s.x - x, s.z - z) < 40)) spots.push({ x, z, gr, up: Math.atan2(gx, gz) }); } }
+    const o = { spots: spots.length, grade: +Math.min(...spots.map((s) => s.gr)).toFixed(2), forms: {} };
+    for (const form of ['horse', 'cheetah', 'rhino']) for (const power of [false, true]) {
+      const top = TOP[form][power ? 1 : 0]; let max = 0, worst = null, up = 0, upRuns = 0, minRise = 99;
+      for (const sp of spots) for (let a = 0; a < 8; a++) {
+        W.become('human'); W.teleport(sp.x, sp.z); W.settle(); W.become(form); W.face(sp.up + a * Math.PI / 4); W.step(3); const s0 = S();
+        W.input({ y: -1, powerP: power }); W.step(1); W.input({ y: -1 });
+        for (let i = 0; i < 60; i++) { W.step(1); const s = S(); if (s.speed > max) { max = s.speed; worst = { at: [sp.x, sp.z], a, i: i + 1, speed: +s.speed.toFixed(2) }; } }
+        const e = S(); W.input({});
+        if (a === 0) { upRuns++; up += Math.hypot(e.x - s0.x, e.z - s0.z); minRise = Math.min(minRise, e.y - s0.y); } }
+      o.forms[form + (power ? ' ' + ['', 'gallop', 'burst', 'charge'][['', 'horse', 'cheetah', 'rhino'].indexOf(form)] : '')] = { top, max: +max.toFixed(2), worst, up: +(up / upRuns).toFixed(2), flat: +(top * 61 / 60).toFixed(2), minRise: +minRise.toFixed(2) }; }
+    W.become('human'); return o;`);
+  const sl = Object.entries(r.forms || {});
+  ok(`steep snow slopes (${r.spots} spots, grade ${r.grade} or more; 8 ways from each, 1 s): no tick faster than top speed + ${SPIKE_SLACK} m/s (${sl.map(([k, v]) => k + ' ' + v.max + '/' + v.top).join(', ')}), and they still climb them: straight up they cover ${sl.map(([, v]) => v.up).join(', ')} m on average (on the flat ${sl.map(([, v]) => v.flat).join(', ')} m; at least 0.4 of it), every run higher at the end (by ${Math.min(...sl.map(([, v]) => v.minRise))} m at least)`,
+    r.spots >= 8 && r.grade >= 0.9 && sl.length === 6 && sl.every(([, v]) => v.max <= v.top + SPIKE_SLACK && v.up >= 0.4 * v.flat && v.minRise > 0.5), r);
+  r = await ev(String.raw`const TOP = { horse: [9, 14], cheetah: [8, 22], rhino: [6, 13] }, SOLID = (q) => q.col > 0 && !q.fallen, pairs = [], seen = new Set();
+    for (const bi of ['forest', 'snow', 'savanna', 'farm']) for (let t = 0; t < 40 && pairs.length < 12; t++) { const f = findBiome(bi, W.SPAWN.x + t * 83, W.SPAWN.z + t * 59); if (!f) continue; W.become('human'); W.teleport(f.x, f.z); W.settle();
+      const hard = W.propsNear(30).filter(SOLID);
+      for (let i = 0; i < hard.length && pairs.length < 12; i++) for (let j = i + 1; j < hard.length && pairs.length < 12; j++) { const a = hard[i], b = hard[j], dd = Math.hypot(b.x - a.x, b.z - a.z), gap = dd - a.col - b.col;
+        if (gap < -0.3 || gap > 1.6 || dd < 0.3) continue; const mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2, key = mx.toFixed(1) + ',' + mz.toFixed(1); if (seen.has(key)) continue;
+        const ux = (b.x - a.x) / dd, uz = (b.z - a.z) / dd; let dry = true;
+        for (let s = -8; s <= 8 && dry; s += 1) for (const l of [-2, 0, 2]) { const x = mx - uz * s + ux * l, z = mz + ux * s + uz * l; if (W.heightAt(x, z) < 0.8 || W.inRock(x, z, 1)) dry = false; }
+        if (!dry) continue; seen.add(key); pairs.push({ t: a.t + '-' + b.t, gap: +gap.toFixed(2), mx, mz, ux, uz }); } }
+    // how far inside a collider it is: the game's reach (its radius + 0.7 of the animal's), only colliders it's not up on top of
+    const inside = (s, R) => { let w = 0, t = null; for (const q of W.propsNear(6)) { if (!SOLID(q) || !(s.y < (q.top ?? Infinity) - 0.02)) continue; const v = q.col + R - Math.hypot(s.x - q.x, s.z - q.z); if (v > w) { w = v; t = q.t; } } return [w, t]; };
+    const o = { pairs: pairs.map((q) => q.t + ' ' + q.gap + ' m'), forms: {} };
+    for (const form of ['horse', 'cheetah', 'rhino']) for (const power of [false, true]) {
+      const R = W.FORMS[form].r * 0.7, top = TOP[form][power ? 1 : 0]; let runs = 0, maxIn = 0, worst = null, maxSpeed = 0, worstFlips = 0, through = 0;
+      for (const P2 of pairs) for (const side of [1, -1]) for (const ang of [-0.4, 0, 0.4]) for (const lat of [-0.5, 0, 0.5]) for (const sx of [0, 0.6, -0.6]) {
+        const nx0 = -P2.uz * side, nz0 = P2.ux * side, ca = Math.cos(ang), sa = Math.sin(ang), dx = nx0 * ca - nz0 * sa, dz = nx0 * sa + nz0 * ca;
+        W.become('human'); W.teleport(P2.mx - dx * 6 + P2.ux * lat, P2.mz - dz * 6 + P2.uz * lat); W.become(form); W.face(Math.atan2(dx, dz)); W.step(3);
+        W.input({ y: -1, x: sx, powerP: power }); W.step(1); W.input({ y: -1, x: sx }); runs++; let flips = 0, pv = null, pp = S();
+        for (let i = 0; i < 70; i++) { W.step(1); const s = S(), [v, t] = inside(s, R); if (v > maxIn) { maxIn = v; worst = { pair: P2.t + ' ' + P2.gap, in: t, i: i + 1, side, ang, lat, sx }; } maxSpeed = Math.max(maxSpeed, s.speed);
+          const m = [s.x - pp.x, s.z - pp.z]; if (pv && Math.hypot(...m) > 0.03 && Math.hypot(...pv) > 0.03 && m[0] * pv[0] + m[1] * pv[1] < 0) flips++; pv = m; pp = s; }
+        const e = S(); if ((e.x - P2.mx) * dx + (e.z - P2.mz) * dz > 1.5) through++; worstFlips = Math.max(worstFlips, flips); W.input({}); }
+      o.forms[form + (power ? '+power' : '')] = { top, runs, through, maxIn: +maxIn.toFixed(3), worst, maxSpeed: +maxSpeed.toFixed(2), worstFlips }; }
+    W.become('human'); return o;`);
+  const wd = Object.entries(r.forms || {});
+  ok(`tight wedges (${r.pairs?.length} pairs of colliders from overlapping to 1.6 m apart: ${r.pairs?.join(', ')}; ${wd[0]?.[1].runs} runs each): the horse, cheetah and rhino, walking and with their powers, end no tick more than ${WEDGE_IN} m inside a collider (${wd.map(([k, v]) => k + ' ' + v.maxIn).join(', ')} m), go no faster than top speed + ${SPIKE_SLACK} m/s (${wd.map(([k, v]) => v.maxSpeed + '/' + v.top).join(', ')}) and don't shake (at most ${Math.max(...wd.map(([, v]) => v.worstFlips))} back-and-forth); through: ${wd.map(([k, v]) => v.through).join(', ')} (a walking rhino is too wide for most of them)`,
+    r.pairs?.length >= 6 && wd.length === 6 && wd.every(([k, v]) => v.maxIn <= WEDGE_IN && v.maxSpeed <= v.top + SPIKE_SLACK && v.worstFlips <= 2 && (v.through > 0 || k === 'rhino')), r);
   // ---- in the water: the shark's dash, the octopus on the floor and its ink, the whale deep and its spout, the polar bear's swim
   r = await ev(String.raw`const w = findBiome('water', W.SPAWN.x, W.SPAWN.z, { depth: -6.5 }); if (!w) return { w: null };
     const sp = (form, power) => { W.become('human'); W.teleport(w.x, w.z); W.become(form); W.look(Math.PI / 2, 0.3); W.step(30); const x0 = S().x; W.input({ y: -1, powerP: !!power }); W.step(60); W.input({}); return +(S().x - x0).toFixed(2); };
