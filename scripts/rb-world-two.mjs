@@ -914,8 +914,12 @@ const RUNS = {
         badge: md.pilot?.badge.material.map?.image?.emblem?.icon ?? null }; };`;
     const mine = (C) => C.js(LOOK + 'return lookOf(m0().model);'), friend = (C) => C.js(LOOK + 'return lookOf(T.peer?.m?.model);');
     const same = (a, b) => !!a && !!b && JSON.stringify(a) === JSON.stringify(b);
-    // each page's own mech as built, and its friend's as drawn here, till they match (or 6 s)
-    const match = async () => { let v; await run(6000, async () => { v = { a: await mine(A), aSeen: await friend(B), b: await mine(B), bSeen: await friend(A) }; return same(v.a, v.aSeen) && same(v.b, v.bSeen); }); return v; };
+    // each page's own mech as built, and its friend's as drawn here, till they match (or 6 s). #331: first, till each page has
+    // said its look as it is now and its line has gone through (nothing queued, nothing waiting for the friend's ack: so the
+    // friend has it), or 20 s: a page drawing a new build here (software GL) can sit for seconds, and a read of both pages
+    // takes as long, so the 6 s alone could end before the look had been sent
+    const said = (C) => C.js(`const P = T.peer; return !!P && T.lookSent === JSON.stringify(T.lookOf()) && !P.q.length && !P.fly;`);
+    const match = async () => { await run(20000, async () => (await said(A)) && (await said(B))); let v; await run(6000, async () => { v = { a: await mine(A), aSeen: await friend(B), b: await mine(B), bSeen: await friend(A) }; return same(v.a, v.aSeen) && same(v.b, v.bSeen); }); return v; };
     // #316: on both pages, every geometry disposed from here on (three.js quietly uploads a disposed one again if it's still drawn,
     // so nothing would show it), and each time the friend's mech is drawn afresh (lookOn): whether a look had come, and the
     // emblem then on its back badge
