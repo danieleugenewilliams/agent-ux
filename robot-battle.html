@@ -18419,7 +18419,10 @@ const Two = {
     const stop = this.isStopped(), m = Game.humans[0].mech;
     if (stop && !this.stopped && P.hi && !P.paused) this.giveNear();
     this.stopped = stop;
-    { const lk = this.lookOf(), k = JSON.stringify(lk); if (k !== this.lookSent) { this.lookSent = k; this.say({ e: 'look', lk }); } }   // #311
+    // #311: the look, when it changes. #331: at the front of the line, and any older one not yet sent goes: a look is all the
+    // friend needs to draw the mech, so it needn't wait behind the robots handed over as this page paused (the garage opening:
+    // giveNear, a batch or more of 'give'), and an older look sent after it would draw the old build again
+    { const lk = this.lookOf(), k = JSON.stringify(lk); if (k !== this.lookSent) { this.lookSent = k; P.q = P.q.filter((o) => o.e !== 'look'); P.q.unshift({ e: 'look', lk }); } }
     this.flush();
     const s = { t: 'st', k: P.inSeq, m: [m.pos.x, m.pos.y, m.pos.z, m.legHeading, m.torsoYaw, m.aimPitch, m.speed, m.phase % (Math.PI * 200)].map(r2), h: [Math.round(m.health), m.maxHealth], p: stop ? 1 : 0, d: m.state === 'down' ? r2(Math.max(0.01, m.downT)) : 0 };
     if (m.hop) s.j = r2(m.hop.y);

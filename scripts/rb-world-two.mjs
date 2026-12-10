@@ -29,6 +29,8 @@
 //             paint, tiers), both ways; a change made in the garage while together shows on the other page once they're back
 //             out; and again after a leave and a join; the look frames hold only the look. (#316) The badge on its back too: the
 //             friend's own icon before their first look, their pilot's emblem after; and a fresh draw never disposes what it still draws
+//   garage  - (#331) builds in the garage while the robots handed over as it opened are still queued: the new look goes first,
+//             in the next batch; two builds in a row: the one before is never sent, and the friend's page ends on the last
 //   wire    - every frame sent: no name, id or record, at most 4096 bytes, inside the relay's caps; storage keys the same
 //   touch   - 844 x 390, 740 x 360, 667 x 375: the pause menu and each page of the panel fit, at most 4 touch buttons
 //
@@ -263,6 +265,23 @@ async function meet(x = 60, z = 60) {
 const QUIET = `for (const r of [...G.robots]) if (!r.net && r.state !== 'ally' && !r.ring) R.two.unlist(r), G.robots.includes(r) && R.two.away(r);`;
 async function quiet() { await A.js(QUIET + 'return 1;'); await B.js(QUIET + 'return 1;'); await run(1600); await A.js(QUIET + 'return 1;'); await B.js(QUIET + 'return 1;'); await run(1500); }
 const near = (a, b, d = 0.8) => Math.hypot(a.x - b.x, a.z - b.z) < d;
+
+// #311 (looks, garage): one reader for both pages and both builds (main's too): what the model shows
+const LOOK = `const lookOf = (md) => { if (!md) return null; const kinds = {}; for (const o of md.up?.meshes || []) if (o.parent) kinds[o.userData.upgrade] = (kinds[o.userData.upgrade] || 0) + 1;
+  const hex = (role) => (md.paintMats ? [...new Set([...md.paintMats[role].values()].map((c) => '#' + c.color.getHexString()))].sort() : null);
+  return { legs: md.legShape, legCount: md.legCount, torso: md.torsoShape, arms: md.armShape, kinds, finish: md.finish ?? null, body: hex('body'), trim: hex('trim'),
+    decal: md.decals?.planes.some((q) => q.visible) ? md.paintNow?.decal ?? null : 'none',
+    emblem: md.decals?.planes.some((q) => q.visible) ? md.decals.mat.map?.userData?.emblem ?? null : null, tiers: md.tierNow?.tiers ?? null, extras: (md.tierX || []).length,
+    badge: md.pilot?.badge.material.map?.image?.emblem?.icon ?? null }; };`;
+const mine = (C) => C.js(LOOK + 'return lookOf(m0().model);'), friend = (C) => C.js(LOOK + 'return lookOf(T.peer?.m?.model);');
+const same = (a, b) => !!a && !!b && JSON.stringify(a) === JSON.stringify(b);
+// each page's own mech as built, and its friend's as drawn here, till they match (or 6 s). #331: first, till each page has
+// said its look as it is now and its line has gone through (nothing queued, nothing waiting for the friend's ack: so the
+// friend has it), or 20 s: a page drawing a new build here (software GL) can sit for seconds, and a read of both pages
+// takes as long, so the 6 s alone could end before the look had been sent. (That wait can't tell where the look went in the
+// line, ahead of a queue or behind it: the garage row checks that)
+const said = (C) => C.js(`const P = T.peer; return !!P && T.lookSent === JSON.stringify(T.lookOf()) && !P.q.length && !P.fly;`);
+const match = async () => { await run(20000, async () => (await said(A)) && (await said(B))); let v; await run(6000, async () => { v = { a: await mine(A), aSeen: await friend(B), b: await mine(B), bSeen: await friend(A) }; return same(v.a, v.aSeen) && same(v.b, v.bSeen); }); return v; };
 
 const RUNS = {
   async rules(ok) {
@@ -905,17 +924,6 @@ const RUNS = {
       { n7, told8b, b7s, a7s });
   },
   async looks(ok) {
-    // #311: one reader for both pages and both builds (main's too): what the model shows
-    const LOOK = `const lookOf = (md) => { if (!md) return null; const kinds = {}; for (const o of md.up?.meshes || []) if (o.parent) kinds[o.userData.upgrade] = (kinds[o.userData.upgrade] || 0) + 1;
-      const hex = (role) => (md.paintMats ? [...new Set([...md.paintMats[role].values()].map((c) => '#' + c.color.getHexString()))].sort() : null);
-      return { legs: md.legShape, legCount: md.legCount, torso: md.torsoShape, arms: md.armShape, kinds, finish: md.finish ?? null, body: hex('body'), trim: hex('trim'),
-        decal: md.decals?.planes.some((q) => q.visible) ? md.paintNow?.decal ?? null : 'none',
-        emblem: md.decals?.planes.some((q) => q.visible) ? md.decals.mat.map?.userData?.emblem ?? null : null, tiers: md.tierNow?.tiers ?? null, extras: (md.tierX || []).length,
-        badge: md.pilot?.badge.material.map?.image?.emblem?.icon ?? null }; };`;
-    const mine = (C) => C.js(LOOK + 'return lookOf(m0().model);'), friend = (C) => C.js(LOOK + 'return lookOf(T.peer?.m?.model);');
-    const same = (a, b) => !!a && !!b && JSON.stringify(a) === JSON.stringify(b);
-    // each page's own mech as built, and its friend's as drawn here, till they match (or 6 s)
-    const match = async () => { let v; await run(6000, async () => { v = { a: await mine(A), aSeen: await friend(B), b: await mine(B), bSeen: await friend(A) }; return same(v.a, v.aSeen) && same(v.b, v.bSeen); }); return v; };
     // #316: on both pages, every geometry disposed from here on (three.js quietly uploads a disposed one again if it's still drawn,
     // so nothing would show it), and each time the friend's mech is drawn afresh (lookOn): whether a look had come, and the
     // emblem then on its back badge
@@ -976,6 +984,35 @@ const RUNS = {
     const looks = Wire.frames.map((f) => JSON.parse(f)).filter((m) => m.t === 'ev').flatMap((m) => m.l).filter((o) => o?.e === 'look');
     const ems = await A.js(`return R.PILOTS.map((P) => P.emblemIc);`);
     ok(`the look frames (${looks.length}) hold only the shapes, upgrade levels, parts on, finish, paint, an emblem icon and tiers`, looks.length >= 4 && looks.every((o) => Object.keys(o).sort().join() === 'e,lk' && Object.keys(o.lk).sort().join() === 'a,f,p,s,t,u' && o.lk.p.length === 4 && ems.includes(o.lk.p[3])), looks.slice(-2));
+  },
+  async garage(ok) {
+    // #331: garage builds while robots are being handed over. Opening the garage pauses this page, and a pause hands the friend
+    // every robot near them (giveNear: a 'give' each, more than one batch of the line), so the look said on the way back out
+    // has gives queued ahead of it. All in one go on the page, the game's own pulse called by hand (T.pulse), so no timing
+    // decides it: the garage opened (a pulse while paused: the gives, the first batch out and not yet acked), a build, out
+    // (a pulse: its look said), then at once another build, out (a pulse: its look said while the first is still queued)
+    await meet(); await quiet();
+    const at = await A.js(`const p = m0().pos; return [p.x, p.z];`), f0 = Wire.frames.length;
+    const r = await A.js(`const P = T.peer, open = () => { R.manual(true); document.dispatchEvent(new Event('pointerlockchange')); R.garage(true, 'mech'); return G.paused; },
+        out = () => { R.garage(false); document.getElementById('go')?.click(); T.pulse(); return { look: T.lookSent, q: P.q.map((o) => o.e), next: P.seq + 1 }; };
+      for (let i = 0; i < 24; i++) R.spawn('bouncer', ${at[0]} + 10 + (i % 6) * 3, ${at[1]} + 10 + Math.floor(i / 6) * 3);
+      R.Garage.rec().body.unlocked.push('tracks', 'wedge', 'barrels');
+      const paused = open(); T.pulse(); const gave = P.q.filter((o) => o.e === 'give').length + (P.fly?.m.l.filter((o) => o.e === 'give').length || 0), inFly = !!P.fly;
+      R.body('legs', 'tracks'); R.body('torso', 'wedge'); const b1 = out();
+      open(); R.body('legs', 'walker'); R.body('arms', 'barrels'); R.paint('#ff4d5e', '#e8ecf4', 'flames'); const b2 = out();
+      return { paused, gave, inFly, b1, b2, legs: m0().model.legShape, arms: m0().model.armShape, after: G.paused };`);
+    // the look of the last build goes in the very next batch this page sends, at its head: ahead of the gives still queued
+    // (on #311's page it went at the back of the line, behind them)
+    const frames = () => Wire.frames.slice(f0).map((f) => JSON.parse(f)).filter((m) => m.t === 'ev' && Array.isArray(m.l));
+    const carries = (m, k) => m.l.some((o) => o?.e === 'look' && JSON.stringify(o.lk) === k);
+    const sent2 = await run(8000, () => frames().find((m) => carries(m, r.b2.look)));
+    ok(`with the robots handed over still queued (${r.gave} gives, ${r.b1.q.filter((e) => e === 'give').length} not yet sent), the new build's look goes first, in the next batch out`,
+      r.paused && !r.after && r.gave > 0 && r.b1.q.includes('give') && r.b2.q.includes('give') && r.b2.next === r.b1.next && !!sent2 && sent2.n === r.b2.next && sent2.l[0]?.e === 'look' && carries({ l: [sent2.l[0]] }, r.b2.look),
+      { r: { ...r, b1: { ...r.b1, look: undefined }, b2: { ...r.b2, look: undefined } }, sent2: sent2 && { n: sent2.n, l: sent2.l.map((o) => o?.e) } });
+    // and the build before it, not yet sent when the last came, never goes: the friend's page draws the last build, as here
+    const v = await match(), sent1 = frames().some((m) => carries(m, r.b1.look));
+    ok("two builds in a row while the line is busy: the friend's page ends on the last one (the Walker, barrels, red paint), the one before never sent",
+      r.legs === 'walker' && r.arms === 'barrels' && !sent1 && v.aSeen?.legs === 'walker' && v.aSeen.arms === 'barrels' && v.aSeen.body?.includes('#ff4d5e') && same(v.a, v.aSeen), { sent1, a: v.a, aSeen: v.aSeen });
   },
   async wire(ok) {
     ok(`every frame fits the relay (${Wire.frames.length} frames, the longest ${Math.max(0, ...Wire.frames.map((f) => f.length))} bytes; none dropped by its caps)`, Wire.over === 0 && Wire.capped === 0, { over: Wire.over, capped: Wire.capped });
