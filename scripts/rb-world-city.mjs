@@ -131,7 +131,7 @@
 //              stops) and 1 m across from a 20 m one, stopping 6.5, 8.5 and 12.5 m out.
 //   touch  - at 844 x 390 with touch: a world run, player 1 inside a tower: at most 4 touch buttons, no sideways scroll.
 //
-// Usage (#332: in parts, each its own process, Chrome and 15 min cap; run them one by one, --part 1 to --part 9):
+// Usage (#332: in parts, each its own process, Chrome and 9 min cap; run them one by one, --part 1 to --part 9):
 //   node scripts/rb-world-city.mjs --part N            # ./robot-battle.html: part N (1-8 the logic run, 9 the touch run)
 //   node scripts/rb-world-city.mjs                     # every part, one after the other, each as its own process
 //   node scripts/rb-world-city.mjs --logic             # parts 1-8 only
@@ -205,8 +205,12 @@ const children = new Set();   // (runAll's part processes)
 process.on('exit', () => { killSync(shared); for (const c of children) try { c.kill('SIGKILL'); } catch {} });
 for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(sig, () => { for (const c of children) try { c.kill(sig); } catch {} kill(shared).finally(() => process.exit(code)); });
 // (#332) Each part's own cap. Whole, the logic run had 30 min (about 11 at low load once #270's open-ground block went
-// in, ~22 on a busy laptop by #296, and 1798 s, then over the cap, by #320); split, the longest part is PART_SLOWEST
-const PART_TIMEOUT_MS = 15 * 60 * 1000;
+// in, ~22 on a busy laptop by #296, and 1798 s, then over the cap, by #320). Split, the longest part took under 4 min
+// (part 8 230 s, part 7 225 s, part 1 187 s, the rest about a minute or less, at a load of 8 to 17): the one long page
+// had slowed itself down, its sections taking 5 to 10 times as long late in it as on a page of their own. 9 min leaves
+// room for a busier laptop and still ends, with Chrome closed and a message, inside the 10 min a foreground test command
+// is given
+const PART_TIMEOUT_MS = 9 * 60 * 1000;
 if (part) setTimeout(() => { console.error(`hard timeout: part ${part} over ${PART_TIMEOUT_MS / 60000} min; closing Chrome`); kill(shared).finally(() => process.exit(124)); }, PART_TIMEOUT_MS).unref();
 
 async function connect(S) {
@@ -325,6 +329,9 @@ const SOLVE = String.raw`
 
 // #231 (below, in runLogic's parts): one run per [tower size, metres behind its back wall] (#332: its seven runs are
 // split across two parts)
+// #332: every other robot is moved off each 5 ticks (as the #236 chase-in does), not only the world's: calm() leaves a
+// Copier's clone (no world key), and in a part on its own page the Copier had dropped one by player 1 that knocked them
+// 2 to 5 m in the minute (moved over 0.5), on both of part 5's rows; in the one long page it happened to be elsewhere
 async function check231(C, ok, runs) {
   let r;
   for (const [W0, back] of runs) {
@@ -338,8 +345,9 @@ async function check231(C, ok, runs) {
         pose(me.x, me.z, nx, nz); R.step(2); const p0 = { x: m0().pos.x, z: m0().pos.z };
         const s = R.spawn('bouncer', start.x + 30, start.z + 30), q = G.robots.find((o) => o.id === s.id);
         q.pos.x = start.x; q.pos.z = start.z; q.pos.y = R.World.h(start.x, start.z); q.legHeading = q.torsoYaw = Math.atan2(nx, nz); q.ai.mode = 'stalk'; q.ai.t = 0.6; q.ai.alert = 0;
+        const clear = () => { for (const o of G.robots) if (o !== q && o.state === 'glitched' && Math.abs(o.pos.x - t.x) < 2000) { o.air = null; o.pos.x += 5000; } }; clear();
         const st0 = q.stomps || 0; let entries = 0, hopIns = 0, insideN = 0, wasIn = false, wasAir = false, engagedT = 0, roundAt = null, maxIn = -Infinity, moved = 0, closest = Infinity;
-        for (let k = 0; k < 720; k++) { R.step(5); calm(); const m = m0(); m.health = m.maxHealth || 100; moved = Math.max(moved, Math.hypot(m.pos.x - p0.x, m.pos.z - p0.z));
+        for (let k = 0; k < 720; k++) { R.step(5); calm(); clear(); const m = m0(); m.health = m.maxHealth || 100; moved = Math.max(moved, Math.hypot(m.pos.x - p0.x, m.pos.z - p0.z));
           if (q.ai.mode !== 'roam') engagedT++;
           const inT = W.inTower(q.pos.x, q.pos.z, 0)?.key === t.key; if (inT) { insideN++; maxIn = Math.max(maxIn, h - loc(t, q.pos.x, q.pos.z).b); if (!wasIn) { if (wasAir || q.air) hopIns++; else entries++; } } wasIn = inT; wasAir = !!q.air;
           const lp = loc(t, q.pos.x, q.pos.z); closest = Math.min(closest, Math.hypot(q.pos.x - m.pos.x, q.pos.z - m.pos.z));
@@ -924,8 +932,8 @@ async function logic3(C, ok) {
   // towards and away from the door over the last 40 s, in on every push and back out on every let-go: separate() gave each
   // pinned pair's push back one at a time, each worked out with the other pair's push still on the mech, so where it came
   // to rest hung on how far it walked that tick. Each row passes when the mech turns round at most 12 times (settling in,
-  // all in the first 40 s) and none in the last 40 s, swings less than 0.005 m over them, and is still never more than
-  // PIN_SINK (0.25 m, +0.01) into either Sniper at the end
+  // all in the first 40 s) and none in the last 40 s, swings less than 0.005 m over them, and ends up against them: at
+  // least 0.2 m into one, never more than PIN_SINK (0.25 m, +0.01) into either
   r = await C.ev(String.raw`(() => { ${H} let P = null;
     for (let k = 0; k < 40 && !P; k++) { if (!goCity(k)) break; const t = R.worldTowers().find((q) => q.w === 12); if (t) P = { k, key: t.key }; }
     if (!P) return { none: true };
@@ -956,7 +964,7 @@ async function logic3(C, ok) {
       return { key: P.key, rows };
     } finally { Math.random = rnd; R.hold('KeyW', false); } })()`);
   {
-    const still = (q) => q.loaded && q.down && q.inAt == null && q.qIn === 0 && q.flips <= 12 && q.late === 0 && q.swing < 0.005 && q.endSink.every((s) => s <= 0.26);
+    const still = (q) => q.loaded && q.down && q.inAt == null && q.qIn === 0 && q.flips <= 12 && q.late === 0 && q.swing < 0.005 && q.endSink.every((s) => s <= 0.26) && Math.max(...q.endSink) >= 0.2;
     ok(`#332: player 1 stop-start (45 ticks on, 45 off) between two downed Snipers wedged at a 12 m doorway's corners for 80 s doesn't rock: at most 12 turns round, none in the last 40 s, a swing under 0.005 m (${(r.rows || []).map((q) => `${q.ang} deg, ±${q.a} m: ${q.flips} turns, ${q.late} late, swing ${q.swing} m, ${q.endSink.join('/')} m in`).join('; ')})`,
       !r.none && r.rows.length === 3 && r.rows.every(still), (r.rows || []).filter((q) => !still(q)).length ? { key: r.key, bad: r.rows.filter((q) => !still(q)) } : r);
   }
