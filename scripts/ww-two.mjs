@@ -37,9 +37,10 @@
 //              hi with all 30 animals passes the relay; #315: a friend on a W4 page (world version 4, before the rhino) is told it's a
 //              different world too.
 //   bump     - #327: the charging rhino's friend bump, rule by rule, with a stand-in friend on a Node socket posed exactly. As the one
-//              bumped: a bump from a rhino 5.9 m away is applied, one from 7 m isn't, and a rider on the rhino gets none. As the rhino
-//              (standing still, charging): a friend held 1.2 m ahead is bumped at most once a second (2 or 3 times in 121 ticks), one
-//              2.4 m ahead (past the reach) never, and one posed as a rider ahead never.
+//              bumped: a bump from a rhino 5.9 m away is applied, one from 6.1 m isn't, and a rider on the rhino gets none. As the
+//              rhino (standing still, charging, stepped one tick at a time for 241 ticks): a friend held 1.2 m ahead is bumped once
+//              a second exactly (every gap 60 ticks), one 1.7 m ahead (just inside the 1.8 m reach) is bumped, one 1.9 m ahead
+//              (just past it) never, and one posed as a rider ahead never.
 //   keys     - one device by keyboard only (Esc, Tab, Enter: 2 PLAYERS, HOST; R rides, Space hops off; RACE), the other by gamepad
 //              only (Start, the d-pad, A: 2 PLAYERS, JOIN, the 4 pictures; X rides, A hops off; TAG).
 //   WxH      - at that size in touch mode (with a stand-in friend on a Node socket): the pause menu alone and together, the
@@ -873,7 +874,7 @@ async function runW4(CA, CB) {
 
 // ===========================================================================
 // bump (#327): the charging rhino's friend bump, one rule at a time. The friend is a stand-in on a Node socket, so every pose is
-// exactly where the check puts it (two pages can't hold a rider ahead of the rhino, or a rhino at 7 m, on purpose)
+// exactly where the check puts it (two pages can't hold a rider ahead of the rhino, or a rhino at 6.1 m, on purpose)
 // ===========================================================================
 async function runBump(C) {
   const out = [], ok = (name, pass, got) => { out.push({ name: 'bump: ' + name, pass: !!pass, got: pass ? undefined : got }); return !!pass; };
@@ -898,8 +899,8 @@ async function runBump(C) {
       const n1 = await C.ev('window.__ww.bumps().n'), r = await C.ev('window.__ww.ride()'); return { got: n1 - n0, g, on: r.on };
     };
     const near = await bumpMe({ f: 'rhino', x: home.x + 5.9, rd: 0 }); await C.ev('window.__ww.step(90)');
-    const far = await bumpMe({ x: home.x + 7 });
-    ok(`the distance limit (receiver): a bump from a rhino 5.9 m away is applied (${near.got}), one from 7 m away isn't (${far.got})`, near.got === 1 && far.got === 0 && near.g.grounded && far.g.grounded, { near, far });
+    const far = await bumpMe({ x: home.x + 6.1 });
+    ok(`the distance limit (receiver): a bump from a rhino 5.9 m away is applied (${near.got}), one from 6.1 m away isn't (${far.got})`, near.got === 1 && far.got === 0 && near.g.grounded && far.g.grounded, { near, far });
     // a rider on the friend's rhino gets no bump, even a real-looking one from right under them
     await put({ x: home.x + 1.5 }); await back();
     const m = await C.ev('window.__ww.mount()'); await C.ev('window.__ww.step(2)');
@@ -908,7 +909,8 @@ async function runBump(C) {
     ok(`the rider exemption (receiver): riding the friend's rhino (mounted: ${m}), a bump from it is ignored (${rid.got} applied) and the rider stays on (${rid.on})`, m && rid.got === 0 && rid.on, rid);
     await C.ev('window.__ww.dismount()'); await back();
     // ---- the sender (ramMore): this page is the charging rhino, standing still and facing +x; the friend is a guy on foot
-    // posed d m straight ahead (a rhino's reach for a guy is 1.1 + 0.4 + 0.3 = 1.8 m). 121 ticks is a little over 2 s
+    // posed d m straight ahead (a rhino's reach for a guy is 1.1 + 0.4 + 0.3 = 1.8 m). 241 ticks, one at a time, is a little over
+    // 4 s, and the tick of every bump is kept: once a second is a gap of exactly 60 ticks (61 allowed for float slack)
     await put({ f: 'human', x: home.x + 12, rd: 0 });
     const R0 = await inPage(C, `W.teleport(${home.x}, ${home.z}); W.settle(); become('rhino'); W.face(Math.PI / 2); W.step(10); const s = S(); return { x: s.x, y: s.y, z: s.z, form: s.form };`);
     const charge = async (d, rd) => {
@@ -917,19 +919,23 @@ async function runBump(C) {
       const c = await inPage(C, `if (S().charge > 0) { W.input({ powerP: true }); W.step(1); W.input({}); } W.step(30); W.input({ powerP: true }); W.step(1); W.input({}); W.step(61); return S().charge;`);
       await put({ x: R0.x + d, z: R0.z, y: R0.y, rd });
       const i0 = C.frames.length, q0 = f.q.filter((q) => q.t === 'bump').length, r0 = (await C.ev('window.__ww.state()')).rams;
-      const s = await C.ev('(() => { window.__ww.step(121); return window.__ww.state(); })()'); await sleep(250);
+      const at = await C.ev('(() => { const W = window.__ww, at = []; for (let i = 0; i < 241; i++) { const r = W.state().rams; W.step(1); const s = W.state(); if (s.rams > r && s.lastRam && s.lastRam.what === "friend") at.push(i); } return at; })()');
+      const s = await C.ev('window.__ww.state()'); await sleep(250);
       const sent = C.frames.slice(i0).filter((x) => x.dir === 'sent' && /"t":"bump"/.test(x.data)).length;
-      return { d, rd, charge: +c.toFixed(2), left: +s.charge.toFixed(2), sent, got: f.q.filter((q) => q.t === 'bump').length - q0, rams: s.rams - r0, last: s.lastRam?.what, moved: +Math.hypot(s.x - R0.x, s.z - R0.z).toFixed(2) };
+      const gaps = at.slice(1).map((t, i) => t - at[i]);
+      return { d, rd, charge: +c.toFixed(2), left: +s.charge.toFixed(2), sent, at, gaps, got: f.q.filter((q) => q.t === 'bump').length - q0, rams: s.rams - r0, last: s.lastRam?.what, moved: +Math.hypot(s.x - R0.x, s.z - R0.z).toFixed(2) };
     };
+    const steady = (r) => r.at.length >= 4 && r.at[0] <= 1 && r.gaps.every((g) => g === 60 || g === 61);
     const ahead = await charge(1.2, 0);
-    ok(`the rate limit (sender): charging for 121 ticks with a friend on foot held 1.2 m ahead, the rhino bumps them ${ahead.sent} times (${ahead.got} reach the friend), at most once a second`,
-      R0.form === 'rhino' && ahead.charge > 8.5 && ahead.left > 6.5 && ahead.sent >= 2 && ahead.sent <= 3 && ahead.got === ahead.sent && ahead.last === 'friend' && ahead.moved < 0.5, ahead);
-    const outOfReach = await charge(2.4, 0);
-    ok(`the distance limit (sender): the same friend 2.4 m ahead (past the 1.8 m reach) is bumped ${outOfReach.sent} times`, outOfReach.sent === 0 && outOfReach.rams === 0 && outOfReach.left > 6.5 && outOfReach.moved < 0.5, outOfReach);
+    ok(`the rate limit (sender): charging for 241 ticks with a friend on foot held 1.2 m ahead, the rhino bumps them ${ahead.sent} times (${ahead.got} reach the friend) at ticks ${ahead.at.join(', ')}: once a second exactly (gaps ${ahead.gaps.join(', ')})`,
+      R0.form === 'rhino' && ahead.charge > 8.5 && ahead.left > 4.5 && steady(ahead) && ahead.sent === ahead.at.length && ahead.got === ahead.sent && ahead.last === 'friend' && ahead.moved < 0.5, ahead);
+    const inReach = await charge(1.7, 0);
+    ok(`the distance limit (sender): the same friend 1.7 m ahead (just inside the 1.8 m reach) is bumped ${inReach.sent} times, at ticks ${inReach.at.join(', ')}`, steady(inReach) && inReach.sent === inReach.at.length && inReach.got === inReach.sent && inReach.left > 4.5 && inReach.moved < 0.5, inReach);
+    const outOfReach = await charge(1.9, 0);
+    ok(`the distance limit (sender): the same friend 1.9 m ahead (just past the 1.8 m reach) is bumped ${outOfReach.sent} times`, outOfReach.sent === 0 && outOfReach.rams === 0 && outOfReach.left > 4.5 && outOfReach.moved < 0.5, outOfReach);
     const rider = await charge(1.2, 1);
-    ok(`the rider exemption (sender): a friend posed as a rider (rd 1) 1.2 m ahead is bumped ${rider.sent} times`, rider.sent === 0 && rider.rams === 0 && rider.left > 6.5 && rider.moved < 0.5, rider);
-  } finally { clearInterval(pulse); try { f.close(); } catch {} }
-  await killRelayWait(R);
+    ok(`the rider exemption (sender): a friend posed as a rider (rd 1) 1.2 m ahead is bumped ${rider.sent} times`, rider.sent === 0 && rider.rams === 0 && rider.left > 4.5 && rider.moved < 0.5, rider);
+  } finally { clearInterval(pulse); try { f.close(); } catch {} await killRelayWait(R); }
   return out;
 }
 
