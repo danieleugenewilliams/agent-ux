@@ -2218,13 +2218,20 @@ function requestChange(id) {
   doChange(id); return true;
 }
 // #322: up on a tree's top or the barn roof (or over one) as a form that can't perch: put it on the ground just outside the one it's on,
-// between ticks (a push-out from inside in a tick would be a jump of up to the barn's whole width: a speed spike)
+// between ticks (a push-out from inside in a tick would be a jump of up to the barn's whole width: a speed spike). The spot has to be
+// clear of every collider (the game's reach: its radius + 0.7 of the animal's), or in a clump of trees or by a rock the next tick's
+// push-out shoves it out of the one it landed in (round 2 review: an elephant 0.65 m into a rock, 38.8 m/s). So it tries the way it
+// was off-centre first, then round the ring either side of it, then further out; if nothing near is clear (never seen), that first spot
+const clearOfProps = (x, z, r) => { for (const p of propsNear(x, z, r + 8)) { const d0 = PROP_DEFS[p.t]; if (d0.col && !p.fallen && Math.hypot(x - p.x, z - p.z) < d0.col * p.s + r + 0.05) return false; } return true; };
 function offHigh() {
   const r = FORMS[P.form].r * 0.7;
   for (const p of propsNear(P.x, P.z, r + 2)) { const d0 = PROP_DEFS[p.t]; if (!d0.high || !d0.col || p.fallen || P.y < p.y + 0.5) continue;
     const R = d0.col * p.s + r, dx = P.x - p.x, dz = P.z - p.z, d = Math.hypot(dx, dz); if (d >= R) continue;
-    const nx = d > 1e-3 ? dx / d : -Math.sin(P.yaw), nz = d > 1e-3 ? dz / d : -Math.cos(P.yaw);
-    placeAt(p.x + nx * (R + 0.05), p.z + nz * (R + 0.05)); return true; }
+    const a0 = d > 1e-3 ? Math.atan2(dx, dz) : P.yaw + Math.PI;
+    for (const out of [0.05, 0.3, 0.6, 1, 1.5, 2, 3, 4, 6, 8, 11, 15]) for (let k = 0; k < 24; k++) {
+      const a = a0 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI / 12, x = p.x + Math.sin(a) * (R + out), z = p.z + Math.cos(a) * (R + out);
+      if (clearOfProps(x, z, r)) { placeAt(x, z); return true; } }
+    placeAt(p.x + Math.sin(a0) * (R + 0.05), p.z + Math.cos(a0) * (R + 0.05)); return true; }
   return false;
 }
 function doChange(id) {
