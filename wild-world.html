@@ -1150,23 +1150,25 @@ const MODELS = {
 // zone 'shore' lives where the water is shallow (and the sand by it), deep (m) is how deep its water must be, cave: in a cave's hall.
 // swim (m/s) makes it a swimmer; cruise is how far under the top it swims ('floor': along the bottom).
 // ===========================================================================
+// #322 (Daniel, 2026-12-10): perch: it can stand on tree tops and the barn roof. Only animals that fly (eagle, beetle) or can
+// climb or crawl up there (cat, bear, snake, centipede); every other animal is kept off them (rocks, hay and drifts are ground for all)
 const ANIMALS = [
   { id: 'horse', name: 'Horse', biome: 'farm', beh: 'wander', speed: 9, r: 0.9, camH: 2.6, camD: 6.5, eye: 2.4, jump: 7.5 },
   { id: 'cow', name: 'Cow', biome: 'farm', beh: 'wander', speed: 5, r: 0.9, camH: 2.2, camD: 6, eye: 1.6, jump: 6 },
   { id: 'pig', name: 'Pig', biome: 'farm', beh: 'wander', speed: 5, r: 0.6, camH: 1.3, camD: 4.2, eye: 0.85, jump: 6.5 },
   { id: 'chicken', name: 'Chicken', biome: 'farm', beh: 'flee', flee: 3.5, speed: 4, r: 0.35, camH: 0.9, camD: 3.2, eye: 0.85, jump: 7 },
   { id: 'dog', name: 'Dog', biome: 'farm', beh: 'follow', speed: 7, r: 0.5, camH: 1.4, camD: 4.4, eye: 0.95, jump: 8 },
-  { id: 'cat', name: 'Cat', biome: 'farm', beh: 'flee', flee: 3.5, speed: 6, r: 0.4, camH: 1.0, camD: 3.4, eye: 0.72, jump: 8.5 },
+  { id: 'cat', name: 'Cat', biome: 'farm', beh: 'flee', flee: 3.5, speed: 6, r: 0.4, camH: 1.0, camD: 3.4, eye: 0.72, jump: 8.5, perch: true },
   { id: 'wolf', name: 'Wolf', biome: 'forest', beh: 'wander', speed: 8, r: 0.6, camH: 1.6, camD: 5, eye: 1.1, jump: 8.5 },
   { id: 'deer', name: 'Deer', biome: 'forest', beh: 'flee', flee: 4.5, speed: 8, r: 0.6, camH: 2.4, camD: 5.5, eye: 1.85, jump: 9 },
-  { id: 'bear', name: 'Bear', biome: 'forest', beh: 'wander', speed: 6, r: 0.9, camH: 2.2, camD: 6, eye: 1.35, jump: 6.5 },
+  { id: 'bear', name: 'Bear', biome: 'forest', beh: 'wander', speed: 6, r: 0.9, camH: 2.2, camD: 6, eye: 1.35, jump: 6.5, perch: true },
   { id: 'fox', name: 'Fox', biome: 'forest', beh: 'flee', flee: 4, speed: 7, r: 0.4, camH: 1.0, camD: 3.6, eye: 0.68, jump: 8 },
   { id: 'rabbit', name: 'Rabbit', biome: 'forest', beh: 'flee', flee: 4, speed: 6, r: 0.35, camH: 0.8, camD: 3.0, eye: 0.6, jump: 8 },
   { id: 'lion', name: 'Lion', biome: 'savanna', beh: 'wander', speed: 7, r: 0.8, camH: 2.0, camD: 5.8, eye: 1.3, jump: 8 },
   { id: 'elephant', name: 'Elephant', biome: 'savanna', beh: 'wander', speed: 5, r: 1.5, camH: 4.4, camD: 9.5, eye: 2.6, jump: 5 },
   { id: 'giraffe', name: 'Giraffe', biome: 'savanna', beh: 'wander', speed: 6, r: 0.9, camH: 5.6, camD: 9, eye: 4.25, jump: 6 },
   { id: 'cheetah', name: 'Cheetah', biome: 'savanna', beh: 'flee', flee: 4.5, speed: 8, r: 0.6, camH: 1.6, camD: 5, eye: 1.0, jump: 8.5 },
-  { id: 'eagle', name: 'Eagle', biome: 'water', beh: 'fly', speed: 3, r: 0.9, camH: 1.4, camD: 5.5, eye: 0.75, jump: 5 },
+  { id: 'eagle', name: 'Eagle', biome: 'water', beh: 'fly', speed: 3, r: 0.9, camH: 1.4, camD: 5.5, eye: 0.75, jump: 5, perch: true },
   { id: 'fish', name: 'Fish', biome: 'water', beh: 'swim', speed: 1.5, swim: 6, cruise: 2.2, r: 0.4, camH: 1.0, camD: 3.6, eye: 0.38, jump: 3 },
   { id: 'dolphin', name: 'Dolphin', biome: 'water', beh: 'swim', speed: 1.5, swim: 10, cruise: 1.3, r: 0.9, camH: 1.4, camD: 5.5, eye: 0.5, jump: 3 },
   // W4 (#166)
@@ -1175,11 +1177,11 @@ const ANIMALS = [
   { id: 'octopus', name: 'Octopus', biome: 'water', where: 'the sea', beh: 'floor', speed: 1.5, swim: 5, cruise: 'floor', r: 0.6, camH: 1.1, camD: 4, eye: 0.7, jump: 3 },
   { id: 'whale', name: 'Whale', biome: 'water', deep: -5.5, where: 'the deep sea', beh: 'swim', speed: 1, swim: 7, cruise: 3, r: 2.2, camH: 3, camD: 12, eye: 1.1, jump: 2 },
   { id: 'worm', name: 'Worm', biome: 'jungle', homes: ['farm', 'forest', 'jungle'], where: 'a farm, a forest or the jungle', beh: 'wander', speed: 2.5, r: 0.25, camH: 0.5, camD: 2.2, eye: 0.15, jump: 3 },
-  { id: 'beetle', name: 'Beetle', biome: 'jungle', where: 'the jungle', beh: 'wander', speed: 3, r: 0.3, camH: 0.6, camD: 2.5, eye: 0.32, jump: 6 },
-  { id: 'centipede', name: 'Centipede', biome: 'cave', cave: true, where: 'a cave', beh: 'wander', speed: 4, r: 0.35, camH: 0.6, camD: 2.7, eye: 0.26, jump: 4 },
+  { id: 'beetle', name: 'Beetle', biome: 'jungle', where: 'the jungle', beh: 'wander', speed: 3, r: 0.3, camH: 0.6, camD: 2.5, eye: 0.32, jump: 6, perch: true },
+  { id: 'centipede', name: 'Centipede', biome: 'cave', cave: true, where: 'a cave', beh: 'wander', speed: 4, r: 0.35, camH: 0.6, camD: 2.7, eye: 0.26, jump: 4, perch: true },
   { id: 'polarbear', name: 'Polar Bear', biome: 'snow', where: 'the snowy peaks', beh: 'wander', speed: 6, r: 0.9, camH: 2.2, camD: 6, eye: 1.35, jump: 6.5 },
   { id: 'penguin', name: 'Penguin', biome: 'snow', where: 'the snowy peaks', beh: 'wander', speed: 3, r: 0.35, camH: 1.3, camD: 3.6, eye: 1.0, jump: 5 },
-  { id: 'snake', name: 'Snake', biome: 'desert', where: 'the desert', beh: 'wander', speed: 4, r: 0.4, camH: 0.6, camD: 3.2, eye: 0.22, jump: 3 },
+  { id: 'snake', name: 'Snake', biome: 'desert', where: 'the desert', beh: 'wander', speed: 4, r: 0.4, camH: 0.6, camD: 3.2, eye: 0.22, jump: 3, perch: true },
   { id: 'camel', name: 'Camel', biome: 'desert', where: 'the desert', beh: 'wander', speed: 6, r: 1.0, camH: 3.0, camD: 7, eye: 2.6, jump: 6 },
   // #315
   { id: 'rhino', name: 'Rhino', biome: 'savanna', where: 'the savanna', beh: 'wander', speed: 6, r: 1.1, camH: 2.8, camD: 7, eye: 1.4, jump: 6 },
@@ -1281,10 +1283,11 @@ const CAVE_ROCKS = [
   [-8.2, 2.5, -9.5, 5, 1, 1.3, 1.8, 0x766d63], [8.2, 2.5, -9.5, 5, 1, 1.3, 1.8, 0x766d63], [0, 9.2, -9.5, 5, 1.4, 0.8, 1.7, 0x8c8378],
   [0, 3.5, -18.8, 4.5, 1.6, 1.2, 1.0, 0x766d63], [-9.5, 4, -3.5, 3, 1, 1.4, 1, 0x8c8378], [9.5, 4, -3.5, 3, 1, 1.4, 1, 0x8c8378], [0, 12.6, -9.5, 3, 1.4, 0.35, 1.6, 0x6f9a4a],
 ];
+// high (#322): a tree or the barn: its top is ground only to a form that can perch (fly or climb); to the rest it's solid all the way up
 const PROP_DEFS = {
-  pine: { cap: 34, col: 0.45, h: 6, knock: true, build: () => new Parts().cyl(0.22, 0.3, 1.4, 0x7a4a26, 0, 0.7, 0).cone(1.7, 2.6, 0x2e8b57, 0, 2.3, 0).cone(1.3, 2.1, 0x37a160, 0, 3.4, 0).cone(0.85, 1.7, 0x46b56c, 0, 4.4, 0) },
-  oak: { cap: 14, col: 0.5, h: 5, knock: true, build: () => new Parts().cyl(0.26, 0.34, 2.2, 0x7a4a26, 0, 1.1, 0).ball(1.8, 0x5cc24a, 0, 3.2, 0).ball(1.2, 0x7ad957, 0.9, 3.9, 0.3).ball(1.1, 0x4fb540, -0.8, 3.6, -0.4) },
-  acacia: { cap: 8, col: 0.35, h: 4, knock: true, build: () => new Parts().cyl(0.16, 0.24, 3.2, 0x8a5a2b, 0.2, 1.6, 0, 0, 0, -0.12).cyl(2.8, 2.4, 0.6, 0x8fb23a, 0.45, 3.45, 0, 0, 0, 0, 8).cyl(1.8, 1.9, 0.4, 0xa3c84a, 0.6, 3.9, 0.2, 0, 0, 0, 7) },
+  pine: { high: true, cap: 34, col: 0.45, h: 6, knock: true, build: () => new Parts().cyl(0.22, 0.3, 1.4, 0x7a4a26, 0, 0.7, 0).cone(1.7, 2.6, 0x2e8b57, 0, 2.3, 0).cone(1.3, 2.1, 0x37a160, 0, 3.4, 0).cone(0.85, 1.7, 0x46b56c, 0, 4.4, 0) },
+  oak: { high: true, cap: 14, col: 0.5, h: 5, knock: true, build: () => new Parts().cyl(0.26, 0.34, 2.2, 0x7a4a26, 0, 1.1, 0).ball(1.8, 0x5cc24a, 0, 3.2, 0).ball(1.2, 0x7ad957, 0.9, 3.9, 0.3).ball(1.1, 0x4fb540, -0.8, 3.6, -0.4) },
+  acacia: { high: true, cap: 8, col: 0.35, h: 4, knock: true, build: () => new Parts().cyl(0.16, 0.24, 3.2, 0x8a5a2b, 0.2, 1.6, 0, 0, 0, -0.12).cyl(2.8, 2.4, 0.6, 0x8fb23a, 0.45, 3.45, 0, 0, 0, 0, 8).cyl(1.8, 1.9, 0.4, 0xa3c84a, 0.6, 3.9, 0.2, 0, 0, 0, 7) },
   rock: { cap: 14, col: 0.95, h: 1.6, knock: true, build: () => new Parts().ball(1, 0x9aa3ad, 0, 0.45, 0, 1.1, 0.75, 1).ball(0.55, 0xb4bcc5, 0.5, 0.75, 0.2) },
   bush: { cap: 12, col: 0, h: 1.2, knock: true, build: () => new Parts().ball(0.8, 0x4caf50, 0, 0.5, 0).ball(0.6, 0x66c95a, 0.55, 0.45, 0.2).ball(0.18, 0xff4f6d, 0.3, 0.95, 0.5).ball(0.18, 0xff4f6d, -0.4, 0.8, 0.45) },
   grass: { cap: 70, col: 0, h: 0, build: () => new Parts().cone(0.08, 0.6, 0x58c04a, 0, 0.3, 0, 0, 0, 0.2, 3).cone(0.08, 0.5, 0x6fd35a, 0.12, 0.25, 0.05, 0, 0, -0.3, 3).cone(0.08, 0.45, 0x4cae3e, -0.1, 0.22, -0.06, 0.25, 0, 0, 3) },
@@ -1292,14 +1295,14 @@ const PROP_DEFS = {
   flowers: { cap: 12, col: 0, h: 0, build: () => { const P = new Parts(); [[0, 0, 0xff5d8f], [0.5, 0.3, 0xffd23f], [-0.4, 0.4, 0xffffff], [0.2, -0.5, 0xb26bff], [-0.5, -0.3, 0xff8a3d]].forEach(([x, z, c]) => P.box(0.04, 0.4, 0.04, 0x3e9e3e, x, 0.2, z).box(0.18, 0.12, 0.18, c, x, 0.42, z)); return P; } },
   hay: { cap: 4, col: 0.8, h: 1.4, build: () => new Parts().cyl(0.7, 0.7, 1.2, 0xe8c35a, 0, 0.7, 0, 0, 0, Math.PI / 2, 9).cyl(0.72, 0.72, 0.1, 0xc9a23e, 0, 0.7, 0, 0, 0, Math.PI / 2, 9) },
   fence: { cap: 16, col: 0, h: 0, build: () => new Parts().box(0.15, 1.1, 0.15, 0x9b6b43, 2, 0.55, 0).box(0.15, 1.1, 0.15, 0x9b6b43, -2, 0.55, 0).box(4.1, 0.12, 0.08, 0xf5f0e6, 0, 0.55, 0).box(4.1, 0.12, 0.08, 0xf5f0e6, 0, 0.92, 0) },
-  barn: { cap: 1, col: 6.2, h: 10, build: () => new Parts().box(8, 5, 10, 0xd9443a, 0, 2.5, 0).add(new THREE.CylinderGeometry(4.9, 4.9, 10.6, 3), 0x8e2b2b, 0, 6.44, 0, -Math.PI / 2, 0, 0, 1, 1, 0.6)
+  barn: { high: true, cap: 1, col: 6.2, h: 10, build: () => new Parts().box(8, 5, 10, 0xd9443a, 0, 2.5, 0).add(new THREE.CylinderGeometry(4.9, 4.9, 10.6, 3), 0x8e2b2b, 0, 6.44, 0, -Math.PI / 2, 0, 0, 1, 1, 0.6)
       .box(3, 3.6, 0.1, 0xf6efe0, 0, 1.8, 5.02).box(2.6, 3.2, 0.12, 0x8a3a2a, 0, 1.7, 5.04).box(0.2, 4, 0.14, 0xf6efe0, 0, 1.7, 5.06, 0, 0, 0.68).box(0.2, 4, 0.14, 0xf6efe0, 0, 1.7, 5.06, 0, 0, -0.68)
       .box(1.2, 1.2, 0.1, 0xf6efe0, 0, 6.2, 5.02).cyl(1.8, 1.8, 9, 0xc9ced6, 6.4, 4.5, 2.5, 0, 0, 0, 10).ball(1.85, 0x8e9aa8, 6.4, 9, 2.5) },
   // W4 (#166): the snowy peaks, the jungle, the desert and the caves
-  snowpine: { cap: 30, col: 0.45, h: 6, knock: true, build: () => new Parts().cyl(0.22, 0.3, 1.4, 0x6e4526, 0, 0.7, 0).cone(1.7, 2.6, 0x2a7350, 0, 2.3, 0).cone(1.3, 2.1, 0x2f8158, 0, 3.4, 0).cone(0.85, 1.7, 0x3a9264, 0, 4.4, 0)
+  snowpine: { high: true, cap: 30, col: 0.45, h: 6, knock: true, build: () => new Parts().cyl(0.22, 0.3, 1.4, 0x6e4526, 0, 0.7, 0).cone(1.7, 2.6, 0x2a7350, 0, 2.3, 0).cone(1.3, 2.1, 0x2f8158, 0, 3.4, 0).cone(0.85, 1.7, 0x3a9264, 0, 4.4, 0)
       .cone(1.2, 0.9, 0xf4f8ff, 0, 3.15, 0).cone(0.9, 0.8, 0xf4f8ff, 0, 4.15, 0).cone(0.55, 0.8, 0xffffff, 0, 5.0, 0) },
   drift: { cap: 10, col: 1.1, h: 1.3, knock: true, ice: true, build: () => new Parts().ball(1.3, 0xf4f8ff, 0, 0.25, 0, 1.4, 0.6, 1.0).ball(0.8, 0xe2ecf8, 0.75, 0.45, 0.25).ball(0.6, 0xffffff, -0.6, 0.55, -0.2) },
-  jtree: { cap: 22, col: 0.55, h: 8, knock: true, build: () => new Parts().cyl(0.3, 0.45, 6.2, 0x6b4a2b, 0, 3.1, 0).add(new THREE.IcosahedronGeometry(2.6, 0), 0x2f8f3a, 0, 6.6, 0, 0, 0, 0, 1.35, 0.5, 1.35)
+  jtree: { high: true, cap: 22, col: 0.55, h: 8, knock: true, build: () => new Parts().cyl(0.3, 0.45, 6.2, 0x6b4a2b, 0, 3.1, 0).add(new THREE.IcosahedronGeometry(2.6, 0), 0x2f8f3a, 0, 6.6, 0, 0, 0, 0, 1.35, 0.5, 1.35)
       .add(new THREE.IcosahedronGeometry(1.8, 0), 0x45b04c, 0.4, 7.6, -0.3, 0, 0, 0, 1.2, 0.55, 1.2).box(0.08, 2.4, 0.08, 0x3c8a2a, 1.6, 5.2, 0.6).box(0.08, 1.8, 0.08, 0x3c8a2a, -1.4, 5.5, -0.9).box(0.08, 2.0, 0.08, 0x3c8a2a, 0.3, 5.4, -1.8) },
   fern: { cap: 36, col: 0, h: 0, build: () => { const P = new Parts(); for (let k = 0; k < 5; k++) { const a = k / 5 * Math.PI * 2; P.box(0.22, 0.04, 0.9, k % 2 ? 0x3aa648 : 0x2c8c3a, Math.sin(a) * 0.4, 0.28, Math.cos(a) * 0.4, -0.5, a, 0); } return P; } },
   cactus: { cap: 10, col: 0.45, h: 3.4, knock: true, build: () => new Parts().cyl(0.3, 0.34, 3.2, 0x4f9a45, 0, 1.6, 0, 0, 0, 0, 8).cyl(0.3, 0.3, 0.12, 0x6bb85e, 0, 3.22, 0, 0, 0, 0, 8)
@@ -1916,9 +1919,10 @@ function climbTop(x, z, r) {
 // #322: the top of a collider the player is already on or above (walked onto it off a steep slope, or came down on it): ground to
 // stand on. Before, it was skipped while the player was above it and then, the tick the player dropped below its top, shoved out
 // sideways all at once (up to its whole width in a tick: 30-110 m/s spikes on steep snow slopes)
-function propFloor(x, z, r, y) {
+// (Daniel, 2026-12-10: a tree's top or the barn roof only for a form that can perch there; see perch on ANIMALS)
+function propFloor(x, z, r, y, perch) {
   let t = -Infinity;
-  for (const p of propsNear(x, z, r + 2)) { const d0 = PROP_DEFS[p.t]; if (!d0.col || p.fallen) continue; const top = p.y + d0.h * p.s;
+  for (const p of propsNear(x, z, r + 2)) { const d0 = PROP_DEFS[p.t]; if (!d0.col || p.fallen || (d0.high && !perch)) continue; const top = p.y + d0.h * p.s;
     if (y >= top - 0.05 && Math.hypot(x - p.x, z - p.z) < d0.col * p.s + r * 0.7) t = Math.max(t, top); }
   return t;
 }
@@ -1977,7 +1981,7 @@ function tickPlayer(dt, inp) {
     // W4: the beetle flies with its shell open: hold jump to climb while the buzz lasts (3 s), then it glides down
     if (inp.jump && P.buzz > 0) P.vy = Math.min(4, P.vy + 16 * dt); else P.vy = Math.max(P.buzz > 0 ? -1.2 : -2.2, P.vy - 6 * dt);
     P.x += mx * 7 * dt; P.z += mz * 7 * dt; P.y += P.vy * dt;
-    const floor = Math.max(groundAt(P.x, P.z), SEA - 0.2, hillFloor(P.x, P.z), propFloor(P.x, P.z, F.r, y0));
+    const floor = Math.max(groundAt(P.x, P.z), SEA - 0.2, hillFloor(P.x, P.z), propFloor(P.x, P.z, F.r, y0, F.perch));
     P.y = Math.min(P.y, floor + 25);
     if (P.y <= floor && P.vy <= 0) { P.y = floor; P.vy = 0; P.grounded = true; P.buzzing = false; P.buzz = 0; }
   } else if (f === 'eagle' && !P.grounded) {
@@ -1986,7 +1990,7 @@ function tickPlayer(dt, inp) {
     let sp = 10, vx = mx * sp, vz = mz * sp;
     if (P.swoop > 0) { vx = Math.sin(P.yaw) * 20; vz = Math.cos(P.yaw) * 20; P.vy = -1.5; }
     P.x += vx * dt; P.z += vz * dt; P.y += P.vy * dt;
-    const floor = Math.max(groundAt(P.x, P.z), SEA - 0.2, hillFloor(P.x, P.z), propFloor(P.x, P.z, F.r, y0));
+    const floor = Math.max(groundAt(P.x, P.z), SEA - 0.2, hillFloor(P.x, P.z), propFloor(P.x, P.z, F.r, y0, F.perch));
     P.y = Math.min(P.y, floor + 80);
     if (P.y <= floor) { P.y = floor; P.vy = 0; P.grounded = true; }
   } else {
@@ -2016,7 +2020,7 @@ function tickPlayer(dt, inp) {
     const climbing = f === 'centipede' && P.climb;
     floor = Math.max(floor, hillFloor(P.x, P.z, climbing));
     if (climbing) floor = Math.max(floor, climbTop(P.x, P.z, F.r));
-    else floor = Math.max(floor, propFloor(P.x, P.z, F.r, y0));   // #322
+    else floor = Math.max(floor, propFloor(P.x, P.z, F.r, y0, F.perch));   // #322
     const paddle = dNow > 1.25 && !isSwimmer(f) && !P.hop;   // the guy (and land animals) paddle at the top
     if (paddle) floor = SEA - (f === 'eagle' ? 0.2 : Math.min(1.3, FORMS[f].eye * 0.75));
     if (isSwimmer(f) && dNow > 0.9 && P.leap && P.vy < 0 && P.y < SEA - 0.3) { P.leap = false; P.vx = P.vz = 0; }
@@ -2044,7 +2048,7 @@ function tickPlayer(dt, inp) {
   const fwx = Math.sin(P.yaw), fwz = Math.cos(P.yaw), ahead = (dx, dz, d) => d < 1e-4 || (dx * fwx + dz * fwz) / d >= 0.5;
   // the glance happens once a tick, off the deepest contact, at the speed the rhino was really going (stick, sand and all)
   const moved = Math.hypot(P.x - x0, P.z - z0), wx = P.x - x0, wz = P.z - z0; let hit = null, contacts = 0;
-  const solids = !P.swimming && !(f === 'centipede' && P.climb) ? [...propsNear(P.x, P.z, 4)].filter((p) => !p.fallen && P.y < p.y + PROP_DEFS[p.t].h * p.s - 0.02) : [];   // on its top (#322) isn't in it
+  const solids = !P.swimming && !(f === 'centipede' && P.climb) ? [...propsNear(P.x, P.z, 4)].filter((p) => !p.fallen && (P.y < p.y + PROP_DEFS[p.t].h * p.s - 0.02 || (PROP_DEFS[p.t].high && !F.perch))) : [];   // on its top (#322) isn't in it; a tree or barn is solid all the way up to a form that can't perch
   if (solids.length) {
     for (const p of solids) {
       const d0 = PROP_DEFS[p.t]; if (p.fallen) continue;
@@ -2213,11 +2217,22 @@ function requestChange(id) {
   if (Change.gate) { Change.gate(id, () => doChange(id)); return 'gated'; }
   doChange(id); return true;
 }
+// #322: up on a tree's top or the barn roof (or over one) as a form that can't perch: put it on the ground just outside the one it's on,
+// between ticks (a push-out from inside in a tick would be a jump of up to the barn's whole width: a speed spike)
+function offHigh() {
+  const r = FORMS[P.form].r * 0.7;
+  for (const p of propsNear(P.x, P.z, r + 2)) { const d0 = PROP_DEFS[p.t]; if (!d0.high || !d0.col || p.fallen || P.y < p.y + 0.5) continue;
+    const R = d0.col * p.s + r, dx = P.x - p.x, dz = P.z - p.z, d = Math.hypot(dx, dz); if (d >= R) continue;
+    const nx = d > 1e-3 ? dx / d : -Math.sin(P.yaw), nz = d > 1e-3 ? dz / d : -Math.cos(P.yaw);
+    placeAt(p.x + nx * (R + 0.05), p.z + nz * (R + 0.05)); return true; }
+  return false;
+}
 function doChange(id) {
   if (!FORMS[id] || id === P.form) return false;
   if (Two.ride) Two.dismount('self');   // #160: a rider who changes hops off first
   const was = P.form; P.form = id;
   resetPowers(); P.vx = P.vz = 0;
+  if (!FORMS[id].perch) offHigh();   // #322: changed up on a tree or the barn into an animal that can't perch there: down beside it
   if (P.far) { P.far = false; loadR = LOAD_R; }
   if (id === 'eagle' && !P.grounded) P.vy = 0;
   setModel(id); Change.count++;
