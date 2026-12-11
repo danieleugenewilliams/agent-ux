@@ -1,0 +1,500 @@
+{
+ "about": "#342: fixtures for scripts/rb-saves-compat.mjs, made with this build on a fresh device with the clock and dice frozen, and a made-up player (\"Player A\"; the checks add \"Tester\"). storage: localStorage as each case starts it (raw strings): fresh; records (a record from before profiles, #49: no list); format2 (a player with a cleared wave, a saved squadbot and world finds, rings, beaten robots and smashed props, hand-added in the shapes the game saves). backups: format 1 (records and settings only) and format 2 (the backup of format2). Regenerate only from the current build and with made-up names.",
+ "storage": {
+  "fresh": {},
+  "records": {
+   "robotbattle.facts.p_tejzlc": "{\"v\":1,\"child\":\"p_tejzlc\",\"ladder\":\"start\",\"step\":1,\"opened\":[{\"step\":1,\"at\":1793000000000,\"by\":\"start\"}],\"wiring\":\"math\",\"inPlay\":[\"×2,5\",\"×4,5\",\"×2,2\"],\"facts\":{\"×2,3\":{\"op\":\"×\",\"a\":2,\"b\":3,\"s\":\"learning\",\"streak\":2,\"n\":2,\"right\":2,\"ms\":[1500,1500],\"hist\":[1,1],\"days\":[20752],\"missDay\":null,\"due\":0,\"box\":0,\"miss\":false,\"last\":1793000000000},\"×3,4\":{\"op\":\"×\",\"a\":3,\"b\":4,\"s\":\"learning\",\"streak\":2,\"n\":2,\"right\":2,\"ms\":[1500,1500],\"hist\":[1,1],\"days\":[20752],\"missDay\":null,\"due\":0,\"box\":0,\"miss\":false,\"last\":1793000000000},\"×2,5\":{\"op\":\"×\",\"a\":2,\"b\":5,\"s\":\"new\",\"streak\":1,\"n\":1,\"right\":1,\"ms\":[1500],\"hist\":[1],\"days\":[20752],\"missDay\":null,\"due\":0,\"box\":0,\"miss\":false,\"last\":1793000000000},\"×4,5\":{\"op\":\"×\",\"a\":4,\"b\":5,\"s\":\"new\",\"streak\":1,\"n\":1,\"right\":1,\"ms\":[1500],\"hist\":[1],\"days\":[20752],\"missDay\":null,\"due\":0,\"box\":0,\"miss\":false,\"last\":1793000000000},\"×2,2\":{\"op\":\"×\",\"a\":2,\"b\":2,\"s\":\"new\",\"streak\":1,\"n\":1,\"right\":1,\"ms\":[1500],\"hist\":[1],\"days\":[20752],\"missDay\":null,\"due\":0,\"box\":0,\"miss\":false,\"last\":1793000000000}},\"practice\":{\"2026-10-26\":10500},\"last\":null,\"created\":1793000000000,\"cheered\":{},\"garage\":{\"trophies\":{\"armour\":{\"n\":1,\"from\":{\"charger\":1}},\"scope\":{\"n\":1,\"from\":{\"sniper\":1}},\"rotor\":{\"n\":6,\"from\":{\"drone\":6}},\"spring\":{\"n\":1,\"from\":{\"bouncer\":1}}},\"upgrades\":{},\"paint\":null,\"unlocks\":[],\"fresh\":[],\"body\":{\"legs\":\"walker\",\"torso\":\"standard\",\"arms\":\"standard\",\"unlocked\":[],\"trophyLatch\":true,\"builds\":{},\"spiderLegs\":4,\"tierSeen\":{\"legs\":0,\"torso\":0,\"arms\":0,\"core\":0},\"tierUps\":[]},\"metal\":null},\"puzzles\":{\"seq\":0,\"seen\":{}},\"squad\":[{\"id\":\"sq-test-1\",\"type\":\"charger\",\"name\":\"Rusty\",\"gold\":false,\"glow\":null,\"upg\":{\"plating\":1,\"job\":0},\"health\":40,\"damage\":{\"hull\":0,\"legs\":0,\"power\":0,\"wiring\":0},\"down\":false,\"at\":1793000000000,\"wave\":1}],\"squadGone\":[{\"id\":\"sq-test-0\",\"how\":\"home\",\"at\":1793000000000}],\"waves\":{\"best\":1},\"mode\":\"normal\",\"world\":{\"taken\":[\"3,4:p0\",\"-2,1:p1\"],\"rings\":[\"5,-3\"],\"gone\":[\"3,4:r0\"],\"broken\":[\"1,1:k2\",\"1,1:k3\"]}}"
+  },
+  "format2": {
+   "robotbattle.child": "\"p_tejzlc\"",
+   "robotbattle.facts.p_tejzlc": "{\"v\":1,\"child\":\"p_tejzlc\",\"ladder\":\"start\",\"step\":1,\"opened\":[{\"step\":1,\"at\":1793000000000,\"by\":\"start\"}],\"wiring\":\"math\",\"inPlay\":[\"×2,5\",\"×4,5\",\"×2,2\"],\"facts\":{\"×2,3\":{\"op\":\"×\",\"a\":2,\"b\":3,\"s\":\"learning\",\"streak\":2,\"n\":2,\"right\":2,\"ms\":[1500,1500],\"hist\":[1,1],\"days\":[20752],\"missDay\":null,\"due\":0,\"box\":0,\"miss\":false,\"last\":1793000000000},\"×3,4\":{\"op\":\"×\",\"a\":3,\"b\":4,\"s\":\"learning\",\"streak\":2,\"n\":2,\"right\":2,\"ms\":[1500,1500],\"hist\":[1,1],\"days\":[20752],\"missDay\":null,\"due\":0,\"box\":0,\"miss\":false,\"last\":1793000000000},\"×2,5\":{\"op\":\"×\",\"a\":2,\"b\":5,\"s\":\"new\",\"streak\":1,\"n\":1,\"right\":1,\"ms\":[1500],\"hist\":[1],\"days\":[20752],\"missDay\":null,\"due\":0,\"box\":0,\"miss\":false,\"last\":1793000000000},\"×4,5\":{\"op\":\"×\",\"a\":4,\"b\":5,\"s\":\"new\",\"streak\":1,\"n\":1,\"right\":1,\"ms\":[1500],\"hist\":[1],\"days\":[20752],\"missDay\":null,\"due\":0,\"box\":0,\"miss\":false,\"last\":1793000000000},\"×2,2\":{\"op\":\"×\",\"a\":2,\"b\":2,\"s\":\"new\",\"streak\":1,\"n\":1,\"right\":1,\"ms\":[1500],\"hist\":[1],\"days\":[20752],\"missDay\":null,\"due\":0,\"box\":0,\"miss\":false,\"last\":1793000000000}},\"practice\":{\"2026-10-26\":10500},\"last\":null,\"created\":1793000000000,\"cheered\":{},\"garage\":{\"trophies\":{\"armour\":{\"n\":1,\"from\":{\"charger\":1}},\"scope\":{\"n\":1,\"from\":{\"sniper\":1}},\"rotor\":{\"n\":6,\"from\":{\"drone\":6}},\"spring\":{\"n\":1,\"from\":{\"bouncer\":1}}},\"upgrades\":{},\"paint\":null,\"unlocks\":[],\"fresh\":[],\"body\":{\"legs\":\"walker\",\"torso\":\"standard\",\"arms\":\"standard\",\"unlocked\":[],\"trophyLatch\":true,\"builds\":{},\"spiderLegs\":4,\"tierSeen\":{\"legs\":0,\"torso\":0,\"arms\":0,\"core\":0},\"tierUps\":[]},\"metal\":null},\"puzzles\":{\"seq\":0,\"seen\":{}},\"squad\":[{\"id\":\"sq-test-1\",\"type\":\"charger\",\"name\":\"Rusty\",\"gold\":false,\"glow\":null,\"upg\":{\"plating\":1,\"job\":0},\"health\":40,\"damage\":{\"hull\":0,\"legs\":0,\"power\":0,\"wiring\":0},\"down\":false,\"at\":1793000000000,\"wave\":1}],\"squadGone\":[{\"id\":\"sq-test-0\",\"how\":\"home\",\"at\":1793000000000}],\"waves\":{\"best\":1},\"mode\":\"normal\",\"world\":{\"taken\":[\"3,4:p0\",\"-2,1:p1\"],\"rings\":[\"5,-3\"],\"gone\":[\"3,4:r0\"],\"broken\":[\"1,1:k2\",\"1,1:k3\"]}}",
+   "robotbattle.pilot": "\"othello\"",
+   "robotbattle.profiles": "[{\"id\":\"p_tejzlc\",\"name\":\"Player A\",\"icon\":\"bow\",\"hex\":\"#3fb4ff\",\"ladder\":\"start\",\"wiring\":\"math\",\"created\":1793000000000}]"
+  }
+ },
+ "backups": {
+  "format1": {
+   "app": "robot-battle",
+   "format": 1,
+   "exported": "2026-01-15T12:00:00.000Z",
+   "device": "test device",
+   "data": {
+    "facts.p_tejzlc": {
+     "v": 1,
+     "child": "p_tejzlc",
+     "ladder": "start",
+     "step": 1,
+     "opened": [
+      {
+       "step": 1,
+       "at": 1793000000000,
+       "by": "start"
+      }
+     ],
+     "wiring": "math",
+     "inPlay": [
+      "×2,5",
+      "×4,5",
+      "×2,2"
+     ],
+     "facts": {
+      "×2,3": {
+       "op": "×",
+       "a": 2,
+       "b": 3,
+       "s": "learning",
+       "streak": 2,
+       "n": 2,
+       "right": 2,
+       "ms": [
+        1500,
+        1500
+       ],
+       "hist": [
+        1,
+        1
+       ],
+       "days": [
+        20752
+       ],
+       "missDay": null,
+       "due": 0,
+       "box": 0,
+       "miss": false,
+       "last": 1793000000000
+      },
+      "×3,4": {
+       "op": "×",
+       "a": 3,
+       "b": 4,
+       "s": "learning",
+       "streak": 2,
+       "n": 2,
+       "right": 2,
+       "ms": [
+        1500,
+        1500
+       ],
+       "hist": [
+        1,
+        1
+       ],
+       "days": [
+        20752
+       ],
+       "missDay": null,
+       "due": 0,
+       "box": 0,
+       "miss": false,
+       "last": 1793000000000
+      },
+      "×2,5": {
+       "op": "×",
+       "a": 2,
+       "b": 5,
+       "s": "new",
+       "streak": 1,
+       "n": 1,
+       "right": 1,
+       "ms": [
+        1500
+       ],
+       "hist": [
+        1
+       ],
+       "days": [
+        20752
+       ],
+       "missDay": null,
+       "due": 0,
+       "box": 0,
+       "miss": false,
+       "last": 1793000000000
+      },
+      "×4,5": {
+       "op": "×",
+       "a": 4,
+       "b": 5,
+       "s": "new",
+       "streak": 1,
+       "n": 1,
+       "right": 1,
+       "ms": [
+        1500
+       ],
+       "hist": [
+        1
+       ],
+       "days": [
+        20752
+       ],
+       "missDay": null,
+       "due": 0,
+       "box": 0,
+       "miss": false,
+       "last": 1793000000000
+      },
+      "×2,2": {
+       "op": "×",
+       "a": 2,
+       "b": 2,
+       "s": "new",
+       "streak": 1,
+       "n": 1,
+       "right": 1,
+       "ms": [
+        1500
+       ],
+       "hist": [
+        1
+       ],
+       "days": [
+        20752
+       ],
+       "missDay": null,
+       "due": 0,
+       "box": 0,
+       "miss": false,
+       "last": 1793000000000
+      }
+     },
+     "practice": {
+      "2026-10-26": 10500
+     },
+     "last": null,
+     "created": 1793000000000,
+     "cheered": {},
+     "garage": {
+      "trophies": {
+       "armour": {
+        "n": 1,
+        "from": {
+         "charger": 1
+        }
+       },
+       "scope": {
+        "n": 1,
+        "from": {
+         "sniper": 1
+        }
+       },
+       "rotor": {
+        "n": 6,
+        "from": {
+         "drone": 6
+        }
+       },
+       "spring": {
+        "n": 1,
+        "from": {
+         "bouncer": 1
+        }
+       }
+      },
+      "upgrades": {},
+      "paint": null,
+      "unlocks": [],
+      "fresh": [],
+      "body": {
+       "legs": "walker",
+       "torso": "standard",
+       "arms": "standard",
+       "unlocked": [],
+       "trophyLatch": true,
+       "builds": {},
+       "spiderLegs": 4,
+       "tierSeen": {
+        "legs": 0,
+        "torso": 0,
+        "arms": 0,
+        "core": 0
+       },
+       "tierUps": []
+      },
+      "metal": null
+     },
+     "puzzles": {
+      "seq": 0,
+      "seen": {}
+     },
+     "waves": {
+      "best": 1
+     },
+     "mode": "normal"
+    },
+    "child": "p_tejzlc",
+    "pilot": "othello"
+   }
+  },
+  "format2": {
+   "app": "robot-battle",
+   "format": 2,
+   "exported": "2026-11-01T12:00:00.000Z",
+   "device": "test device",
+   "data": {
+    "child": "p_tejzlc",
+    "facts.p_tejzlc": {
+     "v": 1,
+     "child": "p_tejzlc",
+     "ladder": "start",
+     "step": 1,
+     "opened": [
+      {
+       "step": 1,
+       "at": 1793000000000,
+       "by": "start"
+      }
+     ],
+     "wiring": "math",
+     "inPlay": [
+      "×2,5",
+      "×4,5",
+      "×2,2"
+     ],
+     "facts": {
+      "×2,3": {
+       "op": "×",
+       "a": 2,
+       "b": 3,
+       "s": "learning",
+       "streak": 2,
+       "n": 2,
+       "right": 2,
+       "ms": [
+        1500,
+        1500
+       ],
+       "hist": [
+        1,
+        1
+       ],
+       "days": [
+        20752
+       ],
+       "missDay": null,
+       "due": 0,
+       "box": 0,
+       "miss": false,
+       "last": 1793000000000
+      },
+      "×3,4": {
+       "op": "×",
+       "a": 3,
+       "b": 4,
+       "s": "learning",
+       "streak": 2,
+       "n": 2,
+       "right": 2,
+       "ms": [
+        1500,
+        1500
+       ],
+       "hist": [
+        1,
+        1
+       ],
+       "days": [
+        20752
+       ],
+       "missDay": null,
+       "due": 0,
+       "box": 0,
+       "miss": false,
+       "last": 1793000000000
+      },
+      "×2,5": {
+       "op": "×",
+       "a": 2,
+       "b": 5,
+       "s": "new",
+       "streak": 1,
+       "n": 1,
+       "right": 1,
+       "ms": [
+        1500
+       ],
+       "hist": [
+        1
+       ],
+       "days": [
+        20752
+       ],
+       "missDay": null,
+       "due": 0,
+       "box": 0,
+       "miss": false,
+       "last": 1793000000000
+      },
+      "×4,5": {
+       "op": "×",
+       "a": 4,
+       "b": 5,
+       "s": "new",
+       "streak": 1,
+       "n": 1,
+       "right": 1,
+       "ms": [
+        1500
+       ],
+       "hist": [
+        1
+       ],
+       "days": [
+        20752
+       ],
+       "missDay": null,
+       "due": 0,
+       "box": 0,
+       "miss": false,
+       "last": 1793000000000
+      },
+      "×2,2": {
+       "op": "×",
+       "a": 2,
+       "b": 2,
+       "s": "new",
+       "streak": 1,
+       "n": 1,
+       "right": 1,
+       "ms": [
+        1500
+       ],
+       "hist": [
+        1
+       ],
+       "days": [
+        20752
+       ],
+       "missDay": null,
+       "due": 0,
+       "box": 0,
+       "miss": false,
+       "last": 1793000000000
+      }
+     },
+     "practice": {
+      "2026-10-26": 10500
+     },
+     "last": null,
+     "created": 1793000000000,
+     "cheered": {},
+     "garage": {
+      "trophies": {
+       "armour": {
+        "n": 1,
+        "from": {
+         "charger": 1
+        }
+       },
+       "scope": {
+        "n": 1,
+        "from": {
+         "sniper": 1
+        }
+       },
+       "rotor": {
+        "n": 6,
+        "from": {
+         "drone": 6
+        }
+       },
+       "spring": {
+        "n": 1,
+        "from": {
+         "bouncer": 1
+        }
+       }
+      },
+      "upgrades": {},
+      "paint": null,
+      "unlocks": [],
+      "fresh": [],
+      "body": {
+       "legs": "walker",
+       "torso": "standard",
+       "arms": "standard",
+       "unlocked": [],
+       "trophyLatch": true,
+       "builds": {},
+       "spiderLegs": 4,
+       "tierSeen": {
+        "legs": 0,
+        "torso": 0,
+        "arms": 0,
+        "core": 0
+       },
+       "tierUps": []
+      },
+      "metal": null
+     },
+     "puzzles": {
+      "seq": 0,
+      "seen": {}
+     },
+     "squad": [
+      {
+       "id": "sq-test-1",
+       "type": "charger",
+       "name": "Rusty",
+       "gold": false,
+       "glow": "#ff4de1",
+       "upg": {
+        "plating": 1,
+        "job": 0
+       },
+       "health": 40,
+       "damage": {
+        "hull": 0,
+        "legs": 0,
+        "power": 0,
+        "wiring": 0
+       },
+       "down": false,
+       "at": 1793000000000,
+       "wave": 1
+      }
+     ],
+     "squadGone": [
+      {
+       "id": "sq-test-0",
+       "how": "home",
+       "at": 1793000000000
+      }
+     ],
+     "waves": {
+      "best": 1
+     },
+     "mode": "normal",
+     "world": {
+      "taken": [
+       "3,4:p0",
+       "-2,1:p1"
+      ],
+      "rings": [
+       "5,-3"
+      ],
+      "gone": [
+       "3,4:r0"
+      ],
+      "broken": [
+       "1,1:k2",
+       "1,1:k3"
+      ]
+     }
+    },
+    "pilot": "othello",
+    "profiles": [
+     {
+      "id": "p_tejzlc",
+      "name": "Player A",
+      "icon": "bow",
+      "hex": "#3fb4ff",
+      "ladder": "start",
+      "wiring": "math",
+      "created": 1793000000000
+     }
+    ]
+   }
+  }
+ }
+}

@@ -1,0 +1,385 @@
+#!/usr/bin/env node
+// Robot Battle #342: the split of robot-battle.html into robot-battle/*.js and .css is a pure move. No browser: this reads files
+// and git only. scripts/rb-split.json (the manifest) says what each split file holds; see its "about".
+//
+//   manifest - the manifest reads: every file under robot-battle/ (by path, in load order, with a whole ?v), no range outside the
+//              origin page or overlapping another; every .js and .css file in robot-battle/ is in it and every one in it exists.
+//              Before the split (origin null) there are no split files and the page loads none.
+//   move     - byte-identical: each split file is exactly the origin page's lines it lists (a .js file after its first line,
+//              which must be 'use strict';), and the page is exactly the origin page minus those lines and the dropped ones,
+//              plus the split files' tags (in the manifest's order, each with its ?v) and the added lines. Any edit beyond a
+//              move fails. (Skipped before the split.)
+//   version  - against --base (default origin/main): a split file that changed carries a higher ?v than the base's manifest
+//              gave it, so a device with the old file cached (Pages caches for about 10 minutes) asks for the new one.
+//   load     - the order things run in at load. The page's scripts in the order the browser runs them (inline classic scripts
+//              while the page is read, then deferred scripts and modules in document order). Each top-level statement that runs
+//              at load, and every top-level name it needs then (following direct calls into top-level functions and methods of
+//              top-level objects): a name declared in a script that runs later fails, as does a classic script using a name
+//              only a module declares (a module's names are its own; classic scripts share one global scope). --list prints
+//              every load-time statement and what it needs.
+//   clash    - every string the rb-* checks evaluate in the page: none declares a game name at its top level (once the game
+//              is classic scripts, a top-level const, let, function or class with a game global's name would throw).
+//   tests    - those strings use no game name they don't declare themselves, apart from the ones listed in the manifest's
+//              testGlobals (as they stood before the split): tests keep to window.__rb.
+//
+// Usage:  node scripts/rb-move-guard.mjs [--base REF] [--page path/to/robot-battle.html] [--manifest path] [--list] [--json]
+// Node 22+. The JavaScript parser is the one inside Node (acorn), so this runs itself again with --expose-internals.
+// Exit 0 only if every check passes; 1 on a failed check; 2 if it could not run.
+import { spawnSync, execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+if (!process.execArgv.includes('--expose-internals')) {
+  const r = spawnSync(process.execPath, ['--expose-internals', '--no-warnings', fileURLToPath(import.meta.url), ...process.argv.slice(2)], { stdio: 'inherit' });
+  process.exit(r.status ?? 2);
+}
+const require = createRequire(import.meta.url);
+let acorn;
+try { acorn = require('internal/deps/acorn/acorn/dist/acorn'); } catch (e) { console.error('this Node has no internal acorn: ' + e.message); process.exit(2); }
+
+const args = process.argv.slice(2);
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+let baseRef = 'origin/main', pagePath = null, manifestPath = path.join(repo, 'scripts/rb-split.json'), list = false, json = false;
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === '--base') baseRef = args[++i];
+  else if (args[i] === '--page') pagePath = path.resolve(args[++i]);
+  else if (args[i] === '--manifest') manifestPath = path.resolve(args[++i]);
+  else if (args[i] === '--list') list = true;
+  else if (args[i] === '--json') json = true;
+  else if (args[i] === '-h' || args[i] === '--help') { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\nimport ')[0]); process.exit(0); }
+  else { console.error('unknown argument: ' + args[i]); process.exit(2); }
+}
+const M = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+pagePath ||= path.join(repo, M.page || 'robot-battle.html');
+const pageDir = path.dirname(pagePath);
+const git = (...a) => execFileSync('git', ['-C', repo, ...a], { maxBuffer: 64e6, stdio: ['ignore', 'pipe', 'ignore'] }).toString('utf8');
+const gitShow = (ref, f) => { try { return git('show', `${ref}:${f}`); } catch { return null; } };
+
+const results = [];
+const section = (name) => { const out = { name, checks: [] }; results.push(out); return (what, pass, got) => { out.checks.push({ name: what, pass: !!pass, got: pass ? undefined : got }); return !!pass; }; };
+
+// ---- the page's scripts, in the order the browser runs them
+const html = fs.readFileSync(pagePath, 'utf8');
+const lineAt = (i) => html.slice(0, i).split('\n').length;
+function scriptsOf(htmlText, dir) {
+  const units = [], re = /<script([^>]*)>([\s\S]*?)<\/script>/g; let m;
+  while ((m = re.exec(htmlText))) {
+    const attrs = m[1];
+    if (/importmap|application\/json/.test(attrs)) continue;
+    const module = /type=["']?module/.test(attrs), src = /\bsrc=["']?([^"'\s>]+)/.exec(attrs)?.[1] ?? null;
+    if (src && /^(https?:)?\/\//i.test(src)) continue;
+    const u = { module, src, async: /\basync\b/.test(attrs), defer: module || (!!src && /\bdefer\b/.test(attrs)), at: lineAt(m.index + m[0].indexOf('>') + 1) };
+    if (src) { const f = path.join(dir, src.replace(/[?#].*$/, '')); u.label = src.replace(/[?#].*$/, ''); u.text = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null; u.line0 = 1; }
+    else { u.label = `${path.basename(pagePath)} ${module ? 'module' : 'script'} at line ${u.at}`; u.text = m[2]; u.line0 = u.at; }
+    units.push(u);
+  }
+  // (inline and blocking classic scripts while the page is read; deferred classic scripts and modules after, in document order)
+  return [...units.filter((u) => !u.defer && !u.async), ...units.filter((u) => u.defer && !u.async), ...units.filter((u) => u.async)];
+}
+const parse = (text, module) => acorn.parse(text, { ecmaVersion: 'latest', sourceType: module ? 'module' : 'script', locations: true, allowHashBang: true });
+
+// ---- scope-aware walking: the free names a piece of code uses, the top-level functions it calls, the methods it calls on
+// top-level objects (obj.m(...), or this.m(...) inside one of obj's methods) and the classes it news
+function bound(p, out = []) {
+  if (!p) return out;
+  if (p.type === 'Identifier') out.push(p.name);
+  else if (p.type === 'ObjectPattern') for (const q of p.properties) bound(q.type === 'RestElement' ? q.argument : q.value, out);
+  else if (p.type === 'ArrayPattern') for (const q of p.elements) bound(q, out);
+  else if (p.type === 'RestElement') bound(p.argument, out);
+  else if (p.type === 'AssignmentPattern') bound(p.left, out);
+  return out;
+}
+const isFn = (n) => n && (n.type === 'FunctionExpression' || n.type === 'ArrowFunctionExpression' || n.type === 'FunctionDeclaration');
+// var declarations anywhere in a function body (not crossing into nested functions)
+function varsIn(node, out = new Set()) {
+  if (!node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) { for (const n of node) varsIn(n, out); return out; }
+  if (isFn(node) || node.type === 'ClassExpression' || node.type === 'ClassDeclaration') return out;
+  if (node.type === 'VariableDeclaration' && node.kind === 'var') for (const d of node.declarations) bound(d.id, [...[]]).forEach((n) => out.add(n));
+  for (const k in node) if (k !== 'loc' && node[k] && typeof node[k] === 'object') varsIn(node[k], out);
+  return out;
+}
+// let, const, class and function declared directly in a list of statements
+function lexIn(stmts, out = new Set()) {
+  for (const s of stmts) {
+    if (s.type === 'VariableDeclaration') for (const d of s.declarations) bound(d.id).forEach((n) => out.add(n));
+    else if ((s.type === 'FunctionDeclaration' || s.type === 'ClassDeclaration') && s.id) out.add(s.id.name);
+  }
+  return out;
+}
+function fnScope(fn) {
+  const s = new Set(); for (const p of fn.params) bound(p).forEach((n) => s.add(n));
+  if (fn.type === 'FunctionExpression' && fn.id) s.add(fn.id.name);
+  if (fn.body.type === 'BlockStatement') { varsIn(fn.body.body).forEach((n) => s.add(n)); lexIn(fn.body.body).forEach((n) => s.add(n)); }
+  return s;
+}
+// walk(node, scopes, opts, out): opts.deep: go into every nested function (else only into ones called on the spot); opts.self:
+// the top-level object `this` is inside a method being followed. out: { refs: Set, calls: Set, mcalls: [[obj, prop]], news: Set }
+function walk(node, scopes, opts, out) {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) { for (const n of node) walk(n, scopes, opts, out); return; }
+  const free = (name) => !scopes.some((s) => s.has(name));
+  const fnBody = (fn, self = opts.self) => { const sc = [...scopes, fnScope(fn)]; for (const p of fn.params) walkPattern(p, sc, opts, out); walk(fn.body, sc, { ...opts, self: fn.type === 'ArrowFunctionExpression' ? opts.self : self }, out); };
+  switch (node.type) {
+    case 'Identifier': if (free(node.name)) out.refs.add(node.name); return;
+    case 'MemberExpression': walk(node.object, scopes, opts, out); if (node.computed) walk(node.property, scopes, opts, out); return;
+    case 'Property': if (node.computed) walk(node.key, scopes, opts, out); walk(node.value, scopes, opts, out); return;
+    case 'PropertyDefinition': if (node.computed) walk(node.key, scopes, opts, out); if (node.value && (node.static || opts.deep)) walk(node.value, scopes, opts, out); return;
+    case 'MethodDefinition': if (node.computed) walk(node.key, scopes, opts, out); if (opts.deep) fnBody(node.value); return;
+    case 'StaticBlock': walk(node.body, [...scopes, lexIn(node.body)], opts, out); return;
+    case 'VariableDeclaration': for (const d of node.declarations) { walkPattern(d.id, scopes, opts, out); walk(d.init, scopes, opts, out); } return;
+    case 'FunctionDeclaration': case 'FunctionExpression': case 'ArrowFunctionExpression': if (opts.deep) fnBody(node); return;
+    case 'ClassDeclaration': case 'ClassExpression': walk(node.superClass, scopes, opts, out); walk(node.body.body, node.id ? [...scopes, new Set([node.id.name])] : scopes, opts, out); return;
+    case 'LabeledStatement': walk(node.body, scopes, opts, out); return;
+    case 'BreakStatement': case 'ContinueStatement': case 'MetaProperty': case 'Super': case 'ThisExpression': case 'Literal': case 'TemplateElement': case 'PrivateIdentifier': return;
+    case 'BlockStatement': case 'Program': case 'StaticBlockBody': walk(node.body, [...scopes, lexIn(node.body)], opts, out); return;
+    case 'SwitchStatement': walk(node.discriminant, scopes, opts, out); { const sc = [...scopes, lexIn(node.cases.flatMap((c) => c.consequent))]; for (const c of node.cases) { walk(c.test, sc, opts, out); walk(c.consequent, sc, opts, out); } } return;
+    case 'ForStatement': case 'ForInStatement': case 'ForOfStatement': { const d = node.init || node.left, sc = d && d.type === 'VariableDeclaration' && d.kind !== 'var' ? [...scopes, new Set(d.declarations.flatMap((x) => bound(x.id)))] : scopes;
+      for (const k of ['init', 'test', 'update', 'left', 'right', 'body']) walk(node[k], sc, opts, out); return; }
+    case 'CatchClause': { const sc = [...scopes, new Set(bound(node.param))]; walk(node.body, sc, opts, out); return; }
+    case 'CallExpression': case 'NewExpression': {
+      const c = node.callee;
+      if (isFn(c)) fnBody(c);   // (called on the spot: it runs now)
+      else if (c.type === 'MemberExpression' && isFn(c.object) && !c.computed && /^(call|apply)$/.test(c.property.name)) fnBody(c.object);
+      else walk(c, scopes, opts, out);
+      if (c.type === 'Identifier' && free(c.name)) (node.type === 'NewExpression' ? out.news : out.calls).add(c.name);
+      if (c.type === 'MemberExpression' && !c.computed && c.property.type === 'Identifier') {
+        if (c.object.type === 'Identifier' && free(c.object.name)) out.mcalls.push([c.object.name, c.property.name]);
+        else if (c.object.type === 'ThisExpression' && opts.self) out.mcalls.push([opts.self, c.property.name]);
+      }
+      walk(node.arguments, scopes, opts, out); return;
+    }
+    default: for (const k in node) if (k !== 'loc' && k !== 'type' && node[k] && typeof node[k] === 'object') walk(node[k], scopes, opts, out);
+  }
+}
+// a pattern being declared: only its default values and computed keys are code that runs
+function walkPattern(p, scopes, opts, out) {
+  if (!p) return;
+  if (p.type === 'AssignmentPattern') { walkPattern(p.left, scopes, opts, out); walk(p.right, scopes, opts, out); }
+  else if (p.type === 'ObjectPattern') for (const q of p.properties) { if (q.type === 'RestElement') walkPattern(q.argument, scopes, opts, out); else { if (q.computed) walk(q.key, scopes, opts, out); walkPattern(q.value, scopes, opts, out); } }
+  else if (p.type === 'ArrayPattern') for (const q of p.elements) walkPattern(q, scopes, opts, out);
+  else if (p.type === 'RestElement') walkPattern(p.argument, scopes, opts, out);
+}
+const newOut = () => ({ refs: new Set(), calls: new Set(), mcalls: [], news: new Set() });
+
+// ---- the game's units and their top-level names
+const units = scriptsOf(html, pageDir);
+const parseErr = [];
+for (const [i, u] of units.entries()) {
+  u.i = i;
+  if (u.text == null) { parseErr.push(`${u.label}: no such file`); continue; }
+  try { u.ast = parse(u.text, u.module); } catch (e) { parseErr.push(`${u.label}: ${e.message}`); continue; }
+  u.decls = new Map();
+  for (const s of u.ast.body) {
+    const add = (name, kind, node) => u.decls.set(name, { name, kind, node, unit: u, line: u.line0 + s.loc.start.line - 1, stmt: s });
+    if (s.type === 'ImportDeclaration') for (const sp of s.specifiers) add(sp.local.name, 'import', sp);
+    else if (s.type === 'FunctionDeclaration') add(s.id.name, 'function', s);
+    else if (s.type === 'ClassDeclaration') add(s.id.name, 'class', s);
+    else if (s.type === 'VariableDeclaration') for (const d of s.declarations) for (const n of bound(d.id)) add(n, s.kind, d);
+  }
+}
+const classicDecl = (name) => { for (const u of units) if (u.decls && !u.module && u.decls.has(name)) return u.decls.get(name); return null; };
+const moduleDecl = (name) => { for (const u of units) if (u.decls && u.module && u.decls.has(name)) return u.decls.get(name); return null; };
+// where a name used in unit u resolves: its own module's names, then the shared global scope of classic scripts
+const resolve = (u, name) => (u.module && u.decls?.has(name) ? u.decls.get(name) : classicDecl(name));
+const gameNames = new Set(units.flatMap((u) => (u.decls ? [...u.decls.values()].filter((d) => d.kind !== 'import').map((d) => d.name) : [])));
+
+// what a top-level statement of unit u needs at load: the names its running parts use, and everything the functions and
+// methods it calls on the spot use in turn
+function loadNeeds(u, s) {
+  const top = [u.module ? new Set() : new Set()];
+  const out = newOut();
+  if (s.type === 'FunctionDeclaration' || s.type === 'ImportDeclaration') return null;
+  if (s.type === 'ClassDeclaration') walk({ type: 'ClassExpression', id: null, superClass: s.superClass, body: s.body }, top, {}, out);
+  else walk(s, top, {}, out);
+  const seen = new Set(), queue = [];
+  const fnOf = (d) => (!d ? null : d.kind === 'function' ? d.node : (d.kind === 'const' || d.kind === 'let') && isFn(d.node.init) ? d.node.init : null);
+  const objOf = (d) => (d && (d.kind === 'const' || d.kind === 'let') && d.node.init?.type === 'ObjectExpression' ? d.node.init : null);
+  const follow = (o) => {
+    for (const n of o.calls) { const d = resolve(u, n), f = fnOf(d); if (f && !seen.has(f)) { seen.add(f); queue.push([f, null, d.unit]); } }
+    for (const [obj, prop] of o.mcalls) { const d = resolve(u, obj), O = objOf(d); if (!O) continue;
+      const p = O.properties.find((q) => q.type === 'Property' && !q.computed && (q.key.name ?? q.key.value) === prop && isFn(q.value)); if (p && !seen.has(p.value)) { seen.add(p.value); queue.push([p.value, obj, d.unit]); } }
+    for (const n of o.news) { const d = resolve(u, n); if (d?.kind !== 'class') continue; const ctor = d.node.body.body.find((m) => m.kind === 'constructor');
+      if (ctor && !seen.has(ctor.value)) { seen.add(ctor.value); queue.push([ctor.value, null, d.unit]); } }
+  };
+  follow(out);
+  const needs = new Set(out.refs);
+  while (queue.length) {
+    const [fn, self] = queue.shift(), o = newOut();
+    const sc = [new Set(), fnScope(fn)]; for (const p of fn.params) walkPattern(p, sc, {}, o); walk(fn.body, sc, { self }, o);
+    o.refs.forEach((n) => needs.add(n)); follow(o);
+  }
+  return [...needs].filter((n) => gameNames.has(n) || moduleDecl(n) || classicDecl(n)).sort();
+}
+
+// ---- manifest
+{
+  const ok = section('manifest');
+  ok('the manifest reads (origin, page, files, dropped, added, testGlobals)', ('origin' in M) && Array.isArray(M.files) && Array.isArray(M.dropped) && Array.isArray(M.added) && M.testGlobals && typeof M.testGlobals === 'object', Object.keys(M));
+  const listed = M.files.map((f) => f.path);
+  const onDisk = (() => { try { return fs.readdirSync(path.join(pageDir, 'robot-battle')).filter((f) => /\.(js|css)$/.test(f)).map((f) => 'robot-battle/' + f).sort(); } catch { return []; } })();
+  ok(`every .js and .css file in robot-battle/ is in the manifest (${onDisk.length} on disk)`, onDisk.every((f) => listed.includes(f)), onDisk.filter((f) => !listed.includes(f)));
+  ok(`every file the manifest lists exists (${listed.length} listed)`, listed.every((f) => fs.existsSync(path.join(pageDir, f))), listed.filter((f) => !fs.existsSync(path.join(pageDir, f))));
+  ok('each file: a path in robot-battle/ ending .js or .css, listed once, a whole ?v of 1 or more, line ranges [from, to]', M.files.every((f) => /^robot-battle\/[\w-]+\.(js|css)$/.test(f.path) && Number.isInteger(f.v) && f.v >= 1 && Array.isArray(f.from) && f.from.length > 0
+    && f.from.every((r) => Array.isArray(r) && r.length === 2 && Number.isInteger(r[0]) && Number.isInteger(r[1]) && r[0] >= 1 && r[1] >= r[0])) && new Set(listed).size === listed.length, M.files.map((f) => f.path));
+  if (M.origin == null) {
+    ok('before the split (origin null): no file listed, none dropped or added', M.files.length === 0 && M.dropped.length === 0 && M.added.length === 0, M.files.length);
+    ok('before the split: the page loads no robot-battle/ file', !/(src|href)=["']?robot-battle\//.test(html), 'a robot-battle/ tag');
+  } else {
+    ok('origin is a commit this repo has', gitShow(M.origin, M.page || 'robot-battle.html') != null, M.origin);
+  }
+}
+
+// ---- move
+{
+  const ok = section('move');
+  if (M.origin == null) ok('before the split: nothing has moved, so nothing to compare (passes)', true);
+  else {
+    const oh = gitShow(M.origin, M.page || 'robot-battle.html');
+    if (ok('the origin page reads from git', oh != null, M.origin)) {
+      const L = oh.split('\n'), take = new Array(L.length + 1).fill(null);
+      const firstDiff = (a, b) => { const x = a.split('\n'), y = b.split('\n'); for (let i = 0; i < Math.max(x.length, y.length); i++) if (x[i] !== y[i]) return { line: i + 1, got: x[i]?.slice(0, 160), want: y[i]?.slice(0, 160) }; return null; };
+      let clash = [];
+      for (const [who, ranges] of [...M.files.map((f) => [f.path, f.from]), ['dropped', M.dropped]]) for (const [a, b] of ranges) for (let l = a; l <= b; l++) { if (l > L.length) clash.push(`${who}: line ${l} is past the origin's end`); else if (take[l]) clash.push(`line ${l}: ${take[l]} and ${who}`); else take[l] = who; }
+      ok('no range runs past the origin page or overlaps another', clash.length === 0, clash.slice(0, 5));
+      for (const f of M.files) {
+        let text = null; try { text = fs.readFileSync(path.join(pageDir, f.path), 'utf8'); } catch {}
+        if (!ok(`${f.path}: reads`, text != null)) continue;
+        if (f.path.endsWith('.js')) { if (!ok(`${f.path}: its first line is 'use strict';`, text.startsWith("'use strict';\n"), text.split('\n')[0])) continue; text = text.slice("'use strict';\n".length); }
+        const want = f.from.map(([a, b]) => L.slice(a - 1, b).join('\n')).join('\n') + '\n';
+        ok(`${f.path}: byte-identical to the origin's lines ${f.from.map(([a, b]) => a + '-' + b).join(', ')}`, text === want, firstDiff(text, want));
+      }
+      // the page: drop each split file's tag (in order, with its ?v) and each added line, then it must be the origin minus the moved lines
+      const H = html.split('\n'), keep = [], tags = [], added = [...M.added];
+      const tagRe = /^\s*(?:<script defer src="(robot-battle\/[\w-]+\.js)\?v=(\d+)"><\/script>|<link rel="stylesheet" href="(robot-battle\/[\w-]+\.css)\?v=(\d+)">)\s*$/;
+      for (const line of H) {
+        const t = tagRe.exec(line);
+        if (t) { tags.push({ path: t[1] || t[3], v: Number(t[2] || t[4]) }); continue; }
+        const k = added.indexOf(line); if (k >= 0) { added.splice(k, 1); continue; }
+        keep.push(line);
+      }
+      ok(`the page's split-file tags are the manifest's files, in its order, each with its ?v (${tags.length} tags)`, tags.map((t) => t.path + '?v=' + t.v).join() === M.files.map((f) => f.path + '?v=' + f.v).join(), tags);
+      ok('every added line is in the page', added.length === 0, added.slice(0, 3));
+      const want = L.filter((_, i) => !take[i + 1]).join('\n'), got = keep.join('\n');
+      ok('the page is byte-identical to the origin page minus the moved and dropped lines (tags and added lines aside)', got === want, firstDiff(got, want));
+    }
+  }
+}
+
+// ---- version
+{
+  const ok = section('version');
+  let baseOk = true; try { git('rev-parse', '--verify', baseRef + '^{commit}'); } catch { baseOk = false; }
+  if (!ok(`the base (${baseRef}) is a commit`, baseOk, baseRef)) { /* (reported) */ }
+  else {
+    let BM = { files: [] }; try { BM = JSON.parse(gitShow(baseRef, 'scripts/rb-split.json') || '{"files":[]}'); } catch {}
+    const bump = [];
+    for (const f of M.files) {
+      const was = gitShow(baseRef, f.path); if (was == null) continue;
+      let now = null; try { now = fs.readFileSync(path.join(pageDir, f.path), 'utf8'); } catch {}
+      const bv = (BM.files || []).find((x) => x.path === f.path)?.v ?? 0;
+      if (now !== was && !(f.v > bv)) bump.push(`${f.path}: changed since ${baseRef} but still ?v=${f.v} (the base had ?v=${bv})`);
+    }
+    ok(`each split file changed since ${baseRef} has a higher ?v (${M.files.length} files)`, bump.length === 0, bump);
+  }
+}
+
+// ---- load
+{
+  const ok = section('load');
+  ok(`every script the page runs parses (${units.length}: ${units.map((u) => u.label.replace(path.basename(pagePath) + ' ', '')).join(', ')})`, parseErr.length === 0, parseErr);
+  const rows = [], bad = [];
+  for (const u of units) {
+    if (!u.ast) continue;
+    for (const s of u.ast.body) {
+      const needs = loadNeeds(u, s); if (!needs || !needs.length) continue;
+      const line = u.line0 + s.loc.start.line - 1;
+      rows.push({ unit: u.label, line, kind: s.type === 'VariableDeclaration' ? s.kind + ' ' + s.declarations.map((d) => bound(d.id).join(',')).join(',') : s.type, needs });
+      for (const n of needs) {
+        const d = resolve(u, n);
+        if (!d) { if (moduleDecl(n)) bad.push(`${u.label}:${line}: needs ${n} at load, which only a module declares (a classic script can't see it)`); continue; }
+        if (d.unit.i > u.i) bad.push(`${u.label}:${line}: needs ${n} at load, declared in ${d.unit.label}, which runs later`);
+        else if (d.unit === u && d.kind !== 'function' && d.kind !== 'var' && d.kind !== 'import' && d.stmt.start > s.start) bad.push(`${u.label}:${line}: needs ${n} at load, declared further down (line ${d.line})`);
+      }
+    }
+  }
+  ok(`each of the ${rows.length} top-level statements that run at load needs only names declared before it runs`, bad.length === 0, bad.slice(0, 20));
+  // a classic script's code at any depth (not only at load) can't reach a module's names
+  const cross = [];
+  for (const u of units) {
+    if (!u.ast || u.module) continue;
+    const o = newOut(); walk(u.ast, [], { deep: true }, o);
+    for (const n of o.refs) if (!classicDecl(n) && moduleDecl(n)) cross.push(`${u.label}: uses ${n}, which only a module declares`);
+  }
+  ok(`no classic script uses a name only a module declares (${units.filter((u) => !u.module).length} classic, ${units.filter((u) => u.module).length} module)`, cross.length === 0, cross.slice(0, 20));
+  if (list && !json) { console.log('load-time statements (unit:line kind: what each needs at load)'); for (const r of rows) console.log(`  ${r.unit}:${r.line} ${r.kind.slice(0, 60)}: ${r.needs.join(' ')}`); }
+  results.at(-1).rows = rows.length;
+}
+
+// ---- clash and tests: the strings the rb-* checks evaluate in the page
+{
+  const okC = section('clash'), okT = section('tests');
+  const files = fs.readdirSync(path.join(repo, 'scripts')).filter((f) => /^rb-.*\.mjs$/.test(f)).sort();
+  let parsed = 0, skipped = 0; const clashes = [], uses = {};
+  for (const f of files) {
+    const src = fs.readFileSync(path.join(repo, 'scripts', f), 'utf8');
+    let ast; try { ast = parse(src, true); } catch (e) { skipped++; continue; }
+    // string constants (texts spliced into other strings as ${NAME}) and which names are spliced
+    const consts = new Map(), spliced = new Set(), strs = [];
+    const textOf = (n, ph) => {
+      if (n.type === 'Literal' && typeof n.value === 'string') return n.value;
+      const raw = n.type === 'TaggedTemplateExpression' && n.tag.type === 'MemberExpression' && n.tag.object.name === 'String' && n.tag.property.name === 'raw';
+      const t = n.type === 'TaggedTemplateExpression' ? (raw ? n.quasi : null) : n.type === 'TemplateLiteral' ? n : null; if (!t) return null;
+      let s = ''; t.quasis.forEach((q, i) => { s += raw ? q.value.raw : q.value.cooked ?? q.value.raw; const e = t.expressions[i]; if (e) s += e.type === 'Identifier' && consts.has(e.name) ? consts.get(e.name).text : ph; });
+      return s;
+    };
+    (function scan(node, parent, key) {
+      if (!node || typeof node !== 'object') return;
+      if (Array.isArray(node)) { for (const n of node) scan(n, parent, key); return; }
+      if (node.type === 'TemplateLiteral') for (const e of node.expressions) if (e.type === 'Identifier') spliced.add(e.name);
+      if (node.type === 'VariableDeclarator' && node.id.type === 'Identifier' && node.init && (node.init.type === 'TemplateLiteral' || node.init.type === 'TaggedTemplateExpression' || (node.init.type === 'Literal' && typeof node.init.value === 'string'))) consts.set(node.id.name, { node: node.init });
+      if (node.type === 'TemplateLiteral' && !(parent?.type === 'TaggedTemplateExpression')) strs.push({ node, parent, key });
+      if (node.type === 'TaggedTemplateExpression' || (node.type === 'Literal' && typeof node.value === 'string' && node.value.length >= 12)) strs.push({ node, parent, key });
+      for (const k in node) if (k !== 'loc' && node[k] && typeof node[k] === 'object') scan(node[k], node, k);
+    })(ast, null, null);
+    for (const [, c] of consts) c.text = textOf(c.node, '0') ?? '';
+    for (const c of consts.values()) c.text = textOf(c.node, '0') ?? '';   // (a second pass: constants spliced into constants)
+    const names = new Set();
+    for (const { node, parent } of strs) {
+      // (a constant that is only ever spliced into other strings is checked where it's spliced, not alone)
+      const asConst = [...consts].find(([, c]) => c.node === node)?.[0]; if (asConst && spliced.has(asConst)) continue;
+      // (a body handed to a js(...) helper runs inside the helper's own function: not at the top level)
+      const wrapped = parent?.type === 'CallExpression' && ((parent.callee.type === 'MemberExpression' && parent.callee.property.name === 'js') || parent.callee.name === 'js');
+      let prog = null;
+      for (const ph of ['0', '', '0;']) { const t = textOf(node, ph); if (t == null || !/[;(){}=]/.test(t)) break; try { prog = acorn.parse(t, { ecmaVersion: 'latest', sourceType: 'script', allowReturnOutsideFunction: true, allowAwaitOutsideFunction: true }); break; } catch {} }
+      if (!prog) continue;
+      parsed++;
+      if (!wrapped) for (const s of prog.body) {
+        const ds = s.type === 'VariableDeclaration' ? s.declarations.flatMap((d) => bound(d.id)) : (s.type === 'FunctionDeclaration' || s.type === 'ClassDeclaration') && s.id ? [s.id.name] : [];
+        for (const n of ds) if (gameNames.has(n)) clashes.push(`${f}:${node.loc.start.line}: declares ${n} at its top level`);
+      }
+      const o = newOut(); walk(prog, [], { deep: true }, o);
+      for (const n of o.refs) if (gameNames.has(n)) names.add(n);
+    }
+    if (names.size) uses[f] = [...names].sort();
+  }
+  okC(`no string the rb-* checks evaluate declares a game name at its top level (${files.length} files, ${parsed} strings that parse as code, ${gameNames.size} game names)`, clashes.length === 0, clashes.slice(0, 20));
+  const extra = Object.entries(uses).flatMap(([f, ns]) => ns.filter((n) => !(M.testGlobals[f] || []).includes(n)).map((n) => `${f}: ${n}`));
+  okT(`the strings use no game name they don't declare, beyond the manifest's testGlobals (${Object.values(uses).flat().length} uses in ${Object.keys(uses).length} files, all listed)`, extra.length === 0, extra.slice(0, 30));
+  results.at(-1).uses = uses;
+  if (skipped) okT(`every rb-* check parses (${skipped} did not)`, false, skipped);
+}
+
+const all = results.flatMap((r) => r.checks), failed = all.filter((c) => !c.pass);
+if (json) console.log(JSON.stringify({ page: pagePath, base: baseRef, origin: M.origin, results, failed: failed.length }, null, 1));
+else {
+  for (const r of results) {
+    const bad = r.checks.filter((c) => !c.pass);
+    console.log(`${r.name}: ${r.checks.length - bad.length}/${r.checks.length} pass${bad.length ? '  FAIL' : ''}`);
+    for (const c of bad) console.log('  FAIL ' + c.name + '\n       ' + JSON.stringify(c.got)?.slice(0, 1500));
+  }
+  console.log(`${path.relative(repo, pagePath) || pagePath}\n${all.length - failed.length}/${all.length} checks pass: ${failed.length ? 'FAIL' : 'PASS'}`);
+}
+process.exit(failed.length ? 1 : 0);
