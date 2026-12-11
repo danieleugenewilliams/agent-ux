@@ -1993,7 +1993,7 @@ function tickPlayer(dt, inp) {
     P.x += vx * dt; P.z += vz * dt; P.y += P.vy * dt;
     const floor = Math.max(groundAt(P.x, P.z), SEA - 0.2, hillFloor(P.x, P.z), propFloor(P.x, P.z, F.r, y0, F.perch));
     P.y = Math.min(P.y, floor + 80);
-    if (P.y <= floor) { P.y = floor; P.vy = 0; P.grounded = true; }
+    if (P.y <= floor) { P.y = floor; P.vy = 0; P.grounded = true; P.hop = P.bumped = false; }
   } else {
     // walking, running, jumping, wading and paddling
     if (isSwimmer(f) && !P.leap) speed = F.speed;   // a fish or dolphin out of the water flops slowly
@@ -3045,7 +3045,7 @@ const Parent = {
 // ===========================================================================
 // hz: where you are, sent this often; interp: the friend is drawn this far (ms) behind their newest message, one and a half
 // sends, so there are nearly always two to slide between; snap: a jump bigger than this (m) between two messages isn't slid; silent: this long (ms) with nothing from the friend means the line is gone
-const TWO = { hz: 30, interp: 50, snap: 8, silent: 8000, rideReach: 2.6, tagGap: 0.6, tagCool: 2000, bumpGap: 900, raceDist: 60, raceSecs: 90, tagSecs: 60, goal: 4, countdown: 3 };
+const TWO = { hz: 30, interp: 50, snap: 8, silent: 8000, rideReach: 2.6, tagGap: 0.6, tagCool: 2000, bumpGap: 800, raceDist: 60, raceSecs: 90, tagSecs: 60, goal: 4, countdown: 3 };
 const TWO_WHY = 'Two players works at home: ask a parent to start the game server';
 // W4 (#166): the world's layout version, sent with hi. The same seed lays the world out differently since W4 (seven places), so a
 // W3 page and a W4 page aren't in the same world even with the same seed (a W3 page sends no w: that's 3).
@@ -3174,7 +3174,7 @@ const Two = {
     if (this.ride) this.dismount('gone');
     this.carrying = false; this.endGame();
     if (this.peer?.model) { const m = this.peer.model; doPuff(m.position.x, m.position.y + 1, m.position.z); scene.remove(m); }
-    this.peer = null; $('peerTag').classList.remove('on'); $('peerArrow').classList.remove('on');
+    this.peer = null; this.bumpAt = -Infinity; $('peerTag').classList.remove('on'); $('peerArrow').classList.remove('on');
     // the friend's lent animals go back with them (each player keeps their own finds and every animal met together); a player
     // who is one of those right now turns back into the guy, with a word about why
     const wasLent = P.form !== 'human' && !P.met.has(P.form) ? P.form : null;
@@ -3247,6 +3247,7 @@ const Two = {
     const now = performance.now(); if (now - this.bumpAt < TWO.bumpGap) return false;
     this.bumpAt = now;
     P.vx = fx / l * 7; P.vz = fz / l * 7; P.vy = 5; P.grounded = false; P.hop = P.bumped = true; P.y += 0.05;
+    P.roll = 0;   // a rolling pig stops rolling: the roll branch would carry it on past the water's edge (the hop's check is in the hop branch)
     this.bumps++; this.lastBump = { fx: +(fx / l).toFixed(3), fz: +(fz / l).toFixed(3), x: +P.x.toFixed(2), z: +P.z.toFixed(2) };
     doPuff(P.x, P.y + 0.4, P.z, 0xd8c8a8, 1.2); Sfx.ram(); this.sendState(); return true;
   },

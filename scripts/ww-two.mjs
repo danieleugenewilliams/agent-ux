@@ -36,10 +36,10 @@
 //              lands inside a cave's hill; a friend from a page before W4 (no world version) is told it's a different world; and a
 //              hi with all 30 animals passes the relay; #315: a friend on a W4 page (world version 4, before the rhino) is told it's a
 //              different world too.
-//   bumpguard - #328: the friend's iPad guards a rhino bump itself, with a stand-in rhino on a Node socket sending raw bumps. Bumps
-//              under a second apart are dropped (the friend landed between each, so only the gap drops them) and one after the gap is
-//              applied; bumped toward the sea at shore spots, the friend lands on dry ground (above sea level), and inland a bump
-//              still hops them more than 2 m.
+//   bumpguard - #328: the friend's iPad guards a rhino bump itself, with a stand-in rhino on a Node socket sending raw bumps, on a
+//              stubbed page clock. Bumps under 800 ms apart are dropped (the friend landed between each, so only the gap drops them):
+//              799 ms dropped, 801 applied, then 750 dropped and 850 applied; bumped toward the sea at shore spots, the friend lands on
+//              dry ground (above sea level), and so does a pig mid-roll; inland a bump still hops them more than 2 m.
 //   keys     - one device by keyboard only (Esc, Tab, Enter: 2 PLAYERS, HOST; R rides, Space hops off; RACE), the other by gamepad
 //              only (Start, the d-pad, A: 2 PLAYERS, JOIN, the 4 pictures; X rides, A hops off; TAG).
 //   WxH      - at that size in touch mode (with a stand-in friend on a Node socket): the pause menu alone and together, the
@@ -883,34 +883,53 @@ async function runBumpguard(C) {
   await C.ev('window.__ww.host()'); const code = await C.until('(() => { const n = window.__ww.net(); return n.state === "waiting" && n.code ? n.code : null; })()');
   const f = await nodeClient(R); f.put({ t: 'join', code }); await f.next('room');
   const s0 = await C.ev('(() => { window.__ww.step(5); const s = window.__ww.state(); return { x: s.x, y: s.y, z: s.z }; })()');
-  let pose = { x: s0.x + 3, y: s0.y, z: s0.z, yaw: 0, f: 'rhino', s: 0, g: 1, rd: 0 };
+  let pose = { x: s0.x + 3, y: s0.y, z: s0.z, yaw: 0, f: 'rhino', s: 0, g: 1, rd: 0 }, mark = 0;
   f.put({ t: 'hi', v: 1, w: 5, seed: 157, av: { icon: 'rocket', color: '#5cc8ff' }, x: pose.x, y: pose.y, z: pose.z, form: 'rhino', met: [] });
   const pulse = setInterval(() => { try { f.put({ t: 'st', ...pose }); } catch {} }, 50);
-  // the friend (this page, on foot) at x, z on the ground; the stand-in rhino 2 m behind them (against the bump), drawn there
+  // the stand-in rhino at x, y, z, sent at once (and by the pulse after). Its x carries a mark of a few millimetres, and this waits till
+  // the page has it: the relay keeps the order and the page handles each message as it comes, so whatever went before has been handled
+  const poseTo = async (x, y, z) => {
+    mark++; pose = { ...pose, x: x + mark * 1e-4, y, z }; f.put({ t: 'st', ...pose });
+    return !!(await C.until(`(() => { const p = window.__ww.peer(); return !!(p && p.last && p.last.x === ${pose.x}); })()`, 8000));
+  };
+  // the page's clock (performance.now, which the gate reads) is stubbed: it stands still and moves only when this says. It starts far
+  // ahead of the real clock, so the frame loop's silent-line check (real time against the last message's stubbed time) never fires
+  const clockTo = (t) => C.ev(`(window.__bgT = ${t}, performance.now())`);
+  // the friend (this page, on foot) at x, z on the ground; the stand-in rhino 2 m behind them (against the bump)
   const stand = async (x, z, fx, fz) => {
     const g = await C.ev(`(() => { window.__ww.teleport(${x}, ${z}); window.__ww.settle(); window.__ww.step(30); const s = window.__ww.state(); return { x: s.x, y: s.y, z: s.z, grounded: s.grounded }; })()`);
-    pose = { ...pose, x: g.x - fx * 2, y: g.y, z: g.z - fz * 2 }; f.put({ t: 'st', ...pose }); await sleep(250); return g;
+    await poseTo(g.x - fx * 2, g.y, g.z - fz * 2); return g;
   };
-  const bumpN = () => C.ev('window.__ww.bumps().n');
-  const land = () => C.ev('(() => { for (let i = 0; i < 120 && !window.__ww.state().grounded; i++) window.__ww.step(1); window.__ww.step(2); const s = window.__ww.state(); return { x: s.x, y: s.y, z: s.z, grounded: s.grounded, ground: window.__ww.heightAt(s.x, s.z) }; })()');
+  // one bump at page time t: then a marked pose, polled for with bumps().n, so the bump has been handled (applied or dropped)
+  const bumpAt = async (t, fx, fz) => {
+    const n0 = await C.ev('window.__ww.bumps().n'); await clockTo(t);
+    f.put({ t: 'bump', fx, fz }); mark++; pose = { ...pose, x: pose.x + 1e-4 }; f.put({ t: 'st', ...pose });
+    const n = await C.until(`(() => { const p = window.__ww.peer(); return p && p.last && p.last.x === ${pose.x} ? { n: window.__ww.bumps().n } : null; })()`, 8000);
+    return n ? n.n - n0 : null;
+  };
+  const land = () => C.ev('(() => { for (let i = 0; i < 120 && !window.__ww.state().grounded; i++) window.__ww.step(1); window.__ww.step(2); const s = window.__ww.state(); return { x: s.x, y: s.y, z: s.z, grounded: s.grounded, roll: s.roll, ground: window.__ww.heightAt(s.x, s.z) }; })()');
   try {
     const tog = await C.until('window.__ww.net().state === "together" && window.__ww.peer() && window.__ww.peer().av', 3000);
     ok(`a stand-in rhino on a Node socket joins (${!!tog})`, !!tog, await C.ev('window.__ww.net()'));
-    // ---- the gap: 5 bumps about 150 ms apart, the friend landed (and the rhino right behind them again) before each, so nothing
-    // but the gap can drop one; then one more 1.3 s after the first
-    const g0 = await stand(s0.x, s0.z, 0, 1); await sleep(1000);
-    const n0 = await bumpN(), t0 = Date.now(), at = [];
-    for (let k = 0; k < 5; k++) {
-      if (k) { const s = await land(); pose = { ...pose, x: s.x, y: s.y, z: s.z - 2 }; f.put({ t: 'st', ...pose }); while (Date.now() - t0 < k * 150) await sleep(5); }
-      at.push(Date.now() - t0); f.put({ t: 'bump', fx: 0, fz: 1 }); await sleep(60);
+    const T0 = await C.ev('(() => { const t = Math.round(performance.now()) + 1e7; window.__bgT = t; performance.now = () => window.__bgT; return t; })()');
+    const stub = await clockTo(T0 + 1);
+    // a message must arrive on the stubbed clock before the game steps, or the silent-line check (now against the last message's
+    // time, both read from performance.now) sees the jump to the stubbed clock as 1e7 ms of silence
+    const heard = await poseTo(pose.x, pose.y, pose.z);
+    ok(`the page clock is stubbed (${stub === T0 + 1}) and the stand-in heard on it (${heard})`, stub === T0 + 1 && heard, { T0, stub, heard });
+    // ---- the gap, on the stubbed clock: bumps at these page times (ms after the first), the friend landed and the rhino right behind
+    // them again before each, so nothing but the gap can drop one. TWO.bumpGap is 800: 799 is dropped and 801 applied; then from 801,
+    // 750 later is dropped and 850 later applied
+    const plan = [[0, 1], [150, 0], [300, 0], [450, 0], [600, 0], [750, 0], [799, 0], [801, 1], [1551, 0], [1651, 1]], got = [];
+    const g0 = await stand(s0.x, s0.z, 0, 1); let base = T0 + 1000, bad = null;
+    for (const [t] of plan) {
+      if (got.length) { const s = await land(); if (!s.grounded) bad = bad || s; await poseTo(s.x, s.y, s.z - 2); }
+      got.push(await bumpAt(base + t, 0, 1));
     }
-    const s5 = await land(); const n5 = (await bumpN()) - n0;
-    pose = { ...pose, x: s5.x, y: s5.y, z: s5.z - 2 }; f.put({ t: 'st', ...pose });
-    while (Date.now() - t0 < 1300) await sleep(10);
-    const late = Date.now() - t0; f.put({ t: 'bump', fx: 0, fz: 1 }); await sleep(250);
-    const n6 = (await bumpN()) - n0, s6 = await land();
-    ok(`the friend's iPad drops bumps under a second apart: of 5 sent ${at.join(', ')} ms after the first (landed before each), ${n5} applied; one ${late} ms after the first is applied too (${n6 - n5})`,
-      g0.grounded && s5.grounded && at[4] < 800 && n5 === 1 && late > 1000 && n6 === 2 && s6.grounded, { g0, at, n5, late, n6, s5, s6 });
+    const sEnd = await land();
+    ok(`the friend's iPad drops bumps under 800 ms apart (stubbed clock, landed before each): at ${plan.map(([t], i) => `${t}${got[i] ? ' applied' : ' dropped'}`).join(', ')} ms`,
+      g0.grounded && !bad && sEnd.grounded && plan.every(([, w], i) => got[i] === w), { g0, bad, plan, got });
+    let T = base + 1651;
     // ---- the water side: shore spots where dry ground drops into the sea a few metres off; bumped straight at the water
     const spots = await inPage(C, `const out = [], s = S(), dry = (x, z) => W.heightAt(x, z) > 0.7 && !W.inRock(x, z, 0.6);
       for (let r = 40; r < 3000 && out.length < 4; r += 40) for (let k = 0, n = Math.floor(r / 10); k < n && out.length < 4; k++) {
@@ -921,10 +940,9 @@ async function runBumpguard(C) {
       return out;`);
     const shore = [];
     for (const p of spots) {
-      const g = await stand(p.x, p.z, p.fx, p.fz); await sleep(950);
-      const n = await bumpN(); f.put({ t: 'bump', fx: p.fx, fz: p.fz }); await sleep(250);
-      const got = (await bumpN()) - n, e = await land();
-      shore.push({ at: [Math.round(p.x), Math.round(p.z)], got, start: +g.y.toFixed(2), y: +e.y.toFixed(2), ground: +e.ground.toFixed(2), moved: +Math.hypot(e.x - g.x, e.z - g.z).toFixed(2), grounded: e.grounded });
+      const g = await stand(p.x, p.z, p.fx, p.fz);
+      const n = await bumpAt(T += 2000, p.fx, p.fz), e = await land();
+      shore.push({ at: [Math.round(p.x), Math.round(p.z)], got: n, start: +g.y.toFixed(2), y: +e.y.toFixed(2), ground: +e.ground.toFixed(2), moved: +Math.hypot(e.x - g.x, e.z - g.z).toFixed(2), grounded: e.grounded });
     }
     ok(`bumped toward the sea at ${shore.length} shore spots, the friend lands on dry ground: ${shore.map((q) => `${q.moved} m, ground ${q.ground} m`).join('; ')}`,
       shore.length >= 3 && shore.every((q) => q.got === 1 && q.grounded && q.y >= 0 && q.ground >= 0), { spots, shore });
@@ -935,11 +953,28 @@ async function runBumpguard(C) {
         if (good) return { x, z }; }
       return null;`);
     if (ok(`found flat dry ground for the inland bump (${!!flat})`, !!flat, flat)) {
-      const g = await stand(flat.x, flat.z, 0, 1); await sleep(950);
-      const n = await bumpN(); f.put({ t: 'bump', fx: 0, fz: 1 }); await sleep(250);
-      const got = (await bumpN()) - n, e = await land(), moved = Math.hypot(e.x - g.x, e.z - g.z);
-      ok(`inland the bump still hops the friend aside: ${moved.toFixed(2)} m (${got} applied), and they land (${e.grounded})`, got === 1 && moved > 2 && e.grounded, { g, e, got });
+      const g = await stand(flat.x, flat.z, 0, 1);
+      const n = await bumpAt(T += 2000, 0, 1), e = await land(), moved = Math.hypot(e.x - g.x, e.z - g.z);
+      ok(`inland the bump still hops the friend aside: ${moved.toFixed(2)} m (${n} applied), and they land (${e.grounded})`, n === 1 && moved > 2 && e.grounded, { g, e, n });
     }
+    // ---- a pig mid-roll at the same shore spots, rolling along the shore (dry ground ahead), bumped toward the water: it lands on dry
+    // ground and stays there (the bump ends the roll, so it doesn't roll on into the sea after landing)
+    const pf = await inPage(C, 'return become("pig").form;');
+    const pigs = [];
+    for (const p of spots) {
+      const r = await inPage(C, `W.teleport(${p.x}, ${p.z}); W.settle(); for (let i = 0; i < 400 && (S().cd > 0 || !S().grounded); i++) W.step(1);
+        const dry = (dx, dz) => [3, 6, 9].every((d) => W.heightAt(${p.x} + dx * d, ${p.z} + dz * d) > 0.7);
+        const a = [[${p.fz}, ${-p.fx}], [${-p.fz}, ${p.fx}]].find(([dx, dz]) => dry(dx, dz)) || [${-p.fx}, ${-p.fz}];
+        W.face(Math.atan2(a[0], a[1])); W.power(); W.step(3);
+        for (let i = 0; i < 10 && !S().grounded; i++) W.step(1);
+        const s = S(); return { x: s.x, y: s.y, z: s.z, roll: s.roll, grounded: s.grounded, along: a };`);
+      await poseTo(r.x - p.fx * 2, r.y, r.z - p.fz * 2);
+      const n = await bumpAt(T += 3000, p.fx, p.fz), e = await land();
+      const e2 = await C.ev('(() => { window.__ww.step(60); const s = window.__ww.state(); return { x: s.x, y: s.y, z: s.z, grounded: s.grounded, roll: s.roll, ground: window.__ww.heightAt(s.x, s.z) }; })()');
+      pigs.push({ at: [Math.round(p.x), Math.round(p.z)], rolling: r.roll > 0 && r.grounded, got: n, y: +e.y.toFixed(2), ground: +e.ground.toFixed(2), later: +e2.ground.toFixed(2), laterY: +e2.y.toFixed(2), roll: e.roll, moved: +Math.hypot(e2.x - r.x, e2.z - r.z).toFixed(2), grounded: e.grounded });
+    }
+    ok(`a pig mid-roll (${pf}) bumped toward the sea at ${pigs.length} shore spots lands on dry ground and stays: ${pigs.map((q) => `ground ${q.ground} m, a second later ${q.later} m`).join('; ')}`,
+      pf === 'pig' && pigs.length >= 3 && pigs.every((q) => q.rolling && q.got === 1 && q.grounded && q.y >= 0 && q.ground >= 0 && q.later >= 0 && q.laterY >= 0), { pigs });
   } finally { clearInterval(pulse); try { f.close(); } catch {} }
   await killRelayWait(R);
   return out;
