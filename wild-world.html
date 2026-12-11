@@ -2219,10 +2219,14 @@ function requestChange(id) {
 }
 // #322: up on a tree's top or the barn roof (or over one) as a form that can't perch: put it on the ground just outside the one it's on,
 // between ticks (a push-out from inside in a tick would be a jump of up to the barn's whole width: a speed spike). The spot has to be
-// clear of every collider (the game's reach: its radius + 0.7 of the animal's), or in a clump of trees or by a rock the next tick's
-// push-out shoves it out of the one it landed in (round 2 review: an elephant 0.65 m into a rock, 38.8 m/s). So it tries the way it
-// was off-centre first, then round the ring either side of it, then further out; if nothing near is clear (never seen), that first spot
-const clearOfProps = (x, z, r) => { for (const p of propsNear(x, z, r + 8)) { const d0 = PROP_DEFS[p.t]; if (d0.col && !p.fallen && Math.hypot(x - p.x, z - p.z) < d0.col * p.s + r + 0.05) return false; } return true; };
+// clear of every prop's collider (the game's reach: its radius + 0.7 of the animal's) and of a cave hill's rock (the tick's reach:
+// 0.8 of the animal's radius), or in a clump of trees, by a rock or at a cave's foot the next tick's push-out shoves it out of the
+// one it landed in (round 2 review: an elephant 0.65 m into a rock, 38.8 m/s; round 3: a whale into a cave hill, 56.5 m/s). So it
+// tries the way it was off-centre first, then round the ring either side of it, then further out; if nothing near is clear (never
+// seen), that first spot. The hill is the one caveAt finds, as in the tick. The scan's r + 8 reaches the middle of a
+// barn (a 6.2 m collider) from anywhere a big animal could touch it, chunk edges included (propsNear picks its chunks by r alone)
+const clearOfProps = (x, z, r) => { const cv = caveAt(x, z); if (cv && caveRock(cv, ...caveLocal(cv, x, z), FORMS[P.form].r * 0.8)) return false;
+  for (const p of propsNear(x, z, r + 8)) { const d0 = PROP_DEFS[p.t]; if (d0.col && !p.fallen && Math.hypot(x - p.x, z - p.z) < d0.col * p.s + r + 0.05) return false; } return true; };
 function offHigh() {
   const r = FORMS[P.form].r * 0.7;
   for (const p of propsNear(P.x, P.z, r + 2)) { const d0 = PROP_DEFS[p.t]; if (!d0.high || !d0.col || p.fallen || P.y < p.y + 0.5) continue;

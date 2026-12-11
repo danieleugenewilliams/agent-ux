@@ -943,7 +943,7 @@ async function runW4(C) {
       lo.every((v) => v && v.horse.on && v.cat.on && v.eagle.on), r);
   }
   // ---- #322 (round 2 review): changing into a non-percher up on a tree or the barn in a clump of trees or next to a rock. The drop-off
-  // beside it must be clear of every collider (the game's reach, the collider's radius + 0.7 of the animal's), or the next tick's
+  // beside it must be clear of every prop's collider (the game's reach, the collider's radius + 0.7 of the animal's), or the next tick's
   // push-out shoves it out at up to 38.8 m/s (an elephant changed from a cat on the acacia at (69.92, 204.97), 0.65 m into a rock).
   // A cat or an eagle lands on the top from 8 ways (so it's put off in 8 directions), then changes into an elephant, a rhino or a horse:
   // never left on top, never inside a collider after the change, and no faster than 1 m/s over the next 10 ticks standing still
@@ -970,6 +970,29 @@ async function runW4(C) {
     W.become('human'); return o;`);
   ok(`changing into a non-percher up on a tree or the barn next to other colliders (${r.tops?.length} tops, ${r.named} of them round 2's spots: ${r.tops?.join(', ')}; ${r.runs} changes from a cat or an eagle into an elephant, rhino or horse, 8 ways each): left on top ${r.leftUp} times, at most ${r.maxIn} m inside a collider after it, at most ${r.maxSpeed} m/s over the next 10 ticks standing still`,
     r.tops?.length >= 12 && r.named === 2 && r.unset === 0 && r.runs === r.tops.length * 24 && r.leftUp === 0 && r.maxIn <= WEDGE_IN && r.maxSpeed <= 1, r);
+  // ---- #322 (round 3 review): the drop-off also has to keep out of a cave hill's rock (the tick shoves an animal out of it at 0.8 of
+  // its radius). The pine at (-985.64, 21.93), 13 m from a cave's door: on 30908f0 a cat or an eagle up on it that changed into a whale
+  // was put inside the hill, then went 56.5 m/s standing still. A cat and an eagle land on the top at 9 spots (the middle and 8 off it)
+  // and change into every animal that can't perch: never left inside the hill's rock, and no faster than 1 m/s over the next 10 ticks
+  r = await ev(String.raw`const PX = -985.64, PZ = 21.93, o = { runs: 0, unset: 0, leftUp: 0, inRock: 0, maxSpeed: 0, worst: null };
+    W.become('human'); W.teleport(PX, PZ); W.settle();
+    const q = W.propsNear(30).find((p) => p.t === 'pine' && !p.fallen && Math.hypot(p.x - PX, p.z - PZ) < 0.05), cv = W.caveAt(PX, PZ);
+    o.pine = !!q; o.cave = cv ? +Math.hypot(cv.x - PX, cv.z - PZ).toFixed(2) : null; if (!q || !cv) return o;
+    const forms = Object.keys(W.FORMS).filter((f) => !W.FORMS[f].perch); o.forms = forms.length;
+    const spots = [[0, 0]]; for (let a = 0; a < 8; a++) spots.push([Math.sin(a * Math.PI / 4) * q.col * 0.5, Math.cos(a * Math.PI / 4) * q.col * 0.5]);
+    for (const from of ['cat', 'eagle']) for (const [ox, oz] of spots) for (const to of forms) {
+      W.become('human'); W.teleport(q.x, q.z); W.become(from); W.teleport(q.x + ox, q.z + oz, q.top + 0.6); W.face(0);
+      for (let i = 0; i < 60 && !S().grounded; i++) W.step(1);
+      let s = S(); if (!(s.grounded && s.y > q.top - 0.3)) { o.unset++; continue; }
+      W.become(to); s = S(); o.runs++;
+      if (s.y > q.top - 0.3 && Math.hypot(s.x - q.x, s.z - q.z) < q.col + W.FORMS[to].r * 0.7) o.leftUp++;
+      const rock = W.inRock(s.x, s.z, W.FORMS[to].r * 0.8); if (rock) o.inRock++;
+      let m = 0; for (let i = 0; i < 10; i++) { W.step(1); m = Math.max(m, S().speed); }
+      if (rock || m > o.maxSpeed) o.worst = { from, to, off: [+ox.toFixed(2), +oz.toFixed(2)], at: [+s.x.toFixed(2), +s.z.toFixed(2)], rock, speed: +m.toFixed(2) };
+      o.maxSpeed = Math.max(o.maxSpeed, +m.toFixed(2)); }
+    W.become('human'); return o;`);
+  ok(`changing into a non-percher up on a pine at a cave's foot (the pine ${r.pine ? 'found' : 'missing'}, the cave's door ${r.cave} m away; ${r.runs} changes from a cat or an eagle at 9 spots into all ${r.forms} non-perchers): left on top ${r.leftUp} times, put in the hill's rock ${r.inRock} times, at most ${r.maxSpeed} m/s over the next 10 ticks standing still`,
+    r.pine && r.cave != null && r.unset === 0 && r.runs === 18 * r.forms && r.forms >= 20 && r.leftUp === 0 && r.inRock === 0 && r.maxSpeed <= 1, r);
   // ---- in the water: the shark's dash, the octopus on the floor and its ink, the whale deep and its spout, the polar bear's swim
   r = await ev(String.raw`const w = findBiome('water', W.SPAWN.x, W.SPAWN.z, { depth: -6.5 }); if (!w) return { w: null };
     const sp = (form, power) => { W.become('human'); W.teleport(w.x, w.z); W.become(form); W.look(Math.PI / 2, 0.3); W.step(30); const x0 = S().x; W.input({ y: -1, powerP: !!power }); W.step(60); W.input({}); return +(S().x - x0).toFixed(2); };
