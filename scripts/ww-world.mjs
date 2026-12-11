@@ -1034,16 +1034,23 @@ async function runKeys(C) {
 async function runGamepad(C) {
   const out = [], ok = (name, pass, got) => { out.push({ name, pass: !!pass, got: pass ? undefined : got }); return !!pass; };
   await C.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => { const pad = { id: 'test pad', index: 0, connected: true, mapping: 'standard', timestamp: 0, axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 })) };
-    window.__pad = pad; Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => [pad, null, null, null] }); })();` });
+    // the game reads the pad once a frame; headless frames can be 50-450 ms apart, so a button is set and then held until the game
+    // has read it in that state (a real press lasts longer than a frame; a fixed short hold could fall between two reads, #341)
+    let reads = 0; const seen = (k, t0 = performance.now()) => new Promise((ok, no) => { const t = setInterval(() => { if (reads > k) { clearInterval(t); ok(true); } else if (performance.now() - t0 > 10000) { clearInterval(t); no(new Error('the game did not read the pad for 10 s')); } }, 5); });
+    window.__pad = pad; window.__padSet = (n, on) => { pad.buttons[n].pressed = on; return seen(reads); }; window.__padAxis = (i, v) => { pad.axes[i] = v; return seen(reads); };
+    Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => { reads++; return [pad, null, null, null]; } }); })();` });
   await C.open(1280, 800, false);
   const st = () => C.ev('window.__ww.state()');
-  const press = async (n, hold = 120) => { await C.ev(`window.__pad.buttons[${n}].pressed = true`); await sleep(hold); await C.ev(`window.__pad.buttons[${n}].pressed = false`); await sleep(200); };
-  const axis = (i, v) => C.ev(`window.__pad.axes[${i}] = ${v}`);
+  const press = async (n, hold = 120) => { await Promise.all([C.ev(`window.__padSet(${n}, true)`), sleep(hold)]); await C.ev(`window.__padSet(${n}, false)`); await sleep(200); };
+  // a stick is held for game time (ticks of 1/60 s, which is what moves and turns you), not wall time: slow frames run fewer ticks
+  const hold = async (i, v, ticks) => { await C.ev(`window.__padAxis(${i}, ${v})`); const t0 = (await st()).ticks;
+    for (let k = 0; k < 600 && (await st()).ticks < t0 + ticks; k++) await sleep(25);
+    await C.ev(`window.__padAxis(${i}, 0)`); };
   const A = 0, B = 1, X = 2, Y = 3, RB = 5, BACK = 8, START = 9, DOWN = 13, RIGHT = 15;
   await press(A); let s = await st();
   ok(`A on the title starts (${s.screen})`, s.screen === 'play', s);
-  const a0 = { x: s.x, z: s.z }; await axis(1, -1); await sleep(1000); await axis(1, 0); await sleep(150); s = await st();
-  const y0 = s.camYaw; await axis(2, 1); await sleep(500); await axis(2, 0); await sleep(150); const s2 = await st();
+  const a0 = { x: s.x, z: s.z }; await hold(1, -1, 60); await sleep(150); s = await st();
+  const y0 = s.camYaw; await hold(2, 1, 30); await sleep(150); const s2 = await st();
   ok(`the left stick walks (${Math.hypot(s.x - a0.x, s.z - a0.z).toFixed(1)} m), the right stick looks (yaw ${y0.toFixed(2)} -> ${s2.camYaw.toFixed(2)})`, Math.hypot(s.x - a0.x, s.z - a0.z) > 3 && s2.camYaw < y0 - 0.3, { s, s2 });
   await press(A); await sleep(700); s = await st();
   ok(`A jumps once (${s.jumps})`, s.jumps === 1, s);
