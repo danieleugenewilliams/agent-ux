@@ -1647,6 +1647,38 @@
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"
 } }
 </script>
+<script>
+// #342 (Decision G): ?perf shows a small frame-time readout, for the iPad readings taken before and after the refactor. Without
+// ?perf in the address this returns at once: nothing is drawn, no frame is asked for and the game is untouched. With it, its own
+// requestAnimationFrame loop times the gap between frames (the game's own loop is not wrapped or changed) and shows, over the
+// last 10 seconds: frames per second, the median, 95th-percentile and worst frame in ms, and the frames over 20 ms and 50 ms;
+// plus "ready": the time from opening the page to the first frame with the game loaded (window.__rb set; frames before it aren't
+// counted). It never takes a touch (pointer-events: none).
+(() => {
+  if (!/[?&]perf(=|&|$)/.test(location.search)) return;
+  const WINDOW_MS = 10000, gaps = [], at = [];
+  let last = 0, ready = 0, box = null, drawn = 0;
+  const pct = (sorted, p) => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
+  const draw = () => {
+    if (!box) { if (!document.body) return; box = document.createElement('div'); box.id = 'perfBox'; box.setAttribute('aria-hidden', 'true');
+      box.style.cssText = 'position:fixed;left:50%;bottom:6px;transform:translateX(-50%);z-index:2000;pointer-events:none;font:600 12px/1.35 ui-monospace,Menlo,monospace;color:#e8ffe8;background:rgba(0,0,0,.72);padding:4px 8px;border-radius:6px;white-space:pre;text-align:left';
+      document.body.appendChild(box); }
+    const s = gaps.slice().sort((a, b) => a - b), n = s.length, span = n ? (at[n - 1] - at[0]) || 1 : 1;
+    box.textContent = n < 2 ? 'perf: measuring...' : `perf ${(n / span * 1000).toFixed(1)} fps  median ${pct(s, 0.5).toFixed(1)}  p95 ${pct(s, 0.95).toFixed(1)}  worst ${s[n - 1].toFixed(1)} ms\n` +
+      `over 20 ms: ${s.filter((g) => g > 20).length}  over 50 ms: ${s.filter((g) => g > 50).length}  (last ${Math.round(span / 1000)} s, ${n} frames)  ready ${ready.toFixed(0)} ms`;
+  };
+  const tick = (now) => {
+    requestAnimationFrame(tick);
+    if (!ready) { if (!window.__rb) return; ready = performance.now(); }
+    if (last) { gaps.push(now - last); at.push(now); while (at.length && now - at[0] > WINDOW_MS) { at.shift(); gaps.shift(); } }
+    last = now;
+    if (now - drawn > 500) { drawn = now; draw(); }
+  };
+  // (a tab in the background gets no frames: the gap on coming back isn't a slow frame)
+  document.addEventListener('visibilitychange', () => { last = 0; });
+  requestAnimationFrame(tick);
+})();
+</script>
 </head>
 <body>
 <canvas id="c"></canvas>

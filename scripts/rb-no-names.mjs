@@ -10,7 +10,8 @@
 //   /pre49.html         the build before profiles (#49) existed (robot-battle.html at 796c87c): records, no list
 // The older builds are fetched with git into memory; their seeded players are always picked by index, never by name.
 //
-//   names   - no name in the source: robot-battle.html, wild-world.html and every file in scripts/ are searched for the two seeded names
+//   names   - no name in the source: robot-battle.html, every file in the robot-battle/ folder next to it (#342: the game's split
+//             files), wild-world.html and every file in scripts/ (and its subfolders) are searched for the two seeded names
 //             (as a hash of every 5- and 6-letter run, so this file doesn't hold the names either).
 //   fresh   - a fresh device (empty storage): the title shows Guest and ➕ only, no profile, and nothing is written by loading.
 //   current - a device with the list made before #161 (base.html seeded it; a third profile added; both seeded children
@@ -66,17 +67,31 @@ const page = path.resolve(target ?? path.join(repo, 'robot-battle.html'));
 if (shots) fs.mkdirSync(shots, { recursive: true });
 const older = {};
 const olderHtml = (sha) => (older[sha] ??= execFileSync('git', ['-C', repo, 'show', sha + ':robot-battle.html'], { maxBuffer: 64e6 }));
+// #342: the game is being split into robot-battle/*.js and .css next to the page. Its files: the page, then every file under that
+// folder (sorted; none if there is no folder, as for a page copied alone into a temporary folder)
+const pageDir = path.dirname(page);
+const walk = (d) => { try { return fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1)).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : e.isFile() ? [path.join(d, e.name)] : [])); } catch { return []; } };
+const gameFiles = () => [page, ...walk(path.join(pageDir, 'robot-battle'))];
 
 // ---- the server: this build, the build before #161 and the build before #49, one origin
 let server = null, base = null;
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.glb': 'model/gltf-binary', '.json': 'application/json', '.png': 'image/png' };
+// (the relay's table, scripts/ww-relay.mjs: #342's split files are served as the relay and Pages serve them)
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.webp': 'image/webp',
+  '.ico': 'image/x-icon', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json', '.md': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8' };
+// a path the page asks for: the file in the page's folder if there is one, else the repo's (null if it would leave both)
+function sibling(u) {
+  const rel = path.normalize(u).replace(/^(\.\.[/\\])+/, '');
+  for (const root of [pageDir, repo]) { const f = path.join(root, rel); if (f.startsWith(root + path.sep) && fs.existsSync(f) && fs.statSync(f).isFile()) return f; }
+  return null;
+}
 async function serve() {
   server = http.createServer((req, res) => {
     const u = decodeURIComponent(new URL(req.url, 'http://x').pathname);
     let body = null;
-    // (anything else, the models the game loads, from the repo)
+    // (anything else, the page's own files and the models the game loads: from the page's folder (#342), else from the repo)
     let f = null;
-    if (!/^\/(robot-battle|base|pre49)\.html$/.test(u)) { f = path.join(repo, path.normalize(u).replace(/^(\.\.[/\\])+/, '')); if (!f.startsWith(repo + path.sep)) f = null; }
+    if (!/^\/(robot-battle|base|pre49)\.html$/.test(u)) f = sibling(u);
     try { body = u === '/robot-battle.html' ? fs.readFileSync(page) : u === '/base.html' ? olderHtml(BASE_SHA) : u === '/pre49.html' ? olderHtml(PRE49_SHA) : f && fs.statSync(f).isFile() ? fs.readFileSync(f) : null; } catch { body = null; }
     if (u === '/none') { body = Buffer.from('<!doctype html><title>none</title>'); f = 'none.html'; }   // (C.blank's page)
     if (!body) { res.writeHead(404); res.end(); return; }
@@ -219,9 +234,9 @@ const NAME_HASHES = new Set(['1pg53w2', '10kxt4a']);
 async function runNames() {
   const out = [], ok = (name, pass, got) => { out.push({ name, pass: !!pass, got: pass ? undefined : got }); return !!pass; };
   // (the hash list itself: the game's LADDER_OLD holds the same two)
-  const src = fs.readFileSync(page, 'utf8');
+  const src = gameFiles().map((f) => fs.readFileSync(f, 'utf8')).join('\n');   // (#342: the page and its split files)
   ok("the game's LADDER_OLD keys are these two hashes", [...NAME_HASHES].every((h) => src.includes(`'${h}'`)));
-  const files = [page, path.join(repo, 'wild-world.html'), ...fs.readdirSync(path.join(repo, 'scripts')).map((f) => path.join(repo, 'scripts', f)).filter((f) => fs.statSync(f).isFile())];
+  const files = [...gameFiles(), path.join(repo, 'wild-world.html'), ...walk(path.join(repo, 'scripts'))];
   for (const f of files) {
     const text = fs.readFileSync(f, 'utf8').toLowerCase(); let hits = 0;
     for (let i = 0; i < text.length; i++) for (const n of [5, 6]) if (i + n <= text.length && NAME_HASHES.has(fnv(text.slice(i, i + n)))) hits++;

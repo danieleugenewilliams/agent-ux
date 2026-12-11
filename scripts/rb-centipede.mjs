@@ -77,16 +77,27 @@ const page = path.resolve(target ?? path.join(repo, 'robot-battle.html'));
 if (shots) fs.mkdirSync(shots, { recursive: true });
 const mainHtml = () => (mainPage ? fs.readFileSync(mainPage) : execFileSync('git', ['-C', repo, 'show', MAIN_SHA + ':robot-battle.html'], { maxBuffer: 64e6 }));
 
-// ---- the server: the page at /robot-battle.html, main's at /main.html, everything else from the repo (models/ ...)
+// ---- the server: the page at /robot-battle.html, main's at /main.html, everything else from the page's folder (#342: the
+// game's split files, robot-battle/*.js and .css), else from the repo (models/ ...)
 let server = null, base = null, mainBuf = null;
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.glb': 'model/gltf-binary', '.json': 'application/json', '.png': 'image/png' };
+// (the relay's table, scripts/ww-relay.mjs: #342's split files are served as the relay and Pages serve them)
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.webp': 'image/webp',
+  '.ico': 'image/x-icon', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json', '.md': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8' };
+const pageDir = path.dirname(page);
+// a path the page asks for: the file in the page's folder if there is one, else the repo's (null if it would leave both)
+function sibling(u) {
+  const rel = path.normalize(u).replace(/^(\.\.[/\\])+/, '');
+  for (const root of [pageDir, repo]) { const f = path.join(root, rel); if (f.startsWith(root + path.sep) && fs.existsSync(f) && fs.statSync(f).isFile()) return f; }
+  return null;
+}
 async function serve() {
   server = http.createServer((req, res) => {
     const u = decodeURIComponent(new URL(req.url, 'http://x').pathname);
     let f = null, body = null;
     if (u === '/robot-battle.html') f = page;
     else if (u === '/main.html') body = mainBuf ??= mainHtml();
-    else { f = path.join(repo, path.normalize(u).replace(/^(\.\.[/\\])+/, '')); if (!f.startsWith(repo)) f = null; }
+    else f = sibling(u);
     try { body ??= f && fs.readFileSync(f); } catch { body = null; }
     if (!body) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { 'content-type': TYPES[path.extname(f || u)] || 'application/octet-stream', 'cache-control': 'no-store' }); res.end(body);

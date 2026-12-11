@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Load order check</title>
+<!-- #342 slice 0: the browser behaviour the Robot Battle split leans on, checked on this device. Each file logs when it runs;
+     the page then lists each expectation with PASS or FAIL. The same order as the split: an inline classic script, deferred
+     classic scripts (with ?v=N), the module, then a deferred classic script after the module. -->
+<style>
+  body { margin: 0; padding: 16px; background: #0b0e18; color: #e8ecf6; font: 16px/1.45 system-ui, -apple-system, sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p { margin: 0 0 12px; color: #aab3c8; }
+  ol { padding-left: 22px; margin: 0; }
+  li { margin: 6px 0; }
+  .pass { color: #6ee7a0; font-weight: 700; }
+  .fail { color: #ff7a7a; font-weight: 700; }
+  #sum { font-size: 18px; margin: 14px 0; }
+  code { color: #ffd479; }
+</style>
+<script>
+  // (runs while the page is read: before every deferred script and the module)
+  window.__lo = { log: [], errors: [], at: {} };
+  window.__lo.log.push('inline:' + document.readyState);
+  window.addEventListener('error', (e) => { window.__lo.errors.push((e.filename || '').split('/').pop().replace(/\?.*$/, '') + ': ' + (e.error?.name || 'Error')); });
+  document.addEventListener('DOMContentLoaded', () => window.__lo.log.push('domcontentloaded'));
+</script>
+<script defer src="a.js?v=1"></script>
+<script defer src="b.js?v=1"></script>
+<script type="module" src="m.js?v=1"></script>
+<script defer src="c.js?v=1"></script>
+<script defer src="clash.js?v=1"></script>
+<script defer src="report.js?v=1"></script>
+</head>
+<body>
+<h1>Load order check (#342)</h1>
+<p>The browser rules the Robot Battle split depends on. Every line should say PASS.</p>
+<div id="sum">Running...</div>
+<ol id="out"></ol>
+<p id="ua"></p>
+<div id="last">(the last element in the page)</div>
+</body>
+</html>
