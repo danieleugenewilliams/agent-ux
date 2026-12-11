@@ -50,6 +50,21 @@ for (let i = 0; i < args.length; i++) { if (args[i] === '--json') json = true; e
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 target = path.resolve(target || path.join(repo, 'robot-battle.html'));
 const fileUrl = pathToFileURL(target).href, HOST = 'http://rb.test', url = HOST + '/robot-battle.html';
+// (the relay's table, scripts/ww-relay.mjs: #342's split files, robot-battle/*.js and .css, are served as the relay and Pages serve them)
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.webp': 'image/webp',
+  '.ico': 'image/x-icon', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json', '.md': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8' };
+const pageDir = path.dirname(target);
+// #342: the game's source, the page and every .js and .css file in the robot-battle/ folder next to it (sorted; none if there is
+// no folder, as for a page copied alone into a temporary folder)
+const gameSource = () => { const d = path.join(pageDir, 'robot-battle'); let fs2 = []; try { fs2 = fs.readdirSync(d).filter((f) => /\.(js|css)$/.test(f)).sort(); } catch {}
+  return [fs.readFileSync(target, 'utf8'), ...fs2.map((f) => fs.readFileSync(path.join(d, f), 'utf8'))].join('\n'); };
+// a path the page asks for: the file in the page's folder if there is one (#342), else the repo's (null if it would leave both)
+function sibling(name) {
+  const rel = path.normalize(name).replace(/^(\.\.[/\\])+/, '');
+  for (const root of [pageDir, repo]) { const f = path.join(root, rel); if (f.startsWith(root + path.sep) && fs.existsSync(f) && fs.statSync(f).isFile()) return f; }
+  return null;
+}
 
 // made-up profiles (#161: no real child's name anywhere)
 const KIDS = [{ id: 'tester', name: 'Tester', icon: 'bow', hex: '#3fb4ff', ladder: 'check', wiring: 'math', created: 1 }, { id: 'robo', name: 'Robo', icon: 'sun', hex: '#ff8a1f', ladder: 'start', wiring: 'math', created: 2 }];
@@ -180,10 +195,10 @@ async function connect(S) {
     else if (m.method === 'Fetch.requestPaused') {
       const u = new URL(m.params.request.url), rid = m.params.requestId;
       if (u.origin !== HOST) { send('Fetch.continueRequest', { requestId: rid }); return; }
-      const name = decodeURIComponent(u.pathname.slice(1)), f = name === 'robot-battle.html' ? target : path.join(repo, name);
-      if (!f.startsWith(repo) && f !== target || !fs.existsSync(f) || !fs.statSync(f).isFile()) { send('Fetch.fulfillRequest', { requestId: rid, responseCode: 404, body: '' }); return; }
+      const name = decodeURIComponent(u.pathname.slice(1)), f = name === 'robot-battle.html' ? target : sibling(name);
+      if (!f || !fs.existsSync(f) || !fs.statSync(f).isFile()) { send('Fetch.fulfillRequest', { requestId: rid, responseCode: 404, body: '' }); return; }
       let body = fs.readFileSync(f); if (name === 'robot-battle.html') { const s = body.toString('utf8'), i = s.indexOf('<head>'); body = Buffer.from(s.slice(0, i + 6) + '\n<script>window.WW_RELAY={v:1}</script>' + s.slice(i + 6)); }
-      send('Fetch.fulfillRequest', { requestId: rid, responseCode: 200, responseHeaders: [{ name: 'content-type', value: name.endsWith('.html') ? 'text/html; charset=utf-8' : 'application/octet-stream' }], body: body.toString('base64') });
+      send('Fetch.fulfillRequest', { requestId: rid, responseCode: 200, responseHeaders: [{ name: 'content-type', value: TYPES[path.extname(name).toLowerCase()] || 'application/octet-stream' }, { name: 'x-content-type-options', value: 'nosniff' }], body: body.toString('base64') });
     }
     else if (m.method === 'Runtime.exceptionThrown') errs.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
     else if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errs.push('console.error: ' + m.params.args.map((a) => a.value ?? a.description).join(' '));
@@ -1017,7 +1032,7 @@ const RUNS = {
   async wire(ok) {
     ok(`every frame fits the relay (${Wire.frames.length} frames, the longest ${Math.max(0, ...Wire.frames.map((f) => f.length))} bytes; none dropped by its caps)`, Wire.over === 0 && Wire.capped === 0, { over: Wire.over, capped: Wire.capped });
     // the profiles' own names, ids, ladders and wiring, every pilot's name and id in the game, the squadmate named above, and the words a record is kept under
-    const pilots = [...fs.readFileSync(target, 'utf8').matchAll(/\{ id: '([\w-]+)', name: '([^']+)', hex: '[^']+', emblemIc:/g)].flatMap((m) => [m[1], m[2]]), words = [...new Set([...KIDS.flatMap((k) => [k.id, k.name, k.ladder, k.wiring]), ...pilots, 'Boltz', 'facts', 'mastery', 'robotbattle', 'profile', 'garage', 'name', 'ladder'])];
+    const pilots = [...gameSource().matchAll(/\{ id: '([\w-]+)', name: '([^']+)', hex: '[^']+', emblemIc:/g)].flatMap((m) => [m[1], m[2]]), words = [...new Set([...KIDS.flatMap((k) => [k.id, k.name, k.ladder, k.wiring]), ...pilots, 'Boltz', 'facts', 'mastery', 'robotbattle', 'profile', 'garage', 'name', 'ladder'])];
     const word = new RegExp('(?<![A-Za-z])(' + words.join('|') + ')(?![A-Za-z])', 'i'); ok(`(the words looked for, ${words.length}, have the pilots' names among them)`, pilots.length >= 4, pilots);
     const bad = Wire.frames.filter((f) => word.test(f)); ok('no frame carries a name, an id or a record', Wire.frames.length > 100 && bad.length === 0, bad.slice(0, 3));
     const types = [...new Set(Wire.frames.map((f) => { try { return JSON.parse(f).t; } catch { return 'bad'; } }))].sort(); ok(`only these messages are sent: ${types}`, types.every((t) => ['ev', 'hi', 'host', 'join', 'leave', 'st'].includes(t)), types);
