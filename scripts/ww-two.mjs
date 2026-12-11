@@ -36,6 +36,11 @@
 //              lands inside a cave's hill; a friend from a page before W4 (no world version) is told it's a different world; and a
 //              hi with all 30 animals passes the relay; #315: a friend on a W4 page (world version 4, before the rhino) is told it's a
 //              different world too.
+//   bump     - #327: the charging rhino's friend bump, rule by rule, with a stand-in friend on a Node socket posed exactly. As the one
+//              bumped: a bump from a rhino 5.9 m away is applied, one from 6.1 m isn't, and a rider on the rhino gets none. As the
+//              rhino (standing still, charging, stepped one tick at a time for 241 ticks): a friend held 1.2 m ahead is bumped once
+//              a second exactly (every gap 60 ticks), one 1.7 m ahead (just inside the 1.8 m reach) is bumped, one 1.9 m ahead
+//              (just past it) never, and one posed as a rider ahead never.
 //   bumpguard - #328: the friend's iPad guards a rhino bump itself, with a stand-in rhino on a Node socket sending raw bumps, on a
 //              stubbed page clock. Bumps under 800 ms apart are dropped (the friend landed between each, so only the gap drops them):
 //              799 ms dropped, 801 applied, then 750 dropped and 850 applied; bumped toward the sea at shore spots, the friend lands on
@@ -71,7 +76,7 @@ for (let i = 0; i < args.length; i++) {
   else if (args[i] === '--shots') shots = path.resolve(args[++i]);
   else if (args[i] === '-h' || args[i] === '--help') { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\nimport ')[0]); process.exit(0); }
 }
-const runs = picked.length ? picked : ['relay', 'together', 'pages', 'touch', 'books', 'w4', 'bumpguard', 'keys', ...SIZES];
+const runs = picked.length ? picked : ['relay', 'together', 'pages', 'touch', 'books', 'w4', 'bump', 'bumpguard', 'keys', ...SIZES];
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 if (shots) fs.mkdirSync(shots, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -873,6 +878,78 @@ async function runW4(CA, CB) {
 }
 
 // ===========================================================================
+// bump (#327): the charging rhino's friend bump, one rule at a time. The friend is a stand-in on a Node socket, so every pose is
+// exactly where the check puts it (two pages can't hold a rider ahead of the rhino, or a rhino at 6.1 m, on purpose)
+// ===========================================================================
+async function runBump(C) {
+  const out = [], ok = (name, pass, got) => { out.push({ name: 'bump: ' + name, pass: !!pass, got: pass ? undefined : got }); return !!pass; };
+  const R = await startRelay({ ttl: 5 });
+  await C.open(R.base, 480, 360, false);
+  await setup(C, 'Max', 1);
+  await C.ev('window.__ww.host()'); const code = await C.until('(() => { const n = window.__ww.net(); return n.state === "waiting" && n.code ? n.code : null; })()');
+  const f = await nodeClient(R); f.put({ t: 'join', code }); await f.next('room');
+  const home = await C.ev('(() => { window.__ww.step(5); const s = window.__ww.state(); return { x: s.x, y: s.y, z: s.z }; })()');
+  let pose = { x: home.x + 10, y: home.y, z: home.z, yaw: 0, f: 'rhino', s: 0, g: 1, rd: 0 };
+  f.put({ t: 'hi', v: 1, w: 5, seed: 157, av: { icon: 'rocket', color: '#5cc8ff' }, x: pose.x, y: pose.y, z: pose.z, form: 'rhino', met: [] });
+  const pulse = setInterval(() => { try { f.put({ t: 'st', ...pose }); } catch {} }, 50);
+  // past TWO.interp, then wait until the page has drawn the friend at the new pose (a fixed sleep isn't enough under load)
+  const put = async (p) => { pose = { ...pose, ...p }; f.put({ t: 'st', ...pose }); await sleep(250);
+    const at = await C.until(`(() => { const p = window.__ww.peer(), s = p && p.shown; return !!s && p.form === ${JSON.stringify(pose.f)} && p.rd === ${!!pose.rd} && Math.abs(s.x - ${pose.x}) < 1e-3 && Math.abs(s.z - ${pose.z}) < 1e-3; })()`, 3000);
+    if (!at) throw new Error('the friend was not drawn at the posed spot: ' + JSON.stringify(pose) + ' drawn: ' + JSON.stringify(await C.ev('(() => { const p = window.__ww.peer(); return p && { shown: p.shown, form: p.form, rd: p.rd }; })()'))); };
+  const back = () => C.ev(`(() => { window.__ww.teleport(${home.x}, ${home.z}); window.__ww.settle(); window.__ww.step(30); const s = window.__ww.state(); return { grounded: s.grounded, swimming: s.swimming }; })()`);
+  try {
+    const tog = await C.until('window.__ww.net().state === "together" && window.__ww.peer() && window.__ww.peer().av', 3000);
+    ok(`a stand-in friend on a Node socket joins (${!!tog})`, !!tog, await C.ev('window.__ww.net()'));
+    // ---- the receiver (Two.onBump): the friend is the rhino and sends the bump; this page is the guy on foot
+    // a bump is given up to 2 s to land (a fixed short sleep can end before the page has handled it, under load)
+    const landed = (n0) => C.until(`window.__ww.bumps().n > ${n0}`, 2000);
+    const bumpMe = async (p) => {
+      await put(p); const g = await back(), n0 = await C.ev('window.__ww.bumps().n');
+      f.put({ t: 'bump', fx: 0, fz: 1 }); await landed(n0);
+      const n1 = await C.ev('window.__ww.bumps().n'), r = await C.ev('window.__ww.ride()'); return { got: n1 - n0, g, on: r.on };
+    };
+    const near = await bumpMe({ f: 'rhino', x: home.x + 5.9, rd: 0 }); await C.ev('window.__ww.step(90)');
+    const far = await bumpMe({ x: home.x + 6.1 });
+    ok(`the distance limit (receiver): a bump from a rhino 5.9 m away is applied (${near.got}), one from 6.1 m away isn't (${far.got})`, near.got === 1 && far.got === 0 && near.g.grounded && far.g.grounded, { near, far });
+    // a rider on the friend's rhino gets no bump, even a real-looking one from right under them
+    await put({ x: home.x + 1.5 }); await back();
+    const m = await C.ev('window.__ww.mount()'); await C.ev('window.__ww.step(2)');
+    const n0 = await C.ev('window.__ww.bumps().n'); f.put({ t: 'bump', fx: 0, fz: 1 }); await landed(n0);
+    const rid = { m, got: (await C.ev('window.__ww.bumps().n')) - n0, on: (await C.ev('window.__ww.ride()')).on };
+    ok(`the rider exemption (receiver): riding the friend's rhino (mounted: ${m}), a bump from it is ignored (${rid.got} applied) and the rider stays on (${rid.on})`, m && rid.got === 0 && rid.on, rid);
+    await C.ev('window.__ww.dismount()'); await back();
+    // ---- the sender (ramMore): this page is the charging rhino, standing still and facing +x; the friend is a guy on foot
+    // posed d m straight ahead (a rhino's reach for a guy is 1.1 + 0.4 + 0.3 = 1.8 m). 241 ticks, one at a time, is a little over
+    // 4 s, and the tick of every bump is kept: once a second is a gap of exactly 60 ticks (61 allowed for float slack)
+    await put({ f: 'human', x: home.x + 12, rd: 0 });
+    const R0 = await inPage(C, `W.teleport(${home.x}, ${home.z}); W.settle(); become('rhino'); W.face(Math.PI / 2); W.step(10); const s = S(); return { x: s.x, y: s.y, z: s.z, form: s.form };`);
+    const charge = async (d, rd) => {
+      await put({ x: R0.x + 12, z: R0.z, y: R0.y, rd: 0 });
+      // a fresh charge (off, a moment, on) with the friend away, then a second so the bump's wait is over; it must ram nothing
+      const c0 = await inPage(C, `const r = S().rams; if (S().charge > 0) { W.input({ powerP: true }); W.step(1); W.input({}); } W.step(30); W.input({ powerP: true }); W.step(1); W.input({}); W.step(61); return { charge: S().charge, rams: S().rams - r };`), c = c0.charge;
+      await put({ x: R0.x + d, z: R0.z, y: R0.y, rd });
+      const i0 = C.frames.length, q0 = f.q.filter((q) => q.t === 'bump').length, r0 = (await C.ev('window.__ww.state()')).rams;
+      const at = await C.ev('(() => { const W = window.__ww, at = []; for (let i = 0; i < 241; i++) { const r = W.state().rams; W.step(1); const s = W.state(); if (s.rams > r && s.lastRam && s.lastRam.what === "friend") at.push(i); } return at; })()');
+      const s = await C.ev('window.__ww.state()'); await sleep(250);
+      const sent = C.frames.slice(i0).filter((x) => x.dir === 'sent' && /"t":"bump"/.test(x.data)).length;
+      const gaps = at.slice(1).map((t, i) => t - at[i]);
+      return { d, rd, setupRams: c0.rams, charge: +c.toFixed(2), left: +s.charge.toFixed(2), sent, at, gaps, got: f.q.filter((q) => q.t === 'bump').length - q0, rams: s.rams - r0, last: s.lastRam?.what, moved: +Math.hypot(s.x - R0.x, s.z - R0.z).toFixed(2) };
+    };
+    const steady = (r) => r.at.length >= 4 && r.at[0] <= 1 && r.gaps.every((g) => g === 60 || g === 61);
+    const ahead = await charge(1.2, 0);
+    ok(`the rate limit (sender): charging for 241 ticks with a friend on foot held 1.2 m ahead, the rhino bumps them ${ahead.sent} times (${ahead.got} reach the friend) at ticks ${ahead.at.join(', ')}: once a second exactly (gaps ${ahead.gaps.join(', ')})`,
+      R0.form === 'rhino' && ahead.charge > 8.5 && ahead.left > 4.5 && steady(ahead) && ahead.setupRams === 0 && ahead.sent === ahead.at.length && ahead.got === ahead.sent && ahead.last === 'friend' && ahead.moved < 0.5, ahead);
+    const inReach = await charge(1.7, 0);
+    ok(`the distance limit (sender): the same friend 1.7 m ahead (just inside the 1.8 m reach) is bumped ${inReach.sent} times, at ticks ${inReach.at.join(', ')}`, steady(inReach) && inReach.setupRams === 0 && inReach.sent === inReach.at.length && inReach.got === inReach.sent && inReach.left > 4.5 && inReach.moved < 0.5, inReach);
+    const outOfReach = await charge(1.9, 0);
+    ok(`the distance limit (sender): the same friend 1.9 m ahead (just past the 1.8 m reach) is bumped ${outOfReach.sent} times`, outOfReach.sent === 0 && outOfReach.setupRams === 0 && outOfReach.rams === 0 && outOfReach.left > 4.5 && outOfReach.moved < 0.5, outOfReach);
+    const rider = await charge(1.2, 1);
+    ok(`the rider exemption (sender): a friend posed as a rider (rd 1) 1.2 m ahead is bumped ${rider.sent} times`, rider.sent === 0 && rider.setupRams === 0 && rider.rams === 0 && rider.left > 4.5 && rider.moved < 0.5, rider);
+  } finally { clearInterval(pulse); try { f.close(); } catch {} await killRelayWait(R); }
+  return out;
+}
+
+// ===========================================================================
 // bumpguard (#328): the receiver's own guards on a rhino bump: at most one about a second, and never hopped into the sea. The
 // rhino is a stand-in on a Node socket, so it can send bumps a real sender never would (too fast, or toward the water)
 // ===========================================================================
@@ -1151,7 +1228,7 @@ async function main() {
     const t0 = Date.now(); let timer, Cs = [];
     try {
       for (let i = 0; i < S.length; i++) Cs.push(await connect(S[i], i ? 'B' : 'A'));
-      const job = run === 'relay' ? runRelay() : run === 'together' ? runTogether(...Cs) : run === 'pages' ? runPages(Cs[0]) : run === 'touch' ? runTouch(...Cs) : run === 'keys' ? runKeys(...Cs) : run === 'books' ? runBooks(...Cs) : run === 'w4' ? runW4(...Cs) : run === 'bumpguard' ? runBumpguard(Cs[0]) : runSize(Cs[0], run);
+      const job = run === 'relay' ? runRelay() : run === 'together' ? runTogether(...Cs) : run === 'pages' ? runPages(Cs[0]) : run === 'touch' ? runTouch(...Cs) : run === 'keys' ? runKeys(...Cs) : run === 'books' ? runBooks(...Cs) : run === 'w4' ? runW4(...Cs) : run === 'bump' ? runBump(Cs[0]) : run === 'bumpguard' ? runBumpguard(Cs[0]) : runSize(Cs[0], run);
       const res = await Promise.race([job, new Promise((_, j) => { timer = setTimeout(() => j(new Error(`over ${RUN_TIMEOUT_MS / 60000} min: killed`)), RUN_TIMEOUT_MS); })]);
       for (const C of Cs) res.push({ name: `${run}: no page errors (${C.tag})`, pass: C.errs.length === 0, got: C.errs.length ? C.errs.slice(0, 10) : undefined });
       all.push(...res);
