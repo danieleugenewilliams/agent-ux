@@ -632,6 +632,8 @@ async function runTouch(C) {
 // #300: every message the friend's toast shows (TwoP.toast's own words). The sizes run shows each one, so the longest
 // (the tallest on that screen: a 3-line wrap on a narrow one can beat a longer string) is always among them, and
 // toastWords() reads every quoted word in a this.toast( call from robot-battle.html so a new message fails here until listed
+// (#342: from the page and the game's split files too: every local <script src> and stylesheet the page loads, and for a page on
+// disk every .js and .css file in the robot-battle/ folder next to it; see gameSource)
 const TW_MSGS = [
   ['Your friend left', 'Keep exploring! They can join again with the same pictures.'],
   ['The two player game stopped', 'Keep playing on your own. Nothing is lost!'],
@@ -642,6 +644,23 @@ const TW_MSGS = [
   ['Your friend wants to battle!', 'Turn on Battle in the pause menu to fight.'],
   ['Your friend is fixing that one', ''], ['Your friend turned Battle off', ''], ['Battle off', ''],
 ];
+// the game's source text: the page at u (file: or http(s):), then each local file it loads by <script src> or <link href> (resolved
+// against the page, the ?v=N dropped), then, for a page on disk, any other .js or .css file in robot-battle/ beside it
+async function gameSource(u) {
+  const read = async (x) => (/^file:/.test(x) ? fs.readFileSync(fileURLToPath(x), 'utf8') : await (await fetch(x)).text());
+  const html = await read(u), seen = new Set(), parts = [html];
+  for (const m of html.matchAll(/<(?:script|link)\b[^>]*?\b(?:src|href)=["']?([^"'\s>]+)/g)) {
+    if (/^([a-z]+:)?\/\//i.test(m[1]) || /^(data|blob):/i.test(m[1])) continue;
+    const f = new URL(m[1], u); f.search = ''; f.hash = '';
+    if (!/\.(m?js|css)$/.test(f.pathname) || seen.has(f.href)) continue; seen.add(f.href);
+    try { parts.push(await read(f.href)); } catch {}
+  }
+  if (/^file:/.test(u)) {
+    const d = path.join(path.dirname(fileURLToPath(u)), 'robot-battle'); let more = []; try { more = fs.readdirSync(d).filter((f) => /\.(js|css)$/.test(f)).sort(); } catch {}
+    for (const f of more) { const h = pathToFileURL(path.join(d, f)).href; if (!seen.has(h)) { seen.add(h); parts.push(fs.readFileSync(path.join(d, f), 'utf8')); } }
+  }
+  return parts.join('\n');
+}
 function toastWords(src) {
   const calls = [], words = [];
   for (let i = src.indexOf('this.toast('); i >= 0; i = src.indexOf('this.toast(', i + 1)) {
@@ -663,7 +682,7 @@ const SIZES = ['360x740', '568x320', '740x360', '844x390', '667x375', '768x1024'
 async function runSizes(C) {
   const out = [], ok = (name, pass, got) => { out.push({ name: 'sizes: ' + name, pass: !!pass, got: pass && !json ? undefined : got }); return !!pass; };
   // (#300) the list below is every message the game's friend's toast shows: none left out
-  let src = ''; try { src = /^file:/.test(url) ? fs.readFileSync(fileURLToPath(url), 'utf8') : await (await fetch(url)).text(); } catch {}
+  let src = ''; try { src = await gameSource(url); } catch {}
   const tw = toastWords(src), listed = new Set(TW_MSGS.flat().filter(Boolean)), missing = [...new Set(tw.words.filter((w) => w && !listed.has(w)))];
   ok(`the friend's toast messages checked are all the game's (${tw.calls} this.toast( calls, ${new Set(tw.words).size} words, all of them among the ${TW_MSGS.length} messages)`, tw.calls >= 8 && tw.words.length >= 10 && missing.length === 0, { calls: tw.calls, missing });
   for (const sz of SIZES) {
