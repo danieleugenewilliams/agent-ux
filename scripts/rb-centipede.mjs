@@ -100,7 +100,7 @@ async function serve() {
     else f = sibling(u);
     try { body ??= f && fs.readFileSync(f); } catch { body = null; }
     if (!body) { res.writeHead(404); res.end(); return; }
-    res.writeHead(200, { 'content-type': TYPES[path.extname(f || u)] || 'application/octet-stream', 'cache-control': 'no-store' }); res.end(body);
+    res.writeHead(200, { 'content-type': TYPES[path.extname(f || u).toLowerCase()] || 'application/octet-stream', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' }); res.end(body);
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}/`;

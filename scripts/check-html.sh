@@ -4,7 +4,10 @@
 # loads (#342: robot-battle/*.js), resolved against the HTML file's folder with
 # any ?v=N dropped. Exits non-zero if any block or file fails, or if a local
 # src= file is missing. http(s):// and // sources (CDNs) are skipped.
-# Catches syntax errors only, not runtime errors or broken CDN imports.
+# A classic block or file must also compile as a classic script (#342: no
+# import/export, no top-level return), as node --check alone would take it as
+# an ES module. Catches syntax errors only, not runtime errors or broken CDN
+# imports.
 set -u
 if [ $# -eq 0 ]; then
   cd "$(dirname "$0")/.." && set -- *.html
@@ -51,6 +54,15 @@ for f in "$@"; do
       status=FAIL
       fail=1
       echo "$out" | sed "s|^.*/[0-9]*\.m\{0,1\}js:|$f ($label):|"
+    elif [ "${js##*.}" = js ] && ! out=$(node -e '
+        // node --check takes a .js file holding import/export as ES module code; a classic <script> is not one. So a
+        // classic block or src= file must also compile as a classic script: no import/export, no top-level return
+        const f = process.argv[1];
+        try { new (require("vm").Script)(require("fs").readFileSync(f, "utf8"), { filename: f }); }
+        catch (e) { console.error(`${f}:${(/:(\d+)\n/.exec(e.stack || "") || [])[1] || "?"}: ${e.name}: ${e.message} (as a classic script)`); process.exit(1); }' "$js" 2>&1); then
+      status=FAIL
+      fail=1
+      echo "$out" | sed "s|^.*/[0-9]*\.js:|$f ($label):|"
     fi
     rm -f "$js" "${js%.*}.label"
   done

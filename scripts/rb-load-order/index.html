@@ -5,8 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Load order check</title>
 <!-- #342 slice 0: the browser behaviour the Robot Battle split leans on, checked on this device. Each file logs when it runs;
-     the page then lists each expectation with PASS or FAIL. The same order as the split: an inline classic script, deferred
-     classic scripts (with ?v=N), the module, then a deferred classic script after the module. -->
+     the page then lists each expectation with PASS or FAIL. The same order as the split: an import map, an inline classic
+     script, the inline bootstrap module (it imports 'dep' through the import map and puts it on globalThis, as the split's
+     bootstrap does with three.js), deferred classic scripts (with ?v=N) that use it at load, a module file in the middle (the
+     shape the middle slices pass through), then deferred classic scripts after it. -->
 <style>
   body { margin: 0; padding: 16px; background: #0b0e18; color: #e8ecf6; font: 16px/1.45 system-ui, -apple-system, sans-serif; }
   h1 { font-size: 20px; margin: 0 0 4px; }
@@ -18,12 +20,19 @@
   #sum { font-size: 18px; margin: 14px 0; }
   code { color: #ffd479; }
 </style>
+<script type="importmap">{ "imports": { "dep": "./dep.js?v=1" } }</script>
 <script>
   // (runs while the page is read: before every deferred script and the module)
   window.__lo = { log: [], errors: [], at: {} };
   window.__lo.log.push('inline:' + document.readyState);
   window.addEventListener('error', (e) => { window.__lo.errors.push((e.filename || '').split('/').pop().replace(/\?.*$/, '') + ': ' + (e.error?.name || 'Error')); });
   document.addEventListener('DOMContentLoaded', () => window.__lo.log.push('domcontentloaded'));
+</script>
+<script type="module">
+  // the bootstrap: an import through the import map (a separate file, so it is pending while the page is read), put on globalThis
+  import * as D from 'dep';
+  globalThis.D = D;
+  window.__lo.log.push('boot');
 </script>
 <script defer src="a.js?v=1"></script>
 <script defer src="b.js?v=1"></script>

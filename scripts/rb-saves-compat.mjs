@@ -77,7 +77,7 @@ const server = http.createServer((req, res) => {
   if (u === '/none') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end('<!doctype html><title>none</title>'); return; }
   const f = fileFor(u); let body = null; try { body = f && fs.readFileSync(f); } catch {}
   if (!body) { res.writeHead(404); res.end(); return; }
-  res.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' }); res.end(body);
+  res.writeHead(200, { 'content-type': TYPES[path.extname(f).toLowerCase()] || 'application/octet-stream', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' }); res.end(body);
 });
 const closeServer = () => { try { server.closeAllConnections?.(); server.close(); } catch {} };
 

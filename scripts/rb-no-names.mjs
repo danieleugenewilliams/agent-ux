@@ -95,7 +95,7 @@ async function serve() {
     try { body = u === '/robot-battle.html' ? fs.readFileSync(page) : u === '/base.html' ? olderHtml(BASE_SHA) : u === '/pre49.html' ? olderHtml(PRE49_SHA) : f && fs.statSync(f).isFile() ? fs.readFileSync(f) : null; } catch { body = null; }
     if (u === '/none') { body = Buffer.from('<!doctype html><title>none</title>'); f = 'none.html'; }   // (C.blank's page)
     if (!body) { res.writeHead(404); res.end(); return; }
-    res.writeHead(200, { 'content-type': TYPES[path.extname(f || u)] || 'application/octet-stream', 'cache-control': 'no-store' }); res.end(body);
+    res.writeHead(200, { 'content-type': TYPES[path.extname(f || u).toLowerCase()] || 'application/octet-stream', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' }); res.end(body);
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}/`;

@@ -1,9 +1,13 @@
 #!/usr/bin/env node
 // #342 slice 0: the load-order prototype (scripts/rb-load-order/) in headless Chrome. The page checks the browser rules the
-// Robot Battle split leans on: an inline classic script runs while the page is read; deferred classic scripts (with ?v=N) and
-// the module run in document order after it; classic scripts share one global scope (a later one uses an earlier one's
-// const, let, class and function at load); the module sees theirs but keeps its own; a script that redeclares a name fails
-// whole while the rest run; DOMContentLoaded comes after them all. The same page is on Pages for an iPad:
+// Robot Battle split leans on, in the split's tag order (an import map; an inline classic script; the inline bootstrap module,
+// which imports 'dep' through the import map and puts it on globalThis, as the split's bootstrap does with three.js; deferred
+// classic scripts with ?v=N; a module file in the middle; more deferred classic scripts): an inline classic script runs while
+// the page is read; the bootstrap, the deferred classic scripts and the module file run in document order after it; a
+// deferred classic script right after the bootstrap reads its globalThis value at load; a classic script's dynamic import()
+// of the bare name resolves through the import map to the same module; classic scripts share one global scope (a later one
+// uses an earlier one's const, let, class and function at load); the module file sees theirs but keeps its own; a script
+// that redeclares a name fails whole while the rest run; DOMContentLoaded comes after them all. The same page is on Pages for an iPad:
 // https://danieleugenewilliams.github.io/agent-ux/scripts/rb-load-order/
 // Served over http by this script with the relay's MIME table and nosniff (as Pages serves .js); a headless Chrome, muted, not
 // detached, killed with its profile deleted on every way out; the server closed on every way out.
@@ -24,7 +28,7 @@ const server = http.createServer((req, res) => {
   const u = decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/+/, '') || 'index.html';
   const f = path.join(dir, path.normalize(u)); served.push(req.url.replace(/^\/+/, ''));
   if (!f.startsWith(dir + path.sep) || !fs.existsSync(f)) { res.writeHead(404); res.end(); return; }
-  res.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' }); res.end(fs.readFileSync(f));
+  res.writeHead(200, { 'content-type': TYPES[path.extname(f).toLowerCase()] || 'application/octet-stream', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' }); res.end(fs.readFileSync(f));
 });
 const closeServer = () => { try { server.closeAllConnections?.(); server.close(); } catch {} };
 
@@ -67,7 +71,7 @@ try {
   let L = null;
   for (let i = 0; i < 100 && !(L = await ev('window.__lo && window.__lo.done ? window.__lo : null')); i++) await sleep(100);
   if (!L) throw new Error('the page did not finish (window.__lo.done)');
-  const checks = [...L.results, { name: 'every file was asked for with its ?v (served: ' + served.filter((u) => /\.js\?v=\d+$/.test(u)).length + ' scripts)', pass: ['a.js', 'b.js', 'm.js', 'c.js', 'clash.js', 'report.js'].every((f) => served.includes(f + '?v=1')) }];
+  const checks = [...L.results, { name: 'every file was asked for with its ?v (served: ' + served.filter((u) => /\.js\?v=\d+$/.test(u)).length + ' scripts)', pass: ['dep.js', 'a.js', 'b.js', 'm.js', 'c.js', 'clash.js', 'report.js'].every((f) => served.includes(f + '?v=1')) }];
   const failed = checks.filter((c) => !c.pass);
   if (json) console.log(JSON.stringify({ checks, log: L.log, errors: L.errors, failed: failed.length }, null, 1));
   else { for (const c of checks) console.log(`${c.pass ? 'PASS' : 'FAIL'} ${c.name}${c.pass ? '' : '  got ' + c.got}`); console.log(`load order: ${checks.length - failed.length}/${checks.length} pass: ${failed.length ? 'FAIL' : 'PASS'}`); }

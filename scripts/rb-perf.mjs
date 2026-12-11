@@ -13,6 +13,7 @@
 //   two      - two players in the world, together: two pages, each its own headless Chrome, their WebSockets a stand-in whose
 //              frames this process passes between them by the relay's rules (class Rooms, as scripts/rb-world-battle.mjs);
 //              timed on the first page, with the friend's mech in view, while the second page runs too.
+//              Tried up to 3 times if the two pages lose their line (headless timer stalls); the attempt is printed.
 // The render time is the main thread's side of a frame (three.js walking the scene and handing WebGL its calls), not the
 // GPU's drawing, which the browser does after. The numbers are this machine's (software GL, headless): read them against each other (head against base, scene against
 // scene), never against the iPad. The iPad's own reading is the page's ?perf overlay (#342 G). This prints numbers and
@@ -35,6 +36,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SCENES = ['meadow', 'wave', 'city', 'cave', 'garage', 'two'];
+const TWO_TRIES = 3;
 const args = process.argv.slice(2);
 let json = false, target = null, baseRef = null, frames = 180; const picked = [];
 for (let i = 0; i < args.length; i++) {
@@ -287,13 +289,21 @@ async function twoScene(side) {
 const results = {}; let code = 0;
 try {
   for (const name of scenes) for (const side of baseRef ? ['base', 'head'] : ['head']) {
-    let r; try { r = await scene(side, name); } catch (e) { r = { error: e.message, errs: [] }; }
+    // (the two-player scene can lose its line while timed: in headless Chrome the timed page's timers can stall for seconds,
+    // past the game's 8 s silent drop (TWO.silent). That scene is tried up to TWO_TRIES times; the attempts are printed)
+    let r, tries = 0;
+    for (;;) {
+      tries++; try { r = await scene(side, name); } catch (e) { r = { error: e.message, errs: [] }; }
+      if (name !== 'two' || !r.error || !/did not get together|fell apart/.test(r.error) || tries >= TWO_TRIES) break;
+      if (!json) console.log(`${name.padEnd(7)} ${baseRef ? side.padEnd(5) : ''}attempt ${tries} of ${TWO_TRIES} lost its line (${r.error}); trying again`);
+    }
+    if (name === 'two') r.attempts = tries;
     (results[name] ||= {})[side] = r;
     if (r.error || r.errs?.length) code = 1;
     if (!json) {
       const label = `${name.padEnd(7)} ${baseRef ? side.padEnd(5) : ''}`;
       if (r.error) console.log(`${label} could not run: ${r.error}`);
-      else console.log(`${label} frame ${r.frame[0]} ms (p95 ${r.frame[1]})  step ${r.step[0]} (p95 ${r.step[1]})  render ${r.render[0]} (p95 ${r.render[1]})  ${r.calls} calls, ${r.tris} tris, ${r.robots} robots, first frame ${r.firstFrame} ms${r.errs.length ? '  PAGE ERRORS: ' + r.errs.slice(0, 3).join(' | ') : ''}`);
+      else console.log(`${label}${r.attempts > 1 ? '(attempt ' + r.attempts + ') ' : ''}frame ${r.frame[0]} ms (p95 ${r.frame[1]})  step ${r.step[0]} (p95 ${r.step[1]})  render ${r.render[0]} (p95 ${r.render[1]})  ${r.calls} calls, ${r.tris} tris, ${r.robots} robots, first frame ${r.firstFrame} ms${r.errs.length ? '  PAGE ERRORS: ' + r.errs.slice(0, 3).join(' | ') : ''}`);
     }
   }
 } catch (e) { console.error('could not run: ' + e.message); code = 2; }
