@@ -1984,7 +1984,7 @@ function tickPlayer(dt, inp) {
     P.x += mx * 7 * dt; P.z += mz * 7 * dt; P.y += P.vy * dt;
     const floor = Math.max(groundAt(P.x, P.z), SEA - 0.2, hillFloor(P.x, P.z), propFloor(P.x, P.z, F.r, y0, F.perch));
     P.y = Math.min(P.y, floor + 25);
-    if (P.y <= floor && P.vy <= 0) { P.y = floor; P.vy = 0; P.grounded = true; P.buzzing = false; P.buzz = 0; }
+    if (P.y <= floor && P.vy <= 0) { P.y = floor; P.vy = 0; P.grounded = true; P.buzzing = false; P.buzz = 0; P.hop = P.bumped = false; }   // #328: as the eagle's landing
   } else if (f === 'eagle' && !P.grounded) {
     // flying: hold jump to flap up; otherwise glide down slowly; power swoops forward
     if (inp.jump) P.vy = Math.min(6, P.vy + 20 * dt); else P.vy = Math.max(-2.5, P.vy - 6 * dt);
@@ -3247,7 +3247,8 @@ const Two = {
     const now = performance.now(); if (now - this.bumpAt < TWO.bumpGap) return false;
     this.bumpAt = now;
     P.vx = fx / l * 7; P.vz = fz / l * 7; P.vy = 5; P.grounded = false; P.hop = P.bumped = true; P.y += 0.05;
-    P.roll = 0;   // a rolling pig stops rolling: the roll branch would carry it on past the water's edge (the hop's check is in the hop branch)
+    P.roll = P.slide = 0;   // a rolling pig stops rolling and a sliding penguin stops sliding: the roll branch, or the slide branch after
+    // landing (its downhill pull), would carry it on past the water's edge (the hop's check is in the hop branch)
     this.bumps++; this.lastBump = { fx: +(fx / l).toFixed(3), fz: +(fz / l).toFixed(3), x: +P.x.toFixed(2), z: +P.z.toFixed(2) };
     doPuff(P.x, P.y + 0.4, P.z, 0xd8c8a8, 1.2); Sfx.ram(); this.sendState(); return true;
   },

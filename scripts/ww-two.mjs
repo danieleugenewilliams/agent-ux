@@ -39,7 +39,8 @@
 //   bumpguard - #328: the friend's iPad guards a rhino bump itself, with a stand-in rhino on a Node socket sending raw bumps, on a
 //              stubbed page clock. Bumps under 800 ms apart are dropped (the friend landed between each, so only the gap drops them):
 //              799 ms dropped, 801 applied, then 750 dropped and 850 applied; bumped toward the sea at shore spots, the friend lands on
-//              dry ground (above sea level), and so does a pig mid-roll; inland a bump still hops them more than 2 m.
+//              dry ground (above sea level), and so do a pig mid-roll and a penguin mid-slide, still dry 60 ticks after landing;
+//              inland a bump still hops them more than 2 m; a bumped beetle that buzzes off mid-hop steers its next jump as usual.
 //   keys     - one device by keyboard only (Esc, Tab, Enter: 2 PLAYERS, HOST; R rides, Space hops off; RACE), the other by gamepad
 //              only (Start, the d-pad, A: 2 PLAYERS, JOIN, the 4 pictures; X rides, A hops off; TAG).
 //   WxH      - at that size in touch mode (with a stand-in friend on a Node socket): the pause menu alone and together, the
@@ -957,24 +958,46 @@ async function runBumpguard(C) {
       const n = await bumpAt(T += 2000, 0, 1), e = await land(), moved = Math.hypot(e.x - g.x, e.z - g.z);
       ok(`inland the bump still hops the friend aside: ${moved.toFixed(2)} m (${n} applied), and they land (${e.grounded})`, n === 1 && moved > 2 && e.grounded, { g, e, n });
     }
-    // ---- a pig mid-roll at the same shore spots, rolling along the shore (dry ground ahead), bumped toward the water: it lands on dry
-    // ground and stays there (the bump ends the roll, so it doesn't roll on into the sea after landing)
-    const pf = await inPage(C, 'return become("pig").form;');
-    const pigs = [];
-    for (const p of spots) {
-      const r = await inPage(C, `W.teleport(${p.x}, ${p.z}); W.settle(); for (let i = 0; i < 400 && (S().cd > 0 || !S().grounded); i++) W.step(1);
-        const dry = (dx, dz) => [3, 6, 9].every((d) => W.heightAt(${p.x} + dx * d, ${p.z} + dz * d) > 0.7);
-        const a = [[${p.fz}, ${-p.fx}], [${-p.fz}, ${p.fx}]].find(([dx, dz]) => dry(dx, dz)) || [${-p.fx}, ${-p.fz}];
-        W.face(Math.atan2(a[0], a[1])); W.power(); W.step(3);
-        for (let i = 0; i < 10 && !S().grounded; i++) W.step(1);
-        const s = S(); return { x: s.x, y: s.y, z: s.z, roll: s.roll, grounded: s.grounded, along: a };`);
-      await poseTo(r.x - p.fx * 2, r.y, r.z - p.fz * 2);
-      const n = await bumpAt(T += 3000, p.fx, p.fz), e = await land();
-      const e2 = await C.ev('(() => { window.__ww.step(60); const s = window.__ww.state(); return { x: s.x, y: s.y, z: s.z, grounded: s.grounded, roll: s.roll, ground: window.__ww.heightAt(s.x, s.z) }; })()');
-      pigs.push({ at: [Math.round(p.x), Math.round(p.z)], rolling: r.roll > 0 && r.grounded, got: n, y: +e.y.toFixed(2), ground: +e.ground.toFixed(2), later: +e2.ground.toFixed(2), laterY: +e2.y.toFixed(2), roll: e.roll, moved: +Math.hypot(e2.x - r.x, e2.z - r.z).toFixed(2), grounded: e.grounded });
+    // ---- a pig mid-roll, then a penguin mid-slide, at the same shore spots, going along the shore (dry ground ahead), bumped toward the
+    // water: each lands on dry ground and stays there 60 ticks later (the bump ends the roll or the slide, so it doesn't roll or slide on
+    // into the sea after landing; the slide's downhill pull would carry a penguin down the shore slope)
+    const mover = async (form, key, what) => {
+      const pf = await inPage(C, `return become("${form}").form;`);
+      const rows = [];
+      for (const p of spots) {
+        const r = await inPage(C, `W.teleport(${p.x}, ${p.z}); W.settle(); for (let i = 0; i < 400 && (S().cd > 0 || !S().grounded); i++) W.step(1);
+          const dry = (dx, dz) => [3, 6, 9].every((d) => W.heightAt(${p.x} + dx * d, ${p.z} + dz * d) > 0.7);
+          const a = [[${p.fz}, ${-p.fx}], [${-p.fz}, ${p.fx}]].find(([dx, dz]) => dry(dx, dz)) || [${-p.fx}, ${-p.fz}];
+          W.face(Math.atan2(a[0], a[1])); W.power(); W.step(3);
+          for (let i = 0; i < 10 && !S().grounded; i++) W.step(1);
+          const s = S(); return { x: s.x, y: s.y, z: s.z, k: s.${key}, grounded: s.grounded, along: a };`);
+        await poseTo(r.x - p.fx * 2, r.y, r.z - p.fz * 2);
+        const n = await bumpAt(T += 3000, p.fx, p.fz), e = await land();
+        const e2 = await C.ev(`(() => { window.__ww.step(60); const s = window.__ww.state(); return { x: s.x, y: s.y, z: s.z, grounded: s.grounded, k: s.${key}, ground: window.__ww.heightAt(s.x, s.z) }; })()`);
+        rows.push({ at: [Math.round(p.x), Math.round(p.z)], moving: r.k > 0 && r.grounded, got: n, y: +e.y.toFixed(2), ground: +e.ground.toFixed(2), later: +e2.ground.toFixed(2), laterY: +e2.y.toFixed(2), [key]: e.k, moved: +Math.hypot(e2.x - r.x, e2.z - r.z).toFixed(2), grounded: e.grounded });
+      }
+      ok(`a ${form} ${what} (${pf}) bumped toward the sea at ${rows.length} shore spots lands on dry ground and stays: ${rows.map((q) => `ground ${q.ground} m, a second later ${q.later} m`).join('; ')}`,
+        pf === form && rows.length >= 3 && rows.every((q) => q.moving && q.got === 1 && q.grounded && q.y >= 0 && q.ground >= 0 && q.later >= 0 && q.laterY >= 0), { [form + 's']: rows });
+    };
+    await mover('pig', 'roll', 'mid-roll');
+    await mover('penguin', 'slide', 'mid-slide');
+    // ---- a beetle bumped that buzzes off mid-hop (its flight lands it, not the hop): the hop is over when it lands, so its next jump
+    // steers by the stick as any jump does (a hop left on would carry it straight up, with no steer and no paddling in deep water)
+    if (flat) {
+      const bf = await inPage(C, 'return become("beetle").form;');
+      const jumpRun = () => C.ev(`(() => { const W = window.__ww; W.input({}); W.step(20); const a = W.state(); W.input({ y: -1, jump: true, jumpP: true }); W.step(1); W.input({ y: -1 }); W.step(12); const b = W.state(); W.input({}); W.step(60); return { air: +Math.hypot(b.x - a.x, b.z - a.z).toFixed(2), g: b.grounded }; })()`);
+      const res = {};
+      for (const bumped of [false, true]) {
+        const g = await stand(flat.x, flat.z, 0, 1);
+        await C.ev('(() => { const W = window.__ww; for (let i = 0; i < 400 && W.state().cd > 0; i++) W.step(1); return 1; })()');
+        let n = null, buzz = null;
+        if (bumped) { n = await bumpAt(T += 3000, 0, 1); buzz = await C.ev('(() => { const W = window.__ww; W.step(4); const up = !W.state().grounded; W.power(); const b = up && W.state().buzzing; for (let i = 0; i < 600 && !W.state().grounded; i++) W.step(1); return b; })()'); }
+        else buzz = await C.ev('(() => { const W = window.__ww; W.power(); const b = W.state().buzzing; for (let i = 0; i < 600 && !W.state().grounded; i++) W.step(1); return b; })()');
+        res[bumped ? 'bumped' : 'control'] = { n, buzz, ...(await jumpRun()) };
+      }
+      ok(`a beetle (${bf}) bumped that buzzes off mid-hop lands, and its next jump steers like one never bumped: ${res.bumped.air} m in the air against ${res.control.air} m (${res.bumped.n} applied, buzzing mid-hop ${res.bumped.buzz})`,
+        bf === 'beetle' && res.bumped.n === 1 && res.bumped.buzz === true && res.control.buzz === true && res.control.air > 0.3 && res.bumped.air > res.control.air * 0.8, res);
     }
-    ok(`a pig mid-roll (${pf}) bumped toward the sea at ${pigs.length} shore spots lands on dry ground and stays: ${pigs.map((q) => `ground ${q.ground} m, a second later ${q.later} m`).join('; ')}`,
-      pf === 'pig' && pigs.length >= 3 && pigs.every((q) => q.rolling && q.got === 1 && q.grounded && q.y >= 0 && q.ground >= 0 && q.later >= 0 && q.laterY >= 0), { pigs });
   } finally { clearInterval(pulse); try { f.close(); } catch {} }
   await killRelayWait(R);
   return out;
