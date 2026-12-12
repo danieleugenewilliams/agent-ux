@@ -1,9 +1,12 @@
 {
   "about": "#342: the Robot Battle split, read by scripts/rb-move-guard.mjs. origin is the main commit the slices cut from (set by slice 1). files lists each split file in load order (the order of its tag in the page), with from: the origin page's line ranges it holds (1-based, inclusive), and v: the ?v=N its tag carries, bumped whenever the file changes. dropped: origin line ranges that leave the page without going into a file (a <style> tag around moved CSS). added: lines the page gains other than the split files' tags (the bootstrap module), each exactly as it stands. testGlobals: game names the rb-* checks' evaluated strings use without declaring them, as they stood before the split (none of them reaches a game name today: the game is one module, so these are the tests' own names that share a game name: world-climb's local touch counter and world-two's keys() helper); any name not listed fails.",
-  "origin": null,
+  "origin": "ce1b7692517650b0e0f205296ef8fab1efc20658",
   "page": "robot-battle.html",
-  "files": [],
-  "dropped": [],
+  "files": [
+    { "path": "robot-battle/style.css", "from": [[12,1642]], "v": 1 },
+    { "path": "robot-battle/touchpad.js", "from": [[1952,2114]], "v": 1 }
+  ],
+  "dropped": [[11,11],[1643,1643],[1951,1951],[2115,2115]],
   "added": [],
   "testGlobals": {
     "rb-world-climb.mjs": [
