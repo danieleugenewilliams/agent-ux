@@ -3236,7 +3236,7 @@ const Two = {
     this.fellIn += n; if (n) this.lastFell = { n, ticks }; return n;
   },
   // #315: the friend's charging rhino ran into this player: a little hop off to the side, along (fx, fz). Only from a rhino close
-  // by, only on the ground, never while riding (or swimming, under the ground, or in the middle of a fox's dig)
+  // by, only on the ground, never while riding (or swimming, under the ground, or in the middle of a fox's dig; #348: or paddling in deep water)
   // #328: and at most one about a second (TWO.bumpGap ms after the last one applied), whatever the sender does; the hop stops at
   // the water's edge (P.bumped, in tickPlayer)
   bumps: 0, lastBump: null, bumpAt: -Infinity,
@@ -3244,6 +3244,8 @@ const Two = {
     const q = this.pose(), fx = Number(m.fx), fz = Number(m.fz), l = Math.hypot(fx, fz);
     if (!q || q.f !== 'rhino' || this.ride || !Number.isFinite(l) || l < 0.5 || l > 1.5 || Math.hypot(q.x - P.x, q.z - P.z) > 6) return false;
     if (!P.grounded || P.swimming || P.burrowing || P.dig > 0) return false;
+    // #348: nor paddling in deep water (tickPlayer's paddle test): a hop turns the paddle floor off, so it dunked them to the sea floor
+    if (SEA - groundAt(P.x, P.z) > 1.25 && !isSwimmer(P.form)) return false;
     const now = performance.now(); if (now - this.bumpAt < TWO.bumpGap) return false;
     this.bumpAt = now;
     P.vx = fx / l * 7; P.vz = fz / l * 7; P.vy = 5; P.grounded = false; P.hop = P.bumped = true; P.y += 0.05;
