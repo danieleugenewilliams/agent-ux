@@ -47,8 +47,8 @@
 //              dry ground (above sea level), and so do a pig mid-roll and a penguin mid-slide, still dry 60 ticks after landing;
 //              inland a bump still hops them more than 2 m; a bumped beetle that buzzes off mid-hop steers its next jump as usual;
 //              #348: the guy and a cow paddling in open deep water stay at paddling height every tick for 90 ticks after a bump.
-//              The 1.25 m paddle line: the guy paddling 1.3 to 1.5 m deep is not bumped and drops no more than 5 cm; wading 1.1 to
-//              1.2 m deep he is still bumped.
+//              The 1.25 m paddle line: the guy and a pig paddling 1.25 to 1.33 m deep are not bumped and drop no more than 5 cm;
+//              wading 1.2 to 1.24 m deep the guy is still bumped, and lands no more than 5 cm below the ground.
 //   keys     - one device by keyboard only (Esc, Tab, Enter: 2 PLAYERS, HOST; R rides, Space hops off; RACE), the other by gamepad
 //              only (Start, the d-pad, A: 2 PLAYERS, JOIN, the 4 pictures; X rides, A hops off; TAG).
 //   WxH      - at that size in touch mode (with a stand-in friend on a Node socket): the pause menu alone and together, the
@@ -1058,8 +1058,10 @@ async function runBumpguard(C) {
         pads.length === 2 && pads.every((q, i) => q.form === ['human', 'cow'][i] && q.startGrounded && q.start > -1.5 && q.start < 0 && q.low >= q.start - 0.05 && q.grounded && q.moved < 0.5), { deepAt, pads });
       await inPage(C, 'return become("human").form;');
     }
-    // ---- #348, the 1.25 m paddle line (the guard's own threshold), at real spots: the guy just past it (1.3 to 1.5 m deep, paddling)
-    // is not bumped and never drops more than 5 cm; just short of it (1.1 to 1.2 m deep, wading) he is still bumped. Each spot is
+    // ---- #348, the 1.25 m paddle line (the guard's own threshold), at real spots: the guy and a pig just past it (1.25 to 1.33 m deep,
+    // paddling) are not bumped and never drop more than 5 cm (the guy sits on the sea floor there, the pig paddles higher, so the pig
+    // is the one a bump would dunk); just short of it (1.2 to 1.24 m deep, wading) the guy is still bumped, and lands on the ground
+    // (no more than 5 cm below it). Both spots are close to the line, so a threshold off by more than a few cm fails one. Each spot is
     // found by a coarse scan for water 1 to 1.6 m deep, then a walk in 5 cm steps from there to a point in the narrow band with
     // everything 0.3 m round it in the wider one (so where he settles is in it too; he is measured there as well)
     const band = (lo, hi, clo, chi) => inPage(C, `const s = S(), d = (x, z) => -W.heightAt(x, z), inb = (x, z, a, b) => d(x, z) >= a && d(x, z) <= b && !W.inRock(x, z, 1);
@@ -1068,19 +1070,22 @@ async function runBumpguard(C) {
         if (!inb(x0, z0, 1, 1.6)) continue;
         for (let j = 0; j < 8; j++) { const b = j / 8 * Math.PI * 2; for (let t = 0; t <= 4; t += 0.05) { const x = x0 + Math.sin(b) * t, z = z0 + Math.cos(b) * t; if (good(x, z)) return { x, z, depth: d(x, z) }; } } }
       return null;`);
-    const pastAt = await band(1.3, 1.5, 1.35, 1.45), shortAt = await band(1.1, 1.2, 1.13, 1.17);
+    const pastAt = await band(1.27, 1.33, 1.28, 1.32), shortAt = await band(1.2, 1.24, 1.21, 1.23);
     if (ok(`found water just past the paddle line (${pastAt ? `${pastAt.depth.toFixed(2)} m deep at (${pastAt.x.toFixed(1)}, ${pastAt.z.toFixed(1)})` : 'none'}) and just short of it (${shortAt ? `${shortAt.depth.toFixed(2)} m deep at (${shortAt.x.toFixed(1)}, ${shortAt.z.toFixed(1)})` : 'none'})`, !!pastAt && !!shortAt, { pastAt, shortAt })) {
-      await inPage(C, 'return become("human").form;');
       const depthAt = (g) => C.ev(`-window.__ww.heightAt(${g.x}, ${g.z})`);
-      let g = await stand(pastAt.x, pastAt.z, 0, 1); let dep = await depthAt(g);
-      let n = await bumpAt(T += 2000, 0, 1);
-      const run = await C.ev(`(() => { const W = window.__ww; let low = Infinity; for (let i = 0; i < 90; i++) { W.step(1); low = Math.min(low, W.state().y); } return { low, y: W.state().y }; })()`);
-      ok(`paddling ${dep.toFixed(2)} m deep (just past the 1.25 m line), the guy is not bumped (${n} applied): at ${g.y.toFixed(2)} m, lowest ${run.low.toFixed(2)} m`,
-        g.grounded && dep > 1.3 && dep < 1.5 && n === 0 && run.low >= g.y - 0.05, { pastAt, g, dep, n, run });
-      g = await stand(shortAt.x, shortAt.z, 0, 1); dep = await depthAt(g);
-      n = await bumpAt(T += 2000, 0, 1); const e = await land();
-      ok(`wading ${dep.toFixed(2)} m deep (just short of the 1.25 m line), the guy is still bumped (${n} applied), and lands (${e.grounded})`,
-        g.grounded && dep > 1.1 && dep < 1.2 && n === 1 && e.grounded, { shortAt, g, dep, n, e });
+      for (const form of ['human', 'pig']) {
+        const pf = await inPage(C, `return become("${form}").form;`);
+        const g = await stand(pastAt.x, pastAt.z, 0, 1), dep = await depthAt(g);
+        const n = await bumpAt(T += 2000, 0, 1);
+        const run = await C.ev(`(() => { const W = window.__ww; let low = Infinity; for (let i = 0; i < 90; i++) { W.step(1); low = Math.min(low, W.state().y); } return { low, y: W.state().y }; })()`);
+        ok(`paddling ${dep.toFixed(2)} m deep (just past the 1.25 m line), the ${form} (${pf}) is not bumped (${n} applied): at ${g.y.toFixed(2)} m, lowest ${run.low.toFixed(2)} m`,
+          pf === form && g.grounded && dep > 1.25 && dep < 1.33 && n === 0 && run.low >= g.y - 0.05, { pastAt, form: pf, g, dep, n, run });
+      }
+      await inPage(C, 'return become("human").form;');
+      const g = await stand(shortAt.x, shortAt.z, 0, 1), dep = await depthAt(g);
+      const n = await bumpAt(T += 2000, 0, 1), e = await land();
+      ok(`wading ${dep.toFixed(2)} m deep (just short of the 1.25 m line), the guy is still bumped (${n} applied), and lands (${e.grounded}) at ${e.y.toFixed(2)} m, from ${g.y.toFixed(2)} m`,
+        g.grounded && dep > 1.2 && dep < 1.24 && n === 1 && e.grounded && e.y >= g.y - 0.05, { shortAt, g, dep, n, e });
     }
     // ---- a pig mid-roll, then a penguin mid-slide, at the same shore spots, going along the shore (dry ground ahead), bumped toward the
     // water: each lands on dry ground and stays there 60 ticks later (the bump ends the roll or the slide, so it doesn't roll or slide on
