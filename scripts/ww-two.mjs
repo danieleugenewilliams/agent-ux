@@ -45,7 +45,10 @@
 //              stubbed page clock. Bumps under 800 ms apart are dropped (the friend landed between each, so only the gap drops them):
 //              799 ms dropped, 801 applied, then 750 dropped and 850 applied; bumped toward the sea at shore spots, the friend lands on
 //              dry ground (above sea level), and so do a pig mid-roll and a penguin mid-slide, still dry 60 ticks after landing;
-//              inland a bump still hops them more than 2 m; a bumped beetle that buzzes off mid-hop steers its next jump as usual.
+//              inland a bump still hops them more than 2 m; a bumped beetle that buzzes off mid-hop steers its next jump as usual;
+//              #348: the guy and a cow paddling in open deep water stay at paddling height every tick for 90 ticks after a bump.
+//              The 1.25 m paddle line: the guy and a pig paddling 1.25 to 1.33 m deep are not bumped and drop no more than 5 cm;
+//              wading 1.2 to 1.24 m deep the guy is still bumped, and lands no more than 5 cm below the ground.
 //   keys     - one device by keyboard only (Esc, Tab, Enter: 2 PLAYERS, HOST; R rides, Space hops off; RACE), the other by gamepad
 //              only (Start, the d-pad, A: 2 PLAYERS, JOIN, the 4 pictures; X rides, A hops off; TAG).
 //   WxH      - at that size in touch mode (with a stand-in friend on a Node socket): the pause menu alone and together, the
@@ -1034,6 +1037,55 @@ async function runBumpguard(C) {
       const g = await stand(flat.x, flat.z, 0, 1);
       const n = await bumpAt(T += 2000, 0, 1), e = await land(), moved = Math.hypot(e.x - g.x, e.z - g.z);
       ok(`inland the bump still hops the friend aside: ${moved.toFixed(2)} m (${n} applied), and they land (${e.grounded})`, n === 1 && moved > 2 && e.grounded, { g, e, n });
+    }
+    // ---- #348: paddling in deep water (open sea, deep all round), the guy and a cow are bumped and stay at paddling height: every tick
+    // for 90 ticks after, never lower than before the bump (a hop turned the paddle floor off and dunked them to the sea floor)
+    const deepAt = await inPage(C, `const s = S(), deep = (x, z) => W.heightAt(x, z) < -3 && !W.inRock(x, z, 1);
+      for (let r = 40; r < 4000; r += 40) for (let k = 0, n = Math.floor(r / 10); k < n; k++) { const a = k / n * Math.PI * 2, x = s.x + Math.cos(a) * r, z = s.z + Math.sin(a) * r;
+        if (!deep(x, z)) continue; let all = true; for (let j = 0; j < 8 && all; j++) { const b = j / 8 * Math.PI * 2; if (!deep(x + Math.sin(b) * 8, z + Math.cos(b) * 8)) all = false; }
+        if (all) return { x, z, ground: W.heightAt(x, z) }; }
+      return null;`);
+    if (ok(`found open deep water for the paddling bump (${!!deepAt})`, !!deepAt, deepAt)) {
+      const pads = [];
+      for (const form of ['human', 'cow']) {
+        const pf = await inPage(C, `return become("${form}").form;`);
+        const g = await stand(deepAt.x, deepAt.z, 0, 1);
+        const n = await bumpAt(T += 2000, 0, 1);
+        const run = await C.ev(`(() => { const W = window.__ww; let low = Infinity; for (let i = 0; i < 90; i++) { W.step(1); low = Math.min(low, W.state().y); } const s = W.state(); return { low, x: s.x, y: s.y, z: s.z, grounded: s.grounded }; })()`);
+        pads.push({ form: pf, got: n, start: +g.y.toFixed(2), startGrounded: g.grounded, low: +run.low.toFixed(2), end: +run.y.toFixed(2), grounded: run.grounded, moved: +Math.hypot(run.x - g.x, run.z - g.z).toFixed(2) });
+      }
+      ok(`paddling in deep water (ground ${deepAt.ground.toFixed(1)} m), a bumped friend stays at paddling height: ${pads.map((q) => `${q.form} at ${q.start} m, lowest ${q.low} m (${q.got} applied)`).join('; ')}`,
+        pads.length === 2 && pads.every((q, i) => q.form === ['human', 'cow'][i] && q.startGrounded && q.start > -1.5 && q.start < 0 && q.low >= q.start - 0.05 && q.grounded && q.moved < 0.5), { deepAt, pads });
+      await inPage(C, 'return become("human").form;');
+    }
+    // ---- #348, the 1.25 m paddle line (the guard's own threshold), at real spots: the guy and a pig just past it (1.25 to 1.33 m deep,
+    // paddling) are not bumped and never drop more than 5 cm (the guy sits on the sea floor there, the pig paddles higher, so the pig
+    // is the one a bump would dunk); just short of it (1.2 to 1.24 m deep, wading) the guy is still bumped, and lands on the ground
+    // (no more than 5 cm below it). Both spots are close to the line, so a threshold off by more than a few cm fails one. Each spot is
+    // found by a coarse scan for water 1 to 1.6 m deep, then a walk in 5 cm steps from there to a point in the narrow band with
+    // everything 0.3 m round it in the wider one (so where he settles is in it too; he is measured there as well)
+    const band = (lo, hi, clo, chi) => inPage(C, `const s = S(), d = (x, z) => -W.heightAt(x, z), inb = (x, z, a, b) => d(x, z) >= a && d(x, z) <= b && !W.inRock(x, z, 1);
+      const good = (x, z) => { if (!inb(x, z, ${clo}, ${chi})) return false; for (let j = 0; j < 8; j++) { const b = j / 8 * Math.PI * 2; if (!inb(x + Math.sin(b) * 0.3, z + Math.cos(b) * 0.3, ${lo}, ${hi})) return false; } return true; };
+      for (let r = 40; r < 4000; r += 20) for (let k = 0, n = Math.floor(r / 5); k < n; k++) { const a = k / n * Math.PI * 2, x0 = s.x + Math.cos(a) * r, z0 = s.z + Math.sin(a) * r;
+        if (!inb(x0, z0, 1, 1.6)) continue;
+        for (let j = 0; j < 8; j++) { const b = j / 8 * Math.PI * 2; for (let t = 0; t <= 4; t += 0.05) { const x = x0 + Math.sin(b) * t, z = z0 + Math.cos(b) * t; if (good(x, z)) return { x, z, depth: d(x, z) }; } } }
+      return null;`);
+    const pastAt = await band(1.27, 1.33, 1.28, 1.32), shortAt = await band(1.2, 1.24, 1.21, 1.23);
+    if (ok(`found water just past the paddle line (${pastAt ? `${pastAt.depth.toFixed(2)} m deep at (${pastAt.x.toFixed(1)}, ${pastAt.z.toFixed(1)})` : 'none'}) and just short of it (${shortAt ? `${shortAt.depth.toFixed(2)} m deep at (${shortAt.x.toFixed(1)}, ${shortAt.z.toFixed(1)})` : 'none'})`, !!pastAt && !!shortAt, { pastAt, shortAt })) {
+      const depthAt = (g) => C.ev(`-window.__ww.heightAt(${g.x}, ${g.z})`);
+      for (const form of ['human', 'pig']) {
+        const pf = await inPage(C, `return become("${form}").form;`);
+        const g = await stand(pastAt.x, pastAt.z, 0, 1), dep = await depthAt(g);
+        const n = await bumpAt(T += 2000, 0, 1);
+        const run = await C.ev(`(() => { const W = window.__ww; let low = Infinity; for (let i = 0; i < 90; i++) { W.step(1); low = Math.min(low, W.state().y); } return { low, y: W.state().y }; })()`);
+        ok(`paddling ${dep.toFixed(2)} m deep (just past the 1.25 m line), the ${form} (${pf}) is not bumped (${n} applied): at ${g.y.toFixed(2)} m, lowest ${run.low.toFixed(2)} m`,
+          pf === form && g.grounded && dep > 1.25 && dep < 1.33 && n === 0 && run.low >= g.y - 0.05, { pastAt, form: pf, g, dep, n, run });
+      }
+      await inPage(C, 'return become("human").form;');
+      const g = await stand(shortAt.x, shortAt.z, 0, 1), dep = await depthAt(g);
+      const n = await bumpAt(T += 2000, 0, 1), e = await land();
+      ok(`wading ${dep.toFixed(2)} m deep (just short of the 1.25 m line), the guy is still bumped (${n} applied), and lands (${e.grounded}) at ${e.y.toFixed(2)} m, from ${g.y.toFixed(2)} m`,
+        g.grounded && dep > 1.2 && dep < 1.24 && n === 1 && e.grounded && e.y >= g.y - 0.05, { shortAt, g, dep, n, e });
     }
     // ---- a pig mid-roll, then a penguin mid-slide, at the same shore spots, going along the shore (dry ground ahead), bumped toward the
     // water: each lands on dry ground and stays there 60 ticks later (the bump ends the roll or the slide, so it doesn't roll or slide on
