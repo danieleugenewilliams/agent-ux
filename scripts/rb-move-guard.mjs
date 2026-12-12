@@ -9,6 +9,9 @@
 //              which must be 'use strict';), and the page is exactly the origin page minus those lines and the dropped ones,
 //              plus the split files' tags (in the manifest's order, each with its ?v) and the added lines. Any edit beyond a
 //              move fails. (Skipped before the split.)
+//   tags     - where each split file's tag sits (#350): every file in the manifest has exactly one tag in the page, the tags
+//              stand in the manifest's order, and each .js file loads as a plain classic script (defer or blocking, not async,
+//              not a module) whose tag comes before the page's first module script, so it runs before the game module does.
 //   version  - against --base (default origin/main): a split file that changed carries a higher ?v than the base's manifest
 //              gave it, so a device with the old file cached (Pages caches for about 10 minutes) asks for the new one.
 //   load     - the order things run in at load. The page's scripts in the order the browser runs them (inline classic scripts
@@ -266,6 +269,37 @@ function loadNeeds(u, s) {
       ok('the page is byte-identical to the origin page minus the moved and dropped lines (tags and added lines aside)', got === want, firstDiff(got, want));
     }
   }
+}
+
+// ---- tags (#350): the move check strips split-file tags wherever they stand, so it can't see one that has slid after the
+// game module (a deferred classic script after the module runs after it, and the game boots without it). This reads the
+// tags' positions in the page itself, from the manifest's list, so it covers every file split later.
+{
+  const ok = section('tags');
+  // every script and stylesheet tag in the page, with its offset, outside HTML comments (comments blanked, offsets kept)
+  function pageTags(text) {
+    const t = text.replace(/<!--[\s\S]*?-->/g, (c) => ' '.repeat(c.length)), out = [];
+    const re = /<script\b([^>]*)>[\s\S]*?<\/script>|<link\b([^>]*)>/gi; let m;
+    while ((m = re.exec(t))) {
+      const script = m[1] !== undefined, attrs = script ? m[1] : m[2];
+      const ref = (script ? /\bsrc=["']?([^"'\s>]+)/i : /\bhref=["']?([^"'\s>]+)/i).exec(attrs)?.[1] ?? null;
+      out.push({ at: m.index, line: lineAt(m.index), script, attrs, path: ref ? ref.replace(/[?#].*$/, '') : null,
+        module: script && /\btype=["']?module\b/i.test(attrs), stylesheet: !script && /\brel=["']?stylesheet\b/i.test(attrs) });
+    }
+    return out;
+  }
+  const all = pageTags(html), firstModule = all.find((t) => t.module);
+  const found = M.files.map((f) => ({ f, tags: all.filter((t) => t.path === f.path && (f.path.endsWith('.js') ? t.script : t.stylesheet)) }));
+  const count = found.filter((x) => x.tags.length !== 1).map((x) => `${x.f.path}: ${x.tags.length} tags${x.tags.length ? ' (lines ' + x.tags.map((t) => t.line).join(', ') + ')' : ''}`);
+  ok(`each of the manifest's ${M.files.length} files has exactly one tag in the page`, count.length === 0, count);
+  const placed = found.filter((x) => x.tags.length).map((x) => ({ path: x.f.path, line: x.tags[0].line, at: x.tags[0].at }));
+  const byPage = [...placed].sort((a, b) => a.at - b.at).map((x) => x.path), byManifest = placed.map((x) => x.path);
+  ok('the tags stand in the manifest\'s order', byPage.join() === byManifest.join(), placed.map((x) => `${x.path} at line ${x.line}`));
+  const js = found.filter((x) => x.f.path.endsWith('.js')).flatMap((x) => x.tags.map((t) => ({ path: x.f.path, t })));
+  const shape = js.filter(({ t }) => t.module || /\basync\b/i.test(t.attrs)).map(({ path: p, t }) => `${p} at line ${t.line}: ${t.attrs.trim()}`);
+  ok(`each split .js file loads as a classic script, not async or a module (${js.length} tags)`, shape.length === 0, shape);
+  const late = js.filter(({ t }) => firstModule && t.at > firstModule.at).map(({ path: p, t }) => `${p} at line ${t.line}, after the module at line ${firstModule.line}`);
+  ok(`each split .js file's tag comes before the page's first module script${firstModule ? ` (line ${firstModule.line})` : ''}, so it runs before the game`, late.length === 0, late);
 }
 
 // ---- version
