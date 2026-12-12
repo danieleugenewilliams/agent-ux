@@ -2053,7 +2053,7 @@ function tickPlayer(dt, inp) {
   const fwx = Math.sin(P.yaw), fwz = Math.cos(P.yaw), ahead = (dx, dz, d) => d < 1e-4 || (dx * fwx + dz * fwz) / d >= 0.5;
   // the glance happens once a tick, off the deepest contact, at the speed the rhino was really going (stick, sand and all)
   const moved = Math.hypot(P.x - x0, P.z - z0), wx = P.x - x0, wz = P.z - z0; let hit = null, contacts = 0;
-  const solids = !P.swimming && !(f === 'centipede' && P.climb) ? [...propsNear(P.x, P.z, 4)].filter((p) => !p.fallen && (P.y < p.y + PROP_DEFS[p.t].h * p.s - 0.02 || (PROP_DEFS[p.t].high && !F.perch))) : [];   // on its top (#322) isn't in it; a tree or barn is solid all the way up to a form that can't perch
+  const solids = !P.swimming && !(f === 'centipede' && P.climb) ? [...propsNear(P.x, P.z, 4)].filter((p) => !p.fallen && (P.y < p.y + PROP_DEFS[p.t].h * p.s - 0.02 || (PROP_DEFS[p.t].high && !F.perch))) : [];   // on its top (#322) isn't in it; a tree, barn or cactus (#346) is solid all the way up to a form that can't perch
   if (solids.length) {
     for (const p of solids) {
       const d0 = PROP_DEFS[p.t]; if (p.fallen) continue;
