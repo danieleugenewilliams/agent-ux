@@ -9,6 +9,11 @@
 //              which must be 'use strict';), and the page is exactly the origin page minus those lines and the dropped ones,
 //              plus the split files' tags (in the manifest's order, each with its ?v) and the added lines. Any edit beyond a
 //              move fails. (Skipped before the split.)
+//   tags     - where each split file's tag sits (#350): every file in the manifest has exactly one tag in the page, the tags
+//              stand in the manifest's order, and each .js file loads as a plain classic script (defer or blocking, not async,
+//              not a module) whose tag comes before the game module's (the first module script that isn't the bootstrap, whose
+//              lines are all the manifest's added lines), so it runs before the game does. With only the bootstrap left, no file
+//              has a game module to come before.
 //   version  - against --base (default origin/main): a split file that changed carries a higher ?v than the base's manifest
 //              gave it, so a device with the old file cached (Pages caches for about 10 minutes) asks for the new one.
 //   load     - the order things run in at load. The page's scripts in the order the browser runs them (inline classic scripts
@@ -301,6 +306,44 @@ function loadNeeds(u, s) {
       ok('the page is byte-identical to the origin page minus the moved and dropped lines (tags and added lines aside)', got === want, firstDiff(got, want));
     }
   }
+}
+
+// ---- tags (#350): the move check strips split-file tags wherever they stand, so it can't see one that has slid after the
+// game module (a deferred classic script after the module runs after it, and the game boots without it). This reads the
+// tags' positions in the page itself, from the manifest's list, so it covers every file split later.
+{
+  const ok = section('tags');
+  // every script and stylesheet tag in the page, with its offset, outside HTML comments (comments blanked, offsets kept)
+  function pageTags(text) {
+    const t = text.replace(/<!--[\s\S]*?-->/g, (c) => ' '.repeat(c.length)), out = [];
+    const re = /<script\b([^>]*)>([\s\S]*?)<\/script>|<link\b([^>]*)>/gi; let m;
+    while ((m = re.exec(t))) {
+      const script = m[1] !== undefined, attrs = script ? m[1] : m[3];
+      const ref = (script ? /\bsrc=["']?([^"'\s>]+)/i : /\bhref=["']?([^"'\s>]+)/i).exec(attrs)?.[1] ?? null;
+      out.push({ at: m.index, line: lineAt(m.index), end: lineAt(m.index + m[0].length), script, attrs, path: ref ? ref.replace(/[?#].*$/, '') : null,
+        module: script && /\btype=["']?module\b/i.test(attrs), stylesheet: !script && /\brel=["']?stylesheet\b/i.test(attrs) });
+    }
+    return out;
+  }
+  // the game module is the first module script that isn't the bootstrap. The bootstrap (#342 Decision A: it puts THREE and the
+  // addons on globalThis, ahead of the split tags) is the page's own addition, so every line of it, tag to tag, is one of the
+  // manifest's added lines; the game module holds origin lines (or is a src= file), so it never is.
+  const added = new Set(M.added), pageLines = html.split('\n');
+  const isBootstrap = (t) => !t.path && pageLines.slice(t.line - 1, t.end).every((l) => !l.trim() || added.has(l));
+  const all = pageTags(html), modules = all.filter((t) => t.module), gameModule = modules.find((t) => !isBootstrap(t));
+  const found = M.files.map((f) => ({ f, tags: all.filter((t) => t.path === f.path && (f.path.endsWith('.js') ? t.script : t.stylesheet)) }));
+  const count = found.filter((x) => x.tags.length !== 1).map((x) => `${x.f.path}: ${x.tags.length} tags${x.tags.length ? ' (lines ' + x.tags.map((t) => t.line).join(', ') + ')' : ''}`);
+  ok(`each of the manifest's ${M.files.length} files has exactly one tag in the page`, count.length === 0, count);
+  const placed = found.filter((x) => x.tags.length).map((x) => ({ path: x.f.path, line: x.tags[0].line, at: x.tags[0].at }));
+  const byPage = [...placed].sort((a, b) => a.at - b.at).map((x) => x.path), byManifest = placed.map((x) => x.path);
+  ok('the tags stand in the manifest\'s order', byPage.join() === byManifest.join(), placed.map((x) => `${x.path} at line ${x.line}`));
+  const js = found.filter((x) => x.f.path.endsWith('.js')).flatMap((x) => x.tags.map((t) => ({ path: x.f.path, t })));
+  const shape = js.filter(({ t }) => t.module || /\basync\b/i.test(t.attrs)).map(({ path: p, t }) => `${p} at line ${t.line}: ${t.attrs.trim()}`);
+  ok(`each split .js file loads as a classic script, not async or a module (${js.length} tags)`, shape.length === 0, shape);
+  const late = js.filter(({ t }) => gameModule && t.at > gameModule.at).map(({ path: p, t }) => `${p} at line ${t.line}, after the game module at line ${gameModule.line}`);
+  const boots = modules.filter(isBootstrap).map((t) => t.line);
+  ok(gameModule ? `each split .js file's tag comes before the game module (line ${gameModule.line}${boots.length ? `; the bootstrap at line ${boots.join(', ')} is not it` : ''}), so it runs before the game`
+    : `no game module in the page (${boots.length ? `only the bootstrap, at line ${boots.join(', ')}` : 'no module at all'}), so no split tag can come after it`, late.length === 0, late);
 }
 
 // ---- version
