@@ -1150,21 +1150,22 @@ const MODELS = {
 // zone 'shore' lives where the water is shallow (and the sand by it), deep (m) is how deep its water must be, cave: in a cave's hall.
 // swim (m/s) makes it a swimmer; cruise is how far under the top it swims ('floor': along the bottom).
 // ===========================================================================
-// #322 (Daniel, 2026-12-10): perch: it can stand on tree tops and the barn roof. Only animals that fly (eagle, beetle) or can
-// climb or crawl up there (cat, bear, snake, centipede); every other animal is kept off them (rocks, hay and drifts are ground for all)
+// #322 (Daniel, 2026-12-10): perch: it can stand on tree tops, the barn roof and a cactus top. Only animals that fly (eagle, beetle) or can
+// climb or crawl up there (cat, bear, snake, centipede), and the lion, fox and chicken (#346, Daniel, 2026-12-11); every other animal is
+// kept off them (rocks, hay and drifts are ground for all)
 const ANIMALS = [
   { id: 'horse', name: 'Horse', biome: 'farm', beh: 'wander', speed: 9, r: 0.9, camH: 2.6, camD: 6.5, eye: 2.4, jump: 7.5 },
   { id: 'cow', name: 'Cow', biome: 'farm', beh: 'wander', speed: 5, r: 0.9, camH: 2.2, camD: 6, eye: 1.6, jump: 6 },
   { id: 'pig', name: 'Pig', biome: 'farm', beh: 'wander', speed: 5, r: 0.6, camH: 1.3, camD: 4.2, eye: 0.85, jump: 6.5 },
-  { id: 'chicken', name: 'Chicken', biome: 'farm', beh: 'flee', flee: 3.5, speed: 4, r: 0.35, camH: 0.9, camD: 3.2, eye: 0.85, jump: 7 },
+  { id: 'chicken', name: 'Chicken', biome: 'farm', beh: 'flee', flee: 3.5, speed: 4, r: 0.35, camH: 0.9, camD: 3.2, eye: 0.85, jump: 7, perch: true },
   { id: 'dog', name: 'Dog', biome: 'farm', beh: 'follow', speed: 7, r: 0.5, camH: 1.4, camD: 4.4, eye: 0.95, jump: 8 },
   { id: 'cat', name: 'Cat', biome: 'farm', beh: 'flee', flee: 3.5, speed: 6, r: 0.4, camH: 1.0, camD: 3.4, eye: 0.72, jump: 8.5, perch: true },
   { id: 'wolf', name: 'Wolf', biome: 'forest', beh: 'wander', speed: 8, r: 0.6, camH: 1.6, camD: 5, eye: 1.1, jump: 8.5 },
   { id: 'deer', name: 'Deer', biome: 'forest', beh: 'flee', flee: 4.5, speed: 8, r: 0.6, camH: 2.4, camD: 5.5, eye: 1.85, jump: 9 },
   { id: 'bear', name: 'Bear', biome: 'forest', beh: 'wander', speed: 6, r: 0.9, camH: 2.2, camD: 6, eye: 1.35, jump: 6.5, perch: true },
-  { id: 'fox', name: 'Fox', biome: 'forest', beh: 'flee', flee: 4, speed: 7, r: 0.4, camH: 1.0, camD: 3.6, eye: 0.68, jump: 8 },
+  { id: 'fox', name: 'Fox', biome: 'forest', beh: 'flee', flee: 4, speed: 7, r: 0.4, camH: 1.0, camD: 3.6, eye: 0.68, jump: 8, perch: true },
   { id: 'rabbit', name: 'Rabbit', biome: 'forest', beh: 'flee', flee: 4, speed: 6, r: 0.35, camH: 0.8, camD: 3.0, eye: 0.6, jump: 8 },
-  { id: 'lion', name: 'Lion', biome: 'savanna', beh: 'wander', speed: 7, r: 0.8, camH: 2.0, camD: 5.8, eye: 1.3, jump: 8 },
+  { id: 'lion', name: 'Lion', biome: 'savanna', beh: 'wander', speed: 7, r: 0.8, camH: 2.0, camD: 5.8, eye: 1.3, jump: 8, perch: true },
   { id: 'elephant', name: 'Elephant', biome: 'savanna', beh: 'wander', speed: 5, r: 1.5, camH: 4.4, camD: 9.5, eye: 2.6, jump: 5 },
   { id: 'giraffe', name: 'Giraffe', biome: 'savanna', beh: 'wander', speed: 6, r: 0.9, camH: 5.6, camD: 9, eye: 4.25, jump: 6 },
   { id: 'cheetah', name: 'Cheetah', biome: 'savanna', beh: 'flee', flee: 4.5, speed: 8, r: 0.6, camH: 1.6, camD: 5, eye: 1.0, jump: 8.5 },
@@ -1284,7 +1285,7 @@ const CAVE_ROCKS = [
   [-8.2, 2.5, -9.5, 5, 1, 1.3, 1.8, 0x766d63], [8.2, 2.5, -9.5, 5, 1, 1.3, 1.8, 0x766d63], [0, 9.2, -9.5, 5, 1.4, 0.8, 1.7, 0x8c8378],
   [0, 3.5, -18.8, 4.5, 1.6, 1.2, 1.0, 0x766d63], [-9.5, 4, -3.5, 3, 1, 1.4, 1, 0x8c8378], [9.5, 4, -3.5, 3, 1, 1.4, 1, 0x8c8378], [0, 12.6, -9.5, 3, 1.4, 0.35, 1.6, 0x6f9a4a],
 ];
-// high (#322): a tree or the barn: its top is ground only to a form that can perch (fly or climb); to the rest it's solid all the way up
+// high (#322): a tree, the barn or a cactus (#346): its top is ground only to a form that can perch; to the rest it's solid all the way up
 const PROP_DEFS = {
   pine: { high: true, cap: 34, col: 0.45, h: 6, knock: true, build: () => new Parts().cyl(0.22, 0.3, 1.4, 0x7a4a26, 0, 0.7, 0).cone(1.7, 2.6, 0x2e8b57, 0, 2.3, 0).cone(1.3, 2.1, 0x37a160, 0, 3.4, 0).cone(0.85, 1.7, 0x46b56c, 0, 4.4, 0) },
   oak: { high: true, cap: 14, col: 0.5, h: 5, knock: true, build: () => new Parts().cyl(0.26, 0.34, 2.2, 0x7a4a26, 0, 1.1, 0).ball(1.8, 0x5cc24a, 0, 3.2, 0).ball(1.2, 0x7ad957, 0.9, 3.9, 0.3).ball(1.1, 0x4fb540, -0.8, 3.6, -0.4) },
@@ -1306,7 +1307,7 @@ const PROP_DEFS = {
   jtree: { high: true, cap: 22, col: 0.55, h: 8, knock: true, build: () => new Parts().cyl(0.3, 0.45, 6.2, 0x6b4a2b, 0, 3.1, 0).add(new THREE.IcosahedronGeometry(2.6, 0), 0x2f8f3a, 0, 6.6, 0, 0, 0, 0, 1.35, 0.5, 1.35)
       .add(new THREE.IcosahedronGeometry(1.8, 0), 0x45b04c, 0.4, 7.6, -0.3, 0, 0, 0, 1.2, 0.55, 1.2).box(0.08, 2.4, 0.08, 0x3c8a2a, 1.6, 5.2, 0.6).box(0.08, 1.8, 0.08, 0x3c8a2a, -1.4, 5.5, -0.9).box(0.08, 2.0, 0.08, 0x3c8a2a, 0.3, 5.4, -1.8) },
   fern: { cap: 36, col: 0, h: 0, build: () => { const P = new Parts(); for (let k = 0; k < 5; k++) { const a = k / 5 * Math.PI * 2; P.box(0.22, 0.04, 0.9, k % 2 ? 0x3aa648 : 0x2c8c3a, Math.sin(a) * 0.4, 0.28, Math.cos(a) * 0.4, -0.5, a, 0); } return P; } },
-  cactus: { cap: 10, col: 0.45, h: 3.4, knock: true, build: () => new Parts().cyl(0.3, 0.34, 3.2, 0x4f9a45, 0, 1.6, 0, 0, 0, 0, 8).cyl(0.3, 0.3, 0.12, 0x6bb85e, 0, 3.22, 0, 0, 0, 0, 8)
+  cactus: { high: true, cap: 10, col: 0.45, h: 3.4, knock: true, build: () => new Parts().cyl(0.3, 0.34, 3.2, 0x4f9a45, 0, 1.6, 0, 0, 0, 0, 8).cyl(0.3, 0.3, 0.12, 0x6bb85e, 0, 3.22, 0, 0, 0, 0, 8)
       .cyl(0.17, 0.17, 0.8, 0x4f9a45, 0.55, 1.5, 0, 0, 0, Math.PI / 2, 7).cyl(0.17, 0.17, 1.1, 0x4f9a45, 0.9, 1.95, 0, 0, 0, 0, 7).cyl(0.15, 0.15, 0.6, 0x4f9a45, -0.45, 2.1, 0, 0, 0, Math.PI / 2, 7).cyl(0.15, 0.15, 0.8, 0x4f9a45, -0.72, 2.45, 0, 0, 0, 0, 7) },
   cave: { cap: 1, col: 0, h: 0, build: () => {
     const P = new Parts(), w = 0x5e564e, r1 = 0x8c8378, hw = CAVE.hw, rf = CAVE.roof, bk = CAVE.back;
@@ -1920,7 +1921,7 @@ function climbTop(x, z, r) {
 // #322: the top of a collider the player is already on or above (walked onto it off a steep slope, or came down on it): ground to
 // stand on. Before, it was skipped while the player was above it and then, the tick the player dropped below its top, shoved out
 // sideways all at once (up to its whole width in a tick: 30-110 m/s spikes on steep snow slopes)
-// (Daniel, 2026-12-10: a tree's top or the barn roof only for a form that can perch there; see perch on ANIMALS)
+// (Daniel, 2026-12-10: a tree's top or the barn roof only for a form that can perch there, and a cactus top, #346; see perch on ANIMALS)
 function propFloor(x, z, r, y, perch) {
   let t = -Infinity;
   for (const p of propsNear(x, z, r + 2)) { const d0 = PROP_DEFS[p.t]; if (!d0.col || p.fallen || (d0.high && !perch)) continue; const top = p.y + d0.h * p.s;
@@ -2226,7 +2227,7 @@ function requestChange(id) {
   if (Change.gate) { Change.gate(id, () => doChange(id)); return 'gated'; }
   doChange(id); return true;
 }
-// #322: up on a tree's top or the barn roof (or over one) as a form that can't perch: put it on the ground just outside the one it's on,
+// #322: up on a tree's top, the barn roof or a cactus top (#346) (or over one) as a form that can't perch: put it on the ground just outside the one it's on,
 // between ticks (a push-out from inside in a tick would be a jump of up to the barn's whole width: a speed spike). The spot has to be
 // clear of every prop's collider (the game's reach: its radius + 0.7 of the animal's) and of a cave hill's rock (the tick's reach:
 // 0.8 of the animal's radius), or in a clump of trees, by a rock or at a cave's foot the next tick's push-out shoves it out of the
@@ -2252,7 +2253,7 @@ function doChange(id) {
   if (Two.ride) Two.dismount('self');   // #160: a rider who changes hops off first
   const was = P.form; P.form = id;
   resetPowers(); P.vx = P.vz = 0;
-  if (!FORMS[id].perch) offHigh();   // #322: changed up on a tree or the barn into an animal that can't perch there: down beside it
+  if (!FORMS[id].perch) offHigh();   // #322: changed up on a tree, the barn or a cactus into an animal that can't perch there: down beside it
   if (P.far) { P.far = false; loadR = LOAD_R; }
   if (id === 'eagle' && !P.grounded) P.vy = 0;
   setModel(id); Change.count++;
