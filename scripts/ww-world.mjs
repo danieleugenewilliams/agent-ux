@@ -37,9 +37,9 @@
 //              is stopped by them, and it glances off a big one instead of sticking, never faster than it was going, a gentle stick included, and
 //              at a wedge of two big things close together it gets through or stops, never shaking back and forth), steep snow slopes and
 //              tight wedges (#322: the horse, cheetah and rhino, walking and with their powers, never faster than top speed + 1 m/s, never
-//              ending a tick more than 0.02 m inside a collider, and still climbing the slopes), tree tops and the barn roof ground only to animals that fly or
-//              climb (#322: a horse never ends up on one, a cat and an eagle do, an eagle up there changing into a horse lands beside it;
-//              rocks and hay bales stay ground for all), desert sand slowing all but its own animals, and a cave walked into with the stick: it gets dark (and
+//              ending a tick more than 0.02 m inside a collider, and still climbing the slopes), tree tops, the barn roof and a cactus top ground only to the nine
+//              animals that perch (#322, #346: every one of them stands on every high kind, no other form ever does, an eagle up there
+//              changing into a horse lands beside it, also when a collider is just across a chunk line; rocks and hay bales stay ground for all), desert sand slowing all but its own animals, and a cave walked into with the stick: it gets dark (and
 //              light again outside, whatever the time of day), a centipede is live in its hall, its side wall stops you, the camera
 //              stays inside with you, and the hill is solid from outside. Over it: an eagle flies across high up (no dark, no drop), lands
 //              on top, a walk off the top never drops into the hall, a centipede climbs up and over; a slithering snake passes a big rock.
@@ -908,18 +908,23 @@ async function runW4(C) {
   const wd = Object.entries(r.forms || {});
   ok(`tight wedges (${r.pairs?.length} pairs of colliders from overlapping to 1.6 m apart: ${r.pairs?.join(', ')}; ${wd[0]?.[1].runs} runs each): the horse, cheetah and rhino, walking and with their powers, end no tick more than ${WEDGE_IN} m inside a collider (${wd.map(([k, v]) => k + ' ' + v.maxIn).join(', ')} m), go no faster than top speed + ${SPIKE_SLACK} m/s (${wd.map(([k, v]) => v.maxSpeed + '/' + v.top).join(', ')}) and don't shake (at most ${Math.max(...wd.map(([, v]) => v.worstFlips))} back-and-forth); through: ${wd.map(([k, v]) => v.through).join(', ')} (a walking rhino is too wide for most of them)`,
     r.pairs?.length >= 6 && wd.length === 6 && wd.every(([k, v]) => v.maxIn <= WEDGE_IN && v.maxSpeed <= v.top + SPIKE_SLACK && v.worstFlips <= 2 && (v.through > 0 || k === 'rhino')), r);
-  // ---- #322 (Daniel, 2026-12-10): tree tops and the barn roof are ground only to animals that fly or can climb up there (perch: the
-  // eagle, beetle, cat, bear, snake and centipede). A horse dropped onto one, or coming at one from above off to the side, never ends
-  // up standing on it (no faster than its top speed + SPIKE_SLACK on the way); the cat and the eagle land on them; an eagle up there
+  // ---- #322 (Daniel, 2026-12-10) and #346 (Daniel, 2026-12-11): tree tops, the barn roof and a cactus top are ground only to the
+  // animals that can perch there: the eagle, beetle, cat, bear, snake and centipede (#322) and the lion, fox and chicken (#346). Both
+  // lists are written out here as decided, not read from the page, so dropping a flag from the page fails the check. For each high
+  // kind (pine, oak, acacia, snowpine, jtree, barn, cactus), an isolated one: every one of the 31 forms is dropped from 1 m over its
+  // middle; the perchers end up standing on it, the rest never stand on it on the way down or after. A horse, cow, elephant and rhino
+  // coming at it from above off to the side never stand on it either (no faster than their top speed + SPIKE_SLACK); an eagle up there
   // changing into a horse is put down on the ground beside it (a cat stays); and rocks and hay bales are still ground for the horse
   r = await ev(String.raw`const SOLID = (q) => q.col > 0 && !q.fallen;
+    const PERCH = ['eagle', 'beetle', 'cat', 'bear', 'snake', 'centipede', 'lion', 'fox', 'chicken'];
+    const HIGH = { pine: ['forest'], oak: ['forest'], acacia: ['savanna'], snowpine: ['snow'], jtree: ['jungle'], barn: ['farm'], cactus: ['desert'] };
+    const SIDE = ['horse', 'cow', 'elephant', 'rhino'];
     const findProp = (types, biomes) => { for (const bi of biomes) for (let t = 0; t < 60; t++) { const f = findBiome(bi, W.SPAWN.x + t * 97, W.SPAWN.z - t * 61); if (!f) continue;
       W.become('human'); W.teleport(f.x, f.z); W.settle(); const all = W.propsNear(60).filter(SOLID);
       const q = all.find((q) => types.includes(q.t) && Math.hypot(q.x - f.x, q.z - f.z) < 40 && !all.some((o) => o !== q && Math.hypot(o.x - q.x, o.z - q.z) < q.col + o.col + 4)
         && [0, 1, 2, 3, 4, 5, 6, 7].every((k) => { const x = q.x + Math.cos(k * Math.PI / 4) * (q.col + 3), z = q.z + Math.sin(k * Math.PI / 4) * (q.col + 3); return W.heightAt(x, z) > 0.8 && !W.inRock(x, z, 1); }));
       if (q) return q; } return null; };
-    const props = { tree: findProp(['pine', 'oak', 'snowpine', 'acacia'], ['forest', 'snow', 'savanna']), barn: findProp(['barn'], ['farm']), rock: findProp(['rock'], ['forest', 'farm', 'savanna']), hay: findProp(['hay'], ['farm']) };
-    const TOP = { horse: 9, cat: 6, eagle: 10 }, o = { props: {} };
+    const o = { props: {}, flagged: Object.keys(W.FORMS).filter((f) => W.FORMS[f].perch).sort(), perch: [...PERCH].sort(), forms: Object.keys(W.FORMS).length };
     const onTop = (q, form, s) => s.y > q.top - 0.3 && Math.hypot(s.x - q.x, s.z - q.z) < q.col + W.FORMS[form].r * 0.7 + 0.1;
     // dropped from 1 m over its middle (from = an animal to be up there first, then change), or from the side at dist m out, 1.5 m over its top, stick held at it
     const drop = (q, form, opt = {}) => { W.become('human'); const yaw = 0.7, dist = opt.dist || 0, x = q.x - Math.sin(yaw) * dist, z = q.z - Math.cos(yaw) * dist;
@@ -928,18 +933,25 @@ async function runW4(C) {
       W.input({}); let s = S(), on = onTop(q, opt.from || form, s), after = null;
       if (opt.from) { W.become(form); s = S(); on = onTop(q, form, s); let m2 = 0; for (let i = 0; i < 30; i++) { W.step(1); m2 = Math.max(m2, S().speed); } s = S(); after = { onTop: onTop(q, form, s), y: +s.y.toFixed(2), ground: +s.ground.toFixed(2), max: +m2.toFixed(2) }; }
       return { on, stood, y: +s.y.toFixed(2), top: +q.top.toFixed(2), ground: +s.ground.toFixed(2), max: +max.toFixed(2), after }; };
-    for (const [k, q] of Object.entries(props)) { if (!q) { o.props[k] = null; continue; } const R = W.FORMS.horse.r * 0.7;
-      o.props[k] = { t: q.t, top: +q.top.toFixed(2), horse: drop(q, 'horse'), cat: drop(q, 'cat'), eagle: drop(q, 'eagle') };
-      if (k === 'tree' || k === 'barn') Object.assign(o.props[k], { horseSide: drop(q, 'horse', { dist: q.col + R + 1.5 }), eagleToHorse: drop(q, 'horse', { from: 'eagle' }), eagleToCat: drop(q, 'cat', { from: 'eagle' }),
-        others: Object.fromEntries(['bear', 'snake', 'centipede', 'beetle'].map((f) => [f, drop(q, f).on])) }); }
+    for (const [k, bi] of Object.entries(HIGH)) { const q = findProp([k], bi); if (!q) { o.props[k] = null; continue; }
+      const v = o.props[k] = { t: q.t, top: +q.top.toFixed(2), perchOn: [], perchOff: [], otherOn: [], others: 0, side: {} };
+      for (const f of Object.keys(W.FORMS)) { const d = drop(q, f); if (f === 'horse') v.horse = d;
+        if (PERCH.includes(f)) (d.on ? v.perchOn : v.perchOff).push(f); else { v.others++; if (d.on || d.stood) v.otherOn.push(f); } }
+      for (const f of SIDE) { const d = drop(q, f, { dist: q.col + W.FORMS[f].r * 0.7 + 1.5 }); v.side[f] = { stood: d.stood || d.on, max: d.max, top: W.FORMS[f].speed }; }
+      Object.assign(v, { eagleToHorse: drop(q, 'horse', { from: 'eagle' }), eagleToCat: drop(q, 'cat', { from: 'eagle' }) }); }
+    o.rock = findProp(['rock'], ['forest', 'farm', 'savanna']); o.hay = findProp(['hay'], ['farm']);
+    for (const k of ['rock', 'hay']) { const q = o[k]; o[k] = q ? { t: q.t, top: +q.top.toFixed(2), horse: drop(q, 'horse'), cat: drop(q, 'cat'), eagle: drop(q, 'eagle') } : null; }
     W.become('human'); return o;`);
   {
-    const p = r.props || {}, hi = ['tree', 'barn'].map((k) => p[k]), lo = ['rock', 'hay'].map((k) => p[k]);
-    ok(`tree tops and the barn roof (${p.tree?.t} ${p.tree?.top} m, barn ${p.barn?.top} m): a horse dropped on one ends on the ground beside it (${hi.map((v) => v?.horse.on ? 'on top' : 'off at ' + v?.horse.y).join(', ')}), one jumping at one from the side over its top never stands on it (${hi.map((v) => (v?.horseSide.stood ? 'stood' : 'no') + ', fastest ' + v?.horseSide.max).join('; ')} m/s); the cat (${hi.map((v) => v?.cat.on).join(', ')}) and the eagle (${hi.map((v) => v?.eagle.on).join(', ')}) land on them, and so do the other perchers (${hi.map((v) => Object.entries(v?.others || {}).map(([f, on]) => f + ' ' + on).join(' ')).join('; ')})`,
-      hi.every((v) => v && !v.horse.on && !v.horse.stood && Math.abs(v.horse.y - v.horse.ground) < 0.3 && !v.horseSide.stood && !v.horseSide.on && v.horseSide.max <= 9 + SPIKE_SLACK && v.cat.on && v.eagle.on && Object.values(v.others).length === 4 && Object.values(v.others).every(Boolean)), r);
-    ok(`an eagle up on a tree top or the barn roof that changes into a horse is put on the ground beside it at once (${hi.map((v) => v?.eagleToHorse.on ? 'on top' : 'ground ' + v?.eagleToHorse.y).join(', ')}; then no faster than ${hi.map((v) => v?.eagleToHorse.after?.max).join(', ')} m/s standing still); into a cat it stays up (${hi.map((v) => v?.eagleToCat.on).join(', ')})`,
-      hi.every((v) => v && v.eagleToHorse.after && !v.eagleToHorse.on && !v.eagleToHorse.after.onTop && Math.abs(v.eagleToHorse.after.y - v.eagleToHorse.after.ground) < 0.3 && v.eagleToHorse.after.max <= 1 && v.eagleToCat.on && v.eagleToCat.after?.onTop), r);
-    ok(`rocks and hay bales are still ground for every animal: a horse (${lo.map((v) => v?.horse.on).join(', ')}), a cat (${lo.map((v) => v?.cat.on).join(', ')}) and an eagle (${lo.map((v) => v?.eagle.on).join(', ')}) dropped on a ${p.rock?.t} (${p.rock?.top} m) and a ${p.hay?.t} (${p.hay?.top} m) stand on top`,
+    const p = r.props || {}, hi = Object.entries(p), lo = [r.rock, r.hay];
+    ok(`the animals that perch are the nine Daniel chose (${r.perch?.join(', ')}): the page flags ${r.flagged?.join(', ')}`, r.perch && r.flagged?.join() === r.perch.join(), r);
+    ok(`every high top (${hi.map(([k, v]) => k + (v ? ' ' + v.top + ' m' : ' missing')).join(', ')}): all nine perchers dropped on it stand on it (${hi.map(([k, v]) => k + ' ' + v?.perchOn.length + '/9' + (v?.perchOff.length ? ' off: ' + v.perchOff.join(' ') : '')).join(', ')}), and none of the other ${hi[0]?.[1]?.others} forms ever stands on it (${hi.map(([k, v]) => k + ' ' + (v?.otherOn.length ? v.otherOn.join(' ') : 'none')).join(', ')}); a horse dropped on one ends on the ground beside it (${hi.map(([k, v]) => v?.horse.on ? 'on top' : 'off at ' + v?.horse.y).join(', ')})`,
+      hi.length === 7 && hi.every(([, v]) => v && v.perchOn.length === 9 && v.others === r.forms - 9 && v.others >= 22 && !v.otherOn.length && Math.abs(v.horse.y - v.horse.ground) < 0.3), r);
+    ok(`a horse, cow, elephant or rhino jumping at each high top from the side over it never stands on it (${hi.map(([k, v]) => k + ' ' + Object.entries(v?.side || {}).map(([f, d]) => (d.stood ? 'STOOD ' : '') + d.max + '/' + d.top).join(' ')).join('; ')} m/s, fastest/top speed)`,
+      hi.length === 7 && hi.every(([, v]) => v && Object.keys(v.side).length === 4 && Object.values(v.side).every((d) => !d.stood && d.max <= d.top + SPIKE_SLACK)), r);
+    ok(`an eagle up on each high top that changes into a horse is put on the ground beside it at once (${hi.map(([k, v]) => k + ' ' + (v?.eagleToHorse.on ? 'on top' : 'ground ' + v?.eagleToHorse.y)).join(', ')}; then no faster than ${hi.map(([, v]) => v?.eagleToHorse.after?.max).join(', ')} m/s standing still); into a cat it stays up (${hi.map(([, v]) => v?.eagleToCat.on).join(', ')})`,
+      hi.length === 7 && hi.every(([, v]) => v && v.eagleToHorse.after && !v.eagleToHorse.on && !v.eagleToHorse.after.onTop && Math.abs(v.eagleToHorse.after.y - v.eagleToHorse.after.ground) < 0.3 && v.eagleToHorse.after.max <= 1 && v.eagleToCat.on && v.eagleToCat.after?.onTop), r);
+    ok(`rocks and hay bales are still ground for every animal: a horse (${lo.map((v) => v?.horse.on).join(', ')}), a cat (${lo.map((v) => v?.cat.on).join(', ')}) and an eagle (${lo.map((v) => v?.eagle.on).join(', ')}) dropped on a ${r.rock?.t} (${r.rock?.top} m) and a ${r.hay?.t} (${r.hay?.top} m) stand on top`,
       lo.every((v) => v && v.horse.on && v.cat.on && v.eagle.on), r);
   }
   // ---- #322 (round 2 review): changing into a non-percher up on a tree or the barn in a clump of trees or next to a rock. The drop-off
@@ -947,7 +959,7 @@ async function runW4(C) {
   // push-out shoves it out at up to 38.8 m/s (an elephant changed from a cat on the acacia at (69.92, 204.97), 0.65 m into a rock).
   // A cat or an eagle lands on the top from 8 ways (so it's put off in 8 directions), then changes into an elephant, a rhino or a horse:
   // never left on top, never inside a collider after the change, and no faster than 1 m/s over the next 10 ticks standing still
-  r = await ev(String.raw`const SOLID = (q) => q.col > 0 && !q.fallen, HIGH = ['pine', 'oak', 'acacia', 'snowpine', 'jtree', 'barn'], REACH = W.FORMS.elephant.r * 0.7;
+  r = await ev(String.raw`const SOLID = (q) => q.col > 0 && !q.fallen, HIGH = ['pine', 'oak', 'acacia', 'snowpine', 'jtree', 'barn', 'cactus'], REACH = W.FORMS.elephant.r * 0.7;
     const tops = [], seen = new Set();
     const scan = (x, z, want, exact) => { W.become('human'); W.teleport(x, z); W.settle(); const all = W.propsNear(50).filter(SOLID);
       for (const q of all) { if (tops.length >= want || !HIGH.includes(q.t) || (exact && Math.hypot(q.x - x, q.z - z) > 0.05)) continue; const key = q.x.toFixed(2) + ',' + q.z.toFixed(2); if (seen.has(key)) continue;
@@ -993,6 +1005,37 @@ async function runW4(C) {
     W.become('human'); return o;`);
   ok(`changing into a non-percher up on a pine at a cave's foot (the pine ${r.pine ? 'found' : 'missing'}, the cave's door ${r.cave} m away; ${r.runs} changes from a cat or an eagle at 9 spots into all ${r.forms} non-perchers): left on top ${r.leftUp} times, put in the hill's rock ${r.inRock} times, at most ${r.maxSpeed} m/s over the next 10 ticks standing still`,
     r.pine && r.cave != null && r.unset === 0 && r.runs === 18 * r.forms && r.forms >= 20 && r.leftUp === 0 && r.inRock === 0 && r.maxSpeed <= 1, r);
+  // ---- #346 (from #340's review): the drop-off's scan for colliders (propsNear(x, z, r + 8) in clearOfProps) has to reach into the
+  // next chunk. propsNear picks its chunks by the radius alone, so with a radius of 0 a collider just across a chunk line is never seen
+  // and the animal is put inside it (then shoved out by the next tick). Three high tops with a collider across a chunk line from them,
+  // found by a scan of the world: the pine at (2152.88, -1599.76) by a rock over the z = -1600 line, the oak at (1026.54, -474.57) by a
+  // rock over x = 1024, and the cactus at (1661.84, -1217.92) by a cactus over z = -1216 (with the radius at 0 they put an animal up
+  // to 1.02 m into the neighbour). A cat and an eagle land on each top at 12 spots (the middle, 8 ways off it, and 0.3, 0.6 and 0.9 of
+  // the way toward the neighbour) and change into every animal that can't perch: never left on top, never more than WEDGE_IN inside a
+  // collider after it, no faster than 1 m/s over the next 10 ticks standing still
+  r = await ev(String.raw`const SOLID = (q) => q.col > 0 && !q.fallen, CH = W.CHUNK, ck = (q) => Math.floor(q.x / CH) + ',' + Math.floor(q.z / CH);
+    const PERCH = ['eagle', 'beetle', 'cat', 'bear', 'snake', 'centipede', 'lion', 'fox', 'chicken'], forms = Object.keys(W.FORMS).filter((f) => !PERCH.includes(f));
+    const PAIRS = [['pine', 2152.88, -1599.76, 'rock', 2155.50, -1600.22], ['oak', 1026.54, -474.57, 'rock', 1023.40, -474.06], ['cactus', 1661.84, -1217.92, 'cactus', 1663.19, -1215.90]];
+    const near = (all, t, x, z) => all.find((p) => p.t === t && SOLID(p) && Math.hypot(p.x - x, p.z - z) < 0.05);
+    const inside = (s, R) => { let w = 0, t = null; for (const q of W.propsNear(14)) { if (!SOLID(q) || !(s.y < q.top - 0.02)) continue; const v = q.col + R - Math.hypot(s.x - q.x, s.z - q.z); if (v > w) { w = v; t = q.t; } } return [w, t]; };
+    const o = { pairs: [], forms: forms.length, runs: 0, unset: 0, leftUp: 0, maxIn: 0, maxSpeed: 0, worst: null };
+    for (const [t, x, z, nt, nx, nz] of PAIRS) {
+      W.become('human'); W.teleport(x, z); W.settle(); const all = W.propsNear(30), q = near(all, t, x, z), n = near(all, nt, nx, nz);
+      if (!q || !n) { o.pairs.push(t + ' or ' + nt + ' missing'); continue; } o.pairs.push(t + '|' + nt + (ck(q) !== ck(n) ? ' across a chunk line' : ' SAME CHUNK'));
+      const d = Math.hypot(n.x - q.x, n.z - q.z), ux = (n.x - q.x) / d, uz = (n.z - q.z) / d, spots = [[0, 0], [ux * q.col * 0.3, uz * q.col * 0.3], [ux * q.col * 0.6, uz * q.col * 0.6], [ux * q.col * 0.9, uz * q.col * 0.9]];
+      for (let a = 0; a < 8; a++) spots.push([Math.sin(a * Math.PI / 4) * q.col * 0.5, Math.cos(a * Math.PI / 4) * q.col * 0.5]);
+      for (const from of ['cat', 'eagle']) for (const [ox, oz] of spots) for (const to of forms) {
+        W.become('human'); W.teleport(q.x, q.z); W.become(from); W.teleport(q.x + ox, q.z + oz, q.top + 0.6); W.face(0);
+        for (let i = 0; i < 60 && !S().grounded; i++) W.step(1);
+        let s = S(); if (!(s.grounded && s.y > q.top - 0.3)) { o.unset++; continue; }
+        W.become(to); s = S(); o.runs++; const R = W.FORMS[to].r * 0.7;
+        if (s.y > q.top - 0.3 && Math.hypot(s.x - q.x, s.z - q.z) < q.col + R) o.leftUp++;
+        const [v, it] = inside(s, R); let m = 0; for (let i = 0; i < 10; i++) { W.step(1); m = Math.max(m, S().speed); }
+        if (v > o.maxIn || m > o.maxSpeed) o.worst = { at: t + ' ' + q.x.toFixed(2) + ',' + q.z.toFixed(2), from, to, off: [+ox.toFixed(2), +oz.toFixed(2)], in: +v.toFixed(3), into: it, speed: +m.toFixed(2) };
+        o.maxIn = Math.max(o.maxIn, +v.toFixed(3)); o.maxSpeed = Math.max(o.maxSpeed, +m.toFixed(2)); } }
+    W.become('human'); return o;`);
+  ok(`changing into a non-percher up on a high top with a collider across a chunk line (${r.pairs?.join(', ')}; ${r.runs} changes from a cat or an eagle at 12 spots into all ${r.forms} non-perchers): left on top ${r.leftUp} times, at most ${r.maxIn} m inside a collider after it, at most ${r.maxSpeed} m/s over the next 10 ticks standing still`,
+    r.pairs?.length === 3 && r.pairs.every((x) => x.endsWith('across a chunk line')) && r.unset === 0 && r.forms >= 22 && r.runs === 3 * 24 * r.forms && r.leftUp === 0 && r.maxIn <= WEDGE_IN && r.maxSpeed <= 1, r);
   // ---- in the water: the shark's dash, the octopus on the floor and its ink, the whale deep and its spout, the polar bear's swim
   r = await ev(String.raw`const w = findBiome('water', W.SPAWN.x, W.SPAWN.z, { depth: -6.5 }); if (!w) return { w: null };
     const sp = (form, power) => { W.become('human'); W.teleport(w.x, w.z); W.become(form); W.look(Math.PI / 2, 0.3); W.step(30); const x0 = S().x; W.input({ y: -1, powerP: !!power }); W.step(60); W.input({}); return +(S().x - x0).toFixed(2); };
