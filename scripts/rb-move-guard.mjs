@@ -16,7 +16,17 @@
 //              at load, and every top-level name it needs then (following direct calls into top-level functions and methods of
 //              top-level objects): a name declared in a script that runs later fails, as does a classic script using a name
 //              only a module declares (a module's names are its own; classic scripts share one global scope). --list prints
-//              every load-time statement and what it needs.
+//              every load-time statement and what it needs. A name a classic script uses (not at load) that only a module
+//              declares passes only if the module bridges it (below).
+//   bridge   - #342's temporary bridge (Daniel's option 2): while the game is part module, part classic split files, the module
+//              publishes each module name a split file still uses on globalThis, one line each, right after its imports:
+//              Object.defineProperty(globalThis, 'X', { get: () => X, configurable: true }); (a getter, so it's always X's current
+//              value; configurable, so the later slice that moves X's declaration into a classic file can declare it). The
+//              manifest's bridged list names them. Every defineProperty on globalThis in a module is such a line, for a name that
+//              module declares; the module publishes exactly the bridged list; no classic script declares a bridged name or
+//              assigns to one (a getter can't be set); and every bridged name is used by a split file, so the list only shrinks
+//              and is empty by slice 10. A classic script still can't use a bridged name at load (load, above): the module, and
+//              so the bridge, runs after it.
 //   clash    - every string the rb-* checks evaluate in the page: none declares a game name at its top level (once the game
 //              is classic scripts, a top-level const, let, function or class with a game global's name would throw).
 //   tests    - those strings use no game name they don't declare themselves, apart from the ones listed in the manifest's
@@ -184,6 +194,30 @@ const classicDecl = (name) => { for (const u of units) if (u.decls && !u.module 
 const moduleDecl = (name) => { for (const u of units) if (u.decls && u.module && u.decls.has(name)) return u.decls.get(name); return null; };
 // where a name used in unit u resolves: its own module's names, then the shared global scope of classic scripts
 const resolve = (u, name) => (u.module && u.decls?.has(name) ? u.decls.get(name) : classicDecl(name));
+// #342 bridge: the module lines that publish a name on globalThis (any Object.defineProperty(globalThis, ...) at a module's
+// top level), each with whether it has the one allowed shape: ('X', { get: () => X, configurable: true }), nothing else
+const bridges = [];
+for (const u of units) {
+  if (!u.ast || !u.module) continue;
+  const body = u.ast.body, firstRun = body.findIndex((s) => s.type !== 'ImportDeclaration' && !isDefineGlobal(s));
+  for (const [k, s] of body.entries()) {
+    if (!isDefineGlobal(s)) continue;
+    const [, key, desc] = s.expression.arguments, name = key?.type === 'Literal' && typeof key.value === 'string' ? key.value : null;
+    const props = desc?.type === 'ObjectExpression' ? desc.properties : [], prop = (n) => props.find((p) => p.type === 'Property' && !p.computed && p.kind === 'init' && (p.key.name ?? p.key.value) === n);
+    const get = prop('get')?.value, conf = prop('configurable')?.value;
+    const shape = name != null && s.expression.arguments.length === 3 && props.length === 2 && get?.type === 'ArrowFunctionExpression' && get.params.length === 0
+      && get.body.type === 'Identifier' && get.body.name === name && conf?.type === 'Literal' && conf.value === true;
+    bridges.push({ unit: u, name, shape, early: firstRun < 0 || k < firstRun, line: u.line0 + s.loc.start.line - 1 });
+  }
+}
+function isDefineGlobal(s) {
+  const c = s.type === 'ExpressionStatement' && s.expression.type === 'CallExpression' ? s.expression : null, f = c?.callee;
+  return !!c && f.type === 'MemberExpression' && !f.computed && f.object.type === 'Identifier' && f.object.name === 'Object' && f.property.name === 'defineProperty'
+    && c.arguments[0]?.type === 'Identifier' && /^(globalThis|window|self)$/.test(c.arguments[0].name);
+}
+const bridgedList = Array.isArray(M.bridged) ? M.bridged : [];
+// published: bridged by the manifest and by a well-formed, early line in a module that declares the name
+const published = new Set(bridges.filter((b) => b.shape && b.early && b.unit.decls.has(b.name) && bridgedList.includes(b.name)).map((b) => b.name));
 const gameNames = new Set(units.flatMap((u) => (u.decls ? [...u.decls.values()].filter((d) => d.kind !== 'import').map((d) => d.name) : [])));
 
 // what a top-level statement of unit u needs at load: the names its running parts use, and everything the functions and
@@ -226,6 +260,7 @@ function loadNeeds(u, s) {
     && f.from.every((r) => Array.isArray(r) && r.length === 2 && Number.isInteger(r[0]) && Number.isInteger(r[1]) && r[0] >= 1 && r[1] >= r[0])) && new Set(listed).size === listed.length, M.files.map((f) => f.path));
   if (M.origin == null) {
     ok('before the split (origin null): no file listed, none dropped or added', M.files.length === 0 && M.dropped.length === 0 && M.added.length === 0, M.files.length);
+    ok('before the split: nothing is bridged', !(M.bridged?.length), M.bridged);
     ok('before the split: the page loads no robot-battle/ file', !/(src|href)=["']?robot-battle\//.test(html), 'a robot-battle/ tag');
   } else {
     ok('origin is a commit this repo has', gitShow(M.origin, M.page || 'robot-battle.html') != null, M.origin);
@@ -311,11 +346,41 @@ function loadNeeds(u, s) {
   for (const u of units) {
     if (!u.ast || u.module) continue;
     const o = newOut(); walk(u.ast, [], { deep: true }, o);
-    for (const n of o.refs) if (!classicDecl(n) && moduleDecl(n)) cross.push(`${u.label}: uses ${n}, which only a module declares`);
+    for (const n of o.refs) if (!classicDecl(n) && moduleDecl(n) && !published.has(n)) cross.push(`${u.label}: uses ${n}, which only a module declares (and it isn't bridged)`);
   }
-  ok(`no classic script uses a name only a module declares (${units.filter((u) => !u.module).length} classic, ${units.filter((u) => u.module).length} module)`, cross.length === 0, cross.slice(0, 20));
+  ok(`no classic script uses a name only a module declares, unless the module bridges it (${units.filter((u) => !u.module).length} classic, ${units.filter((u) => u.module).length} module, ${published.size} bridged)`, cross.length === 0, cross.slice(0, 40));
   if (list && !json) { console.log('load-time statements (unit:line kind: what each needs at load)'); for (const r of rows) console.log(`  ${r.unit}:${r.line} ${r.kind.slice(0, 60)}: ${r.needs.join(' ')}`); }
   results.at(-1).rows = rows.length;
+}
+
+// ---- bridge
+{
+  const ok = section('bridge');
+  const B = M.bridged;
+  ok(`the manifest's bridged is a list of names, each once (${Array.isArray(B) ? B.length : 'none'})`, B === undefined || (Array.isArray(B) && B.every((n) => typeof n === 'string' && /^[A-Za-z_$][\w$]*$/.test(n)) && new Set(B).size === B.length), B);
+  const odd = bridges.filter((b) => !b.shape).map((b) => `${b.unit.label}:${b.line}: ${b.name ?? '(no name)'}`);
+  ok(`every Object.defineProperty on globalThis in a module is a bridge line: ('X', { get: () => X, configurable: true }) and nothing else (${bridges.length} lines)`, odd.length === 0, odd);
+  const late = bridges.filter((b) => !b.early).map((b) => `${b.unit.label}:${b.line}: ${b.name}`);
+  ok('the bridge lines come right after the module\'s imports, before any statement that runs at load', late.length === 0, late);
+  const undeclared = bridges.filter((b) => b.name != null && !b.unit.decls.has(b.name)).map((b) => `${b.unit.label}:${b.line}: ${b.name}`);
+  ok('each bridged name is one the module declares at its top level', undeclared.length === 0, undeclared);
+  const pub = bridges.filter((b) => b.name != null).map((b) => b.name), twice = pub.filter((n, i) => pub.indexOf(n) !== i);
+  const unlisted = pub.filter((n) => !bridgedList.includes(n)), unpublished = bridgedList.filter((n) => !pub.includes(n));
+  ok(`the module publishes exactly the manifest's bridged list, each name once (${pub.length} published, ${bridgedList.length} listed)`, unlisted.length === 0 && unpublished.length === 0 && twice.length === 0, { unlisted, unpublished, twice });
+  const classic = units.filter((u) => u.ast && !u.module), split = classic.filter((u) => u.src && /^robot-battle\//.test(u.label));
+  const declared = bridgedList.filter((n) => classicDecl(n)).map((n) => `${n} (${classicDecl(n).unit.label})`);
+  ok('no classic script declares a bridged name (once one does, it has left the module and its bridge line goes)', declared.length === 0, declared);
+  const used = new Set(), sets = [];
+  for (const u of split) {
+    const o = newOut(); walk(u.ast, [], { deep: true }, o); o.refs.forEach((n) => used.add(n));
+    (function w(n) { if (!n || typeof n !== 'object') return; if (Array.isArray(n)) return n.forEach(w);
+      const t = n.type === 'AssignmentExpression' ? n.left : n.type === 'UpdateExpression' ? n.argument : null;
+      if (t?.type === 'Identifier' && bridgedList.includes(t.name)) sets.push(`${u.label}: assigns ${t.name}`);
+      for (const k in n) if (k !== 'loc' && n[k] && typeof n[k] === 'object') w(n[k]); })(u.ast);
+  }
+  const stale = bridgedList.filter((n) => !used.has(n));
+  ok(`every bridged name is used by a split file, so the list only shrinks (${split.length} split scripts)`, stale.length === 0, stale);
+  ok('no split file assigns to a bridged name (a getter has no setter)', sets.length === 0, sets);
 }
 
 // ---- clash and tests: the strings the rb-* checks evaluate in the page
