@@ -16,7 +16,8 @@
 //   across   - the backup each page made restored into the other page on a fresh device: the same as restoring it into the
 //              page that made it.
 // With --backups DIR, also every *.json backup in DIR (Daniel's real ones, run locally: decision E), each restored with
-// 'best' onto a fresh device on both pages: only counts and pass or fail are printed, never a name, an id or any content.
+// 'best' onto a fresh device on both pages: only counts and pass or fail are printed, never a name, an id or any content. It
+// fails unless every file is valid, restored and the same on both pages (#368), and if DIR holds no .json file.
 // The base's files come from git (git archive of the page and robot-battle/ into a temporary folder, deleted on exit);
 // anything else either page asks for (models/) from the page's own folder, else the repo. Each page is its own headless
 // Chrome run (muted, not detached, killed with its profile deleted on every way out); the server is closed on every way out.
@@ -277,10 +278,12 @@ try {
   ok('across: the backup made by this page restores into the base page (ok)', acrossB?.ok === true, acrossB?.why);
   ok('across: the two pages\' own backups of the same play are identical (exported aside)', canon({ ...sides.base.own, exported: 0 }) === canon({ ...sides.head.own, exported: 0 }), firstDiff({ ...sides.base.own, exported: 0 }, { ...sides.head.own, exported: 0 }));
   ok('across: each restored into the other page comes out the same', canon(acrossH && { ...acrossH }) === canon(acrossB && { ...acrossB }), firstDiff(acrossB, acrossH));
+  if (backupsDir) ok(`--backups: the folder holds at least one .json backup (${backups.length})`, backups.length > 0, backups.length);
   if (backups.length) {
+    // #368: every file must be valid and restored on both pages, and come out the same on both: a file either page refuses fails
     let same = 0, valid = 0, restored = 0;
-    for (let i = 1; i <= backups.length; i++) { const b = B[`backups ${i}`], h = Hd[`backups ${i}`]; if (canon(b) === canon(h)) same++; if (h?.valid) valid++; if (h?.ok) restored++; }
-    ok(`--backups: ${backups.length} file(s): ${valid} valid, ${restored} restored, ${same} the same on both pages`, same === backups.length && restored === valid, { files: backups.length, valid, restored, same });
+    for (let i = 1; i <= backups.length; i++) { const b = B[`backups ${i}`], h = Hd[`backups ${i}`]; if (canon(b) === canon(h)) same++; if (h?.valid && b?.valid) valid++; if (h?.ok && b?.ok) restored++; }
+    ok(`--backups: ${backups.length} file(s): ${valid} valid, ${restored} restored, ${same} the same on both pages`, same === backups.length && valid === backups.length && restored === backups.length, { files: backups.length, valid, restored, same });
     for (const k of Object.keys(B).filter((k) => k.startsWith('backups '))) { delete B[k]; delete Hd[k]; }   // (never printed)
   }
   for (const [side, r] of Object.entries(sides)) ok(`no page errors (${side === 'base2' ? 'base, second run' : side})`, r.errs.length === 0, r.errs.slice(0, 5));
