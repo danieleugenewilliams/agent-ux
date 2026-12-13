@@ -486,6 +486,29 @@
   #hud .bossbar.cent .blade::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: repeating-linear-gradient(90deg, transparent 0 15px, rgba(20,24,42,.7) 15px 18px); }
   #hud .bossbar.cent :is(.bname, .bsh) { z-index: 1; }
   #hud .bossbar.cent.hot .blade { box-shadow: 0 0 14px #ff4d5e; }
+  /* #364: Razor's bar (.razor): its own style, from its look (dark jagged armour, glitch red, spinning saws). A spinning saw
+     disc with a red hub at the left end and a blade leg's point at the right, in the sword's ends' places; the bar dark steel
+     with a glitch-red fill, cut by slanted slashes. The saw spins faster as it winds up (.hot) and stops while it's down. The
+     same box as the Knight's, so every fit rule above holds for it too */
+  #hud .bossbar .rend { display: none; flex: none; width: 30px; height: 44px; margin: 0 -3px; position: relative; z-index: 1; }
+  #hud .bossbar.razor :is(.bend, .bmid) { display: none; }
+  #hud .bossbar.razor .rend { display: block; }
+  #hud .bossbar .rend .rsaw { fill: #c9ced8; stroke: var(--ink); stroke-width: 2; stroke-linejoin: round; }
+  #hud .bossbar .rend .rhub { fill: #ff2f5b; stroke: var(--ink); stroke-width: 1.5; }
+  #hud .bossbar .rend .rpin { fill: var(--ink); }
+  #hud .bossbar .rend .rleg { fill: #3a3f4c; stroke: var(--ink); stroke-width: 2.5; stroke-linejoin: round; }
+  #hud .bossbar .rend .rcut { fill: none; stroke: #ff2f5b; stroke-width: 2; stroke-linecap: round; }
+  #hud .bossbar .rend .rspin { transform-box: fill-box; transform-origin: center; animation: razorSaw 2.4s linear infinite; }
+  #hud .bossbar.razor.hot .rspin { animation-duration: .6s; }
+  #hud .bossbar.razor.down .rspin { animation-play-state: paused; }
+  @media (prefers-reduced-motion: reduce) { #hud .bossbar .rend .rspin { animation: none; } }
+  @keyframes razorSaw { to { rotate: 360deg; } }
+  #hud .bossbar.razor .blade { border-radius: 2px; background: rgba(13,15,20,.9); box-shadow: 0 0 10px rgba(255,47,91,.55); }
+  #hud .bossbar.razor .blade b { background: linear-gradient(#ff8fa3, #ff2f5b 45%, #8c0a14); }
+  #hud .bossbar.razor .blade::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: repeating-linear-gradient(115deg, transparent 0 16px, rgba(13,15,20,.65) 16px 19px); }
+  #hud .bossbar.razor :is(.bname, .bsh) { z-index: 1; }
+  #hud .bossbar.razor.hot .blade { box-shadow: 0 0 16px #ff2f5b; }
+  #hud .bossbar.razor.down .blade { box-shadow: none; }
   #clear .banner { position: absolute; left: 50%; top: 100px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 22px 16px; border-radius: 26px;
     background: rgba(20,24,42,.82); border: 5px solid var(--yellow); box-shadow: 0 0 30px rgba(255,216,61,.5); animation: clearIn .5s cubic-bezier(.2,1.5,.4,1); white-space: nowrap; }
   @keyframes clearIn { from { transform: translateX(-50%) scale(.4); opacity: 0; } to { transform: translateX(-50%) scale(1); opacity: 1; } }
