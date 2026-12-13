@@ -29,7 +29,9 @@
 //              (#368), and so does one set inside a function a top-level statement calls at load, followed down its calls the
 //              way the needs are (#371; never through a setter an assignment runs or a callback another function calls,
 //              such as forEach's, which stay out of scope, #378). A function's parameter list (its default values) is read
-//              without its body's names in scope, as it runs (#378). A window, globalThis or self that the code binds itself
+//              without its body's names in scope, as it runs (#378), except that a window, globalThis or self the body
+//              declares still counts there as the global object, never fresh, so the list is never read less strictly than
+//              with the body's names in scope, as on main. A window, globalThis or self that the code binds itself
 //              to a provably new value (a local const self = {}) is not the global object, and only then: never with a with
 //              or an eval in reach, and never for a parameter, which always counts as the global object, as before #371
 //              (Daniel's option J; see globalsOf). No global name is declared in two scripts: classic scripts' top-level names and those globals (a
@@ -234,7 +236,10 @@ for (const [i, u] of units.entries()) {
 // o.p = 0;) and a callback another function runs at load ([0].forEach(() => { window.X = 1; })). Following callbacks in
 // general would also follow an addEventListener('load', ...) handler, which #370 keeps allowed.)
 // #378: a function's parameters are read in their own scope (paramShadow, paramScope): a default value can't see the body's
-// var, let, const, function or class, so (function (a = self.X = 1) { var self = {}; })() sets the global X. Each: { name, kind: 'global', how, node, unit, line, stmt, bridge }, where
+// var, let, const, function or class, so (function (a = self.X = 1) { var self = {}; })() sets the global X. paramShadow still
+// lists the body's window, globalThis or self, as never fresh, so a fresh binding further out (an enclosing const self = {},
+// or the function expression's own name) never shows through where main's fnShadow had the body's: the parameter list is
+// read at least as strictly as main reads it (Decision C). Each: { name, kind: 'global', how, node, unit, line, stmt, bridge }, where
 // bridge marks a module's Object.defineProperty(globalThis, ...) line at its top level (the bridge check reads those; a
 // Reflect line is never a bridge, so it counts as a global the module sets).
 //
@@ -298,11 +303,15 @@ function fnShadow(fn) {
   if (fn.body.type === 'BlockStatement') pairs.push(...varPairs(fn.body.body), ...lexPairs(fn.body.body));
   return shadowScope(pairs, fn);
 }
-// #378: the scope its parameter list runs in (see paramScope): the parameters, never fresh, and a function expression's own name,
-// not the body's bindings. A parameter that shares the function's name is a parameter, so not fresh.
+// #378: the scope its parameter list runs in (see paramScope): the parameters, never fresh, and a function expression's own name.
+// A parameter that shares the function's name is a parameter, so not fresh. The body's names are listed too, but never fresh:
+// a default can't see the body's binding, yet dropping it would let a fresh binding further out (an enclosing const self = {},
+// or the function's own name) show through, so main's guard would catch a set this one misses. With them, this has the same
+// names as fnShadow(fn), each fresh only where fnShadow's is too, so isGlobalObj is true wherever it was with fnShadow.
 function paramShadow(fn) {
   const pairs = fn.params.flatMap((p) => bound(p)).map((n) => [n, false]);
   if (fn.type === 'FunctionExpression' && fn.id) pairs.push([fn.id.name, true]);
+  if (fn.body.type === 'BlockStatement') pairs.push(...[...varPairs(fn.body.body), ...lexPairs(fn.body.body)].map(([n]) => [n, false]));
   return shadowScope(pairs, fn);
 }
 // is this identifier the global object here: window, globalThis or self, with no scope walked binding it to a fresh value
