@@ -212,6 +212,9 @@ async function connect(S) {
     await send('Emulation.setTouchEmulationEnabled', { enabled: !!touch, maxTouchPoints: touch ? 5 : 0 });
     await ev(`(() => { dispatchEvent(new PointerEvent('pointerdown', { pointerType: '${touch ? 'touch' : 'mouse'}', bubbles: true })); return document.documentElement.classList.contains('tp-mode') === ${!!touch}; })()`);
     await sleep(120);
+    // #373: and the touch controller settled: the stick glides to its new spot (left and top, .22 s), so a size after a short
+    // one caught it on its way, still up where the short window had it
+    await ev(`Promise.race([Promise.all([...document.querySelectorAll('.tp-root, .tp-root *')].flatMap((e) => e.getAnimations()).map((a) => a.finished.catch(() => 0))), new Promise((r) => setTimeout(r, 1500))]).then(() => true)`);
   };
   C.open = async (w, h, touch, q = '') => {
     await C.size(w, h, touch);
