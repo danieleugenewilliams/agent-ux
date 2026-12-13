@@ -13547,7 +13547,7 @@ const WORLD = {
   //            waves' (Waves.tough tops out at 1.4 by wave 6), so it keeps getting harder for 3 km
   //   boss:    from level `from` (BOSS_WAVE.every: where the waves' first boss comes) a chunk may be a boss's in place of its
   //            roaming robot: a seeded roll per chunk (World.bossAt: the same chunks after a reload) under chance + more ×
-  //            (level - from), at most max. The boss, the Knight or the Centipede (seeded), is as tough as its level. With it,
+  //            (level - from), at most max. The boss, the Knight, the Centipede or Razor (seeded: #363, a third each), is as tough as its level. With it,
   //            from the level the mode's satellite comes on (Normal's SATELLITE.from, wave 5; Easy's 7), a satellite that links
   //            to it, and from level from + escorts.every, escorts round it (one more each escorts.every levels, at most
   //            escorts.max): the drawing's crowd. At most `cap` boss groups out at once (inside robots.cap)
@@ -13559,7 +13559,7 @@ const WORLD = {
   //            puzzles, 15 s) everywhere, and a world boss keeps its own boss board (bossPlan), band and all
   harder: { step: 150, tough: 0.1, toughMax: 3, bar: 110,
     facts: [{ from: 1, band: 'warm' }, { from: 8, band: 'mix' }, { from: 15, band: 'stretch' }],
-    boss: { from: BOSS_WAVE.every, chance: 0.12, more: 0.03, max: 0.35, cap: 2, types: ['knight', 'centipede'], clear: 9,
+    boss: { from: BOSS_WAVE.every, chance: 0.12, more: 0.03, max: 0.35, cap: 2, types: ['knight', 'centipede', 'razor'], clear: 9,
       escorts: { every: 2, max: 3, types: ['charger', 'sniper', 'bouncer'], ring: 10 } } },
   // #167 slice 3: boxing / battle rings (Q4 (e): "the boxing/battle rings out in the world (page 1)"). The boys' page 1 is a
   // "Boxing or Battle Ring" with a robot holding a sword and fists inside the ropes, and their pick: "an arena you step into
