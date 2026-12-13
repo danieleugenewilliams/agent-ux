@@ -159,12 +159,13 @@ function paramScope(fn) {
   return s;
 }
 // walk(node, scopes, opts, out): opts.deep: go into every nested function (else only into ones called on the spot); opts.self:
-// the top-level object `this` is inside a method being followed. out: { refs: Set, calls: Set, mcalls: [[obj, prop]], news: Set }
+// the top-level object `this` is inside a method being followed; opts.bodyInParams: read parameter lists with the body's names
+// in scope, as before #378 (only for the bridge check's uses, below, where more uses would mean fewer failures). out: { refs: Set, calls: Set, mcalls: [[obj, prop]], news: Set }
 function walk(node, scopes, opts, out) {
   if (!node || typeof node !== 'object') return;
   if (Array.isArray(node)) { for (const n of node) walk(n, scopes, opts, out); return; }
   const free = (name) => !scopes.some((s) => s.has(name));
-  const fnBody = (fn, self = opts.self) => { const sc = [...scopes, fnScope(fn)], psc = [...scopes, paramScope(fn)]; for (const p of fn.params) walkPattern(p, psc, opts, out); walk(fn.body, sc, { ...opts, self: fn.type === 'ArrowFunctionExpression' ? opts.self : self }, out); };
+  const fnBody = (fn, self = opts.self) => { const sc = [...scopes, fnScope(fn)], psc = opts.bodyInParams ? sc : [...scopes, paramScope(fn)]; for (const p of fn.params) walkPattern(p, psc, opts, out); walk(fn.body, sc, { ...opts, self: fn.type === 'ArrowFunctionExpression' ? opts.self : self }, out); };
   switch (node.type) {
     case 'Identifier': if (free(node.name)) out.refs.add(node.name); return;
     case 'MemberExpression': walk(node.object, scopes, opts, out); if (node.computed) walk(node.property, scopes, opts, out); return;
@@ -643,9 +644,11 @@ function loadNeeds(u, s) {
   const classic = units.filter((u) => u.ast && !u.module), split = classic.filter((u) => u.src && /^robot-battle\//.test(u.label));
   const declared = bridgedList.filter((n) => classicDecl(n) ?? classicGlobal(n)).map((n) => `${n} (${(classicDecl(n) ?? classicGlobal(n)).unit.label})`);
   ok('no classic script declares a bridged name (once one does, it has left the module and its bridge line goes)', declared.length === 0, declared);
+  // (#378: uses are read with the body's names in scope in a parameter list, as on main. Reading the list in its own scope
+  // finds more uses, so it could pass a bridged name main calls stale; Decision C keeps every check at least as strict as main.)
   const used = new Set(), sets = [];
   for (const u of split) {
-    const o = newOut(); walk(u.ast, [], { deep: true }, o); o.refs.forEach((n) => used.add(n));
+    const o = newOut(); walk(u.ast, [], { deep: true, bodyInParams: true }, o); o.refs.forEach((n) => used.add(n));
     (function w(n) { if (!n || typeof n !== 'object') return; if (Array.isArray(n)) return n.forEach(w);
       const t = n.type === 'AssignmentExpression' ? n.left : n.type === 'UpdateExpression' ? n.argument : null;
       if (t?.type === 'Identifier' && bridgedList.includes(t.name)) sets.push(`${u.label}: assigns ${t.name}`);
