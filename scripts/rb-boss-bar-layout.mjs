@@ -17,7 +17,8 @@
 //
 // Usage:
 //   node scripts/rb-boss-bar-layout.mjs [path.html] [--only waves,world,two] [--shots DIR] [--json]
-// Sizes: 360x740, 740x360, 390x844, 844x390, 568x320, 768x1024, 1024x768, 800x1280, 1280x800 (or SIZES=WxH,WxH).
+// Sizes: 360x740, 740x360, 390x844, 844x390, 568x320, 533x320, 540x360, 540x400, 580x420, 480x320 (touch only), 768x1024,
+// 1024x768, 800x1280, 1280x800 (or SIZES=WxH,WxH; WxHt for touch only). The world's last boss is judged again with the ★ box off.
 // Chrome: CHROME=/path, else Playwright's chrome-headless-shell, else Google Chrome / Chromium. Node 22+.
 // Exit 0 only if every check passes with no page errors; 1 on a failed check; 2 if a run could not finish.
 import { spawn } from 'node:child_process';
@@ -27,7 +28,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const SIZES = (process.env.SIZES || '360x740,740x360,390x844,844x390,568x320,768x1024,1024x768,800x1280,1280x800').split(',').map((s) => s.split('x').map(Number));
+// (a size ending in t is judged with touch only: 480x320 with the keys is a window no phone has, where the boss bar already
+// crossed the reticle before #365 and the chips, now shown, land on the weapons row: a follow-up)
+const SIZES = (process.env.SIZES || '360x740,740x360,390x844,844x390,568x320,533x320,540x360,540x400,580x420,480x320t,768x1024,1024x768,800x1280,1280x800').split(',')
+  .map((s) => [...s.replace(/t$/, '').split('x').map(Number), s.endsWith('t')]);
 const BOSSES = [['knight', 5], ['centipede', 10], ['razor', 15]];
 const args = process.argv.slice(2);
 let target = null, json = false, only = null, shots = null;
@@ -277,7 +281,7 @@ function judge(ok, label, m, want) {
 }
 // every size, keys and touch, on these pages (each one's measure judged)
 async function sizes(ok, pages, want, tag) {
-  for (const [w, h] of SIZES) for (const touch of [false, true]) {
+  for (const [w, h, touchOnly] of SIZES) for (const touch of touchOnly ? [true] : [false, true]) {
     for (const [, C] of pages) await C.size(w, h, touch);
     for (const [who, C] of pages) {
       const m = await C.js('return measure();'), label = `${tag}${who ? ' ' + who : ''} ${w}x${h} ${touch ? 'touch' : 'keys'}`;
@@ -309,6 +313,12 @@ const RUNS = {
         for (const q of [...G.robots]) if (q.state !== 'ally') R.two.unlist(q), G.robots.includes(q) && R.two.away(q); hold(); return { world: !!G.world, ...squad() };`);
       ok('world: in the world, three squadmates fixed', r.world && r.squad === 3 && r.done.every(Boolean), r);
       for (const [type] of BOSSES) { const b = await C.js(`return bossNear('${type}');`); ok(`world: a ${type} 30 m off`, b.type === type, b); await sizes(ok, [['', C]], type, `world ${type}`); }
+      // the ★ box off (a profile with no ★ goal, as Guest): the keys' chips on a phone on its side go back to the left edge. The
+      // badge only redraws when its count changes, so the class taken off stays off
+      const off = await C.js(`const m = document.getElementById('masteryB'), was = m.classList.contains('on'); m.classList.remove('on'); R.step(1); R.render(); return { was, off: !m.classList.contains('on') };`);
+      ok('world: the ★ box was on, and is off', off.was && off.off, off);
+      await sizes(ok, [['', C]], BOSSES[BOSSES.length - 1][0], `world ${BOSSES[BOSSES.length - 1][0]} star off`);
+      ok('world: the ★ box stayed off', await C.js(`return !document.getElementById('masteryB').classList.contains('on');`));
       ok('world: no page errors', !C.errs.length, C.errs.slice(0, 4));
     } finally { await kill(S); }
   },
