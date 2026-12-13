@@ -26,9 +26,11 @@
 //              every load-time statement and what it needs. A name a classic script uses (not at load) that only a module
 //              declares passes only if the module bridges it (below). A global a script sets as it loads (window.X =,
 //              globalThis.X =, self.X =, or Object/Reflect.defineProperty on one of them, with a literal name) declares X too
-//              (#368). No global name is declared in two scripts: classic scripts' top-level names and those globals (a second
-//              const, let or class throws and its whole script fails; a second var, function or window.X quietly replaces the
-//              first), which the move check can't see once a split file is edited for real under a re-cut origin. A global a
+//              (#368), and so does one set inside a function a top-level statement calls at load, followed down its calls the
+//              way the needs are (#371). A window, globalThis or self that the code binds itself to a provably new value (a
+//              local const self = {}) is not the global object, and only then (#371; see globalsOf). No global name is
+//              declared in two scripts: classic scripts' top-level names and those globals (a second const, let or class
+//              throws and its whole script fails; a second var, function or window.X quietly replaces the first), which the move check can't see once a split file is edited for real under a re-cut origin. A global a
 //              classic script sets never stands in for a name a module declares: such a use still fails (the classic script's X
 //              would be window.X, not the module's X), and the module's name counts against the classic global as a second
 //              declaration of it.
@@ -205,40 +207,142 @@ for (const [i, u] of units.entries()) {
     else if (s.type === 'ClassDeclaration') add(s.id.name, 'class', s);
     else if (s.type === 'VariableDeclaration') for (const d of s.declarations) for (const n of bound(d.id)) add(n, s.kind, d);
   }
-  u.globals = globalsOf(u);
 }
 // #368: a name a script puts on the global object as it loads also declares it, for every script that runs after: window.X =,
 // globalThis.X = or self.X = (also inside an if, a block or a function called on the spot), and Object.defineProperty or
-// Reflect.defineProperty on window, globalThis or self with a literal name. (Object.assign(window, ...) and names built at
-// run time are not seen; nothing in the game does either.) Each: { name, kind: 'global', node, unit, line, stmt, bridge }, where
+// Reflect.defineProperty on window, globalThis or self with a literal name. #371: also inside a function that runs at load
+// because a top-level statement calls it (a top-level function, or a const or let function, in this script or another classic
+// script, or for a module its own; a method of a top-level object; a class's constructor), and so on down every call it makes
+// at load, the way the load check follows them. Such a global is the calling script's, set at the calling statement's line.
+// (Object.assign(window, ...), names built at run time and calls through anything else, such as a callback or an alias, are not
+// seen; nothing in the game does any of them.) Each: { name, kind: 'global', how, node, unit, line, stmt, bridge }, where
 // bridge marks a module's Object.defineProperty(globalThis, ...) line at its top level (the bridge check reads those; a
 // Reflect line is never a bridge, so it counts as a global the module sets).
-function globalsOf(u) {
-  const out = new Map(), GLOBAL_OBJ = /^(window|globalThis|self)$/;
-  for (const s of u.ast.body) {
-    (function w(n) {
-      if (!n || typeof n !== 'object') return;
-      if (Array.isArray(n)) { n.forEach(w); return; }
-      if (isFn(n) || n.type === 'ClassDeclaration' || n.type === 'ClassExpression') return;   // (not run at load, unless called on the spot: below)
-      let name = null, how = null;
-      const key = (k) => (k?.type === 'Literal' && typeof k.value === 'string' ? k.value : null);
-      if (n.type === 'AssignmentExpression' && n.left.type === 'MemberExpression' && n.left.object.type === 'Identifier' && GLOBAL_OBJ.test(n.left.object.name)) {
-        name = n.left.computed ? key(n.left.property) : n.left.property.name; how = `${n.left.object.name}.${name} =`;
-      }
-      if (n.type === 'CallExpression' && n.callee.type === 'MemberExpression' && !n.callee.computed && n.callee.object.type === 'Identifier' && /^(Object|Reflect)$/.test(n.callee.object.name)
-        && n.callee.property.name === 'defineProperty' && n.arguments[0]?.type === 'Identifier' && GLOBAL_OBJ.test(n.arguments[0].name)) {
-        name = key(n.arguments[1]); how = `${n.callee.object.name}.defineProperty(${n.arguments[0].name}, '${name}')`;
-      }
-      if (name != null && !out.has(name)) out.set(name, { name, kind: 'global', how, node: n, unit: u, line: u.line0 + s.loc.start.line - 1, stmt: s, bridge: u.module && isDefineGlobal(s) && s.expression === n });
-      if (n.type === 'CallExpression' || n.type === 'NewExpression') {
-        const c = n.callee;
-        if (isFn(c)) w(c.body); else if (c.type === 'MemberExpression' && isFn(c.object) && !c.computed && /^(call|apply)$/.test(c.property.name)) w(c.object.body);
-      }
-      for (const k in n) if (k !== 'loc' && n[k] && typeof n[k] === 'object') w(n[k]);
-    })(s);
+//
+// #371, the one narrow exception: window, globalThis or self is not the global object where the code walked binds that name
+// itself to something provably new, so a local `const self = {}; self.X = 1;` declares nothing. Provably new: a const, let or
+// var (or a function or class declaration of that name) whose value is an object, array, function, class, literal or template,
+// in a function, block or module scope, with nothing in that scope ever assigning to the name again; or a parameter of a
+// function called on the spot whose argument there is one of those. Anything else still counts as the global object: a binding
+// to another name (const self = globalThis), to this, to a call or a new, a parameter of a named function, a missing argument,
+// a destructured, catch or loop binding, any reassignment, and a classic script's own top-level binding of the name (that is a
+// global binding every classic script shares, so it stays counted).
+const GLOBAL_OBJ = /^(window|globalThis|self)$/;
+const freshValue = (e) => !!e && ['ObjectExpression', 'ArrayExpression', 'FunctionExpression', 'ArrowFunctionExpression', 'ClassExpression', 'TemplateLiteral'].includes(e.type)
+  || (e?.type === 'Literal');
+// names among window, globalThis and self that some assignment, update or for-in/of in node (at any depth) writes
+function reassigned(node, out = new Set()) {
+  if (!node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) { for (const n of node) reassigned(n, out); return out; }
+  const t = node.type === 'AssignmentExpression' ? node.left : node.type === 'UpdateExpression' ? node.argument : (node.type === 'ForInStatement' || node.type === 'ForOfStatement') && node.left.type !== 'VariableDeclaration' ? node.left : null;
+  if (t) for (const n of t.type === 'Identifier' ? [t.name] : bound(t)) if (GLOBAL_OBJ.test(n)) out.add(n);
+  for (const k in node) if (k !== 'loc' && node[k] && typeof node[k] === 'object') reassigned(node[k], out);
+  return out;
+}
+// a scope's bindings of window, globalThis and self: Map name -> fresh (true: provably a new value; false: anything else).
+// decls: [name, fresh] pairs; owner: the node whose code could reassign them.
+function shadowScope(decls, owner) {
+  const m = new Map(), re = reassigned(owner);
+  for (const [n, fresh] of decls) if (GLOBAL_OBJ.test(n)) m.set(n, (m.has(n) ? m.get(n) : true) && fresh && !re.has(n));
+  return m;
+}
+const declPairs = (d) => (d.id.type === 'Identifier' ? [[d.id.name, freshValue(d.init)]] : bound(d.id).map((n) => [n, false]));
+// var declarations in a function body, not crossing into nested functions, as [name, fresh] pairs
+function varPairs(node, out = []) {
+  if (!node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) { for (const n of node) varPairs(n, out); return out; }
+  if (isFn(node) || node.type === 'ClassExpression' || node.type === 'ClassDeclaration') return out;
+  if (node.type === 'VariableDeclaration' && node.kind === 'var') for (const d of node.declarations) out.push(...declPairs(d));
+  for (const k in node) if (k !== 'loc' && node[k] && typeof node[k] === 'object') varPairs(node[k], out);
+  return out;
+}
+// let, const, function and class declared directly in a list of statements, as [name, fresh] pairs
+function lexPairs(stmts) {
+  const out = [];
+  for (const s of stmts) {
+    if (s.type === 'VariableDeclaration' && s.kind !== 'var') for (const d of s.declarations) out.push(...declPairs(d));
+    else if ((s.type === 'FunctionDeclaration' || s.type === 'ClassDeclaration') && s.id) out.push([s.id.name, true]);
   }
   return out;
 }
+// a function's scope; args: the arguments it is called with on the spot (null: a named function, whose parameters never count)
+function fnShadow(fn, args) {
+  const pairs = [];
+  fn.params.forEach((p, i) => { if (p.type === 'Identifier') pairs.push([p.name, !!args && i < args.length && args[i].type !== 'SpreadElement' && !args.slice(0, i).some((a) => a.type === 'SpreadElement') && freshValue(args[i])]); else bound(p).forEach((n) => pairs.push([n, false])); });
+  if (fn.type === 'FunctionExpression' && fn.id) pairs.push([fn.id.name, true]);
+  if (fn.body.type === 'BlockStatement') pairs.push(...varPairs(fn.body.body), ...lexPairs(fn.body.body));
+  return shadowScope(pairs, fn);
+}
+// is this identifier the global object here: window, globalThis or self, with no scope walked binding it to a fresh value
+// (the innermost binding decides; a binding that isn't provably fresh still counts as the global object)
+const isGlobalObj = (id, scopes) => {
+  if (id?.type !== 'Identifier' || !GLOBAL_OBJ.test(id.name)) return false;
+  for (let i = scopes.length - 1; i >= 0; i--) if (scopes[i].has(id.name)) return !scopes[i].get(id.name);
+  return true;
+};
+function globalsOf(u) {
+  const out = new Map();
+  const key = (k) => (k?.type === 'Literal' && typeof k.value === 'string' ? k.value : null);
+  // the module's own top level is a scope of its own; a classic script's is the shared global one, never counted (above)
+  const topOf = (unit) => (unit.module ? [shadowScope(unit.ast.body.flatMap((s) => (s.type === 'VariableDeclaration' ? s.declarations.flatMap(declPairs) : (s.type === 'FunctionDeclaration' || s.type === 'ClassDeclaration') && s.id ? [[s.id.name, true]] : s.type === 'ImportDeclaration' ? s.specifiers.map((sp) => [sp.local.name, false]) : [])), unit.ast)] : []);
+  // the global sets in node, run at load (into functions only where they are called on the spot), with the scopes around it
+  const sets = (node, scopes, s, via) => (function w(n, sc) {
+    if (!n || typeof n !== 'object') return;
+    if (Array.isArray(n)) { for (const x of n) w(x, sc); return; }
+    if (isFn(n) || n.type === 'ClassDeclaration' || n.type === 'ClassExpression') return;   // (not run at load, unless called on the spot: below)
+    let name = null, how = null;
+    if (n.type === 'AssignmentExpression' && n.left.type === 'MemberExpression' && isGlobalObj(n.left.object, sc)) {
+      name = n.left.computed ? key(n.left.property) : n.left.property.name; how = `${n.left.object.name}.${name} =`;
+    }
+    if (n.type === 'CallExpression' && n.callee.type === 'MemberExpression' && !n.callee.computed && n.callee.object.type === 'Identifier' && /^(Object|Reflect)$/.test(n.callee.object.name)
+      && n.callee.property.name === 'defineProperty' && isGlobalObj(n.arguments[0], sc)) {
+      name = key(n.arguments[1]); how = `${n.callee.object.name}.defineProperty(${n.arguments[0].name}, '${name}')`;
+    }
+    if (name != null && !out.has(name)) out.set(name, { name, kind: 'global', how: via ? `${how} (in ${via}, called at load)` : how, node: n, unit: u, line: u.line0 + s.loc.start.line - 1, stmt: s, bridge: !via && u.module && isDefineGlobal(s) && s.expression === n });
+    if (n.type === 'CallExpression' || n.type === 'NewExpression') {
+      const c = n.callee;
+      const f = isFn(c) ? c : c.type === 'MemberExpression' && isFn(c.object) && !c.computed && /^(call|apply)$/.test(c.property.name) ? c.object : null;
+      // (f.call(thisArg, ...args) passes args from the second on; f.apply's are an array: no parameter counts there)
+      if (f) { const args = f === c ? n.arguments : c.property.name === 'call' ? n.arguments.slice(1) : null; const fsc = [...sc, fnShadow(f, args)]; w(f.params, fsc); w(f.body, fsc); }
+    }
+    let inner = sc;
+    if (n.type === 'BlockStatement' || n.type === 'StaticBlock') inner = [...sc, shadowScope(lexPairs(n.body), n)];
+    else if (n.type === 'SwitchStatement') { w(n.discriminant, sc); w(n.cases, [...sc, shadowScope(lexPairs(n.cases.flatMap((x) => x.consequent)), n)]); return; }
+    else if ((n.type === 'ForStatement' || n.type === 'ForInStatement' || n.type === 'ForOfStatement') && (n.init || n.left)?.type === 'VariableDeclaration' && (n.init || n.left).kind !== 'var') inner = [...sc, shadowScope((n.init || n.left).declarations.flatMap((d) => bound(d.id).map((x) => [x, false])), n)];
+    else if (n.type === 'CatchClause') inner = [...sc, shadowScope(bound(n.param).map((x) => [x, false]), n)];
+    for (const k in n) if (k !== 'loc' && n[k] && typeof n[k] === 'object') w(n[k], inner);
+  })(node, scopes);
+  // where a name called at load from unit u leads: u's own top-level name, then (from any script) a classic script's
+  const lookup = (name) => (u.decls.has(name) ? u.decls.get(name) : units.find((x) => x.decls && !x.module && x.decls.has(name))?.decls.get(name) ?? null);
+  const fnOf = (d) => (!d ? null : d.kind === 'function' ? d.node : (d.kind === 'const' || d.kind === 'let') && isFn(d.node.init) ? d.node.init : null);
+  const objOf = (d) => (d && (d.kind === 'const' || d.kind === 'let') && d.node.init?.type === 'ObjectExpression' ? d.node.init : null);
+  for (const s of u.ast.body) {
+    sets(s, topOf(u), s, null);
+    // #371: the functions this statement calls at load, and every one they call in turn (as the load check follows them)
+    if (s.type === 'FunctionDeclaration' || s.type === 'ImportDeclaration') continue;
+    const first = newOut();
+    if (s.type === 'ClassDeclaration') walk({ type: 'ClassExpression', id: null, superClass: s.superClass, body: s.body }, [new Set()], {}, first);
+    else walk(s, [new Set()], {}, first);
+    const seen = new Set(), queue = [];
+    const follow = (o) => {
+      for (const n of o.calls) { const d = lookup(n), f = fnOf(d); if (f && !seen.has(f)) { seen.add(f); queue.push([f, null, d.unit, `${n}()`]); } }
+      for (const [obj, prop] of o.mcalls) { const d = lookup(obj), O = objOf(d); if (!O) continue;
+        const p = O.properties.find((q) => q.type === 'Property' && !q.computed && (q.key.name ?? q.key.value) === prop && isFn(q.value)); if (p && !seen.has(p.value)) { seen.add(p.value); queue.push([p.value, obj, d.unit, `${obj}.${prop}()`]); } }
+      for (const n of o.news) { const d = lookup(n); if (d?.kind !== 'class') continue; const ctor = d.node.body.body.find((m) => m.kind === 'constructor');
+        if (ctor && !seen.has(ctor.value)) { seen.add(ctor.value); queue.push([ctor.value, null, d.unit, `new ${n}()`]); } }
+    };
+    follow(first);
+    while (queue.length) {
+      const [fn, self, home, via] = queue.shift(), o = newOut();
+      const fsc = [...topOf(home), fnShadow(fn, null)]; sets(fn.params, fsc, s, via); sets(fn.body, fsc, s, via);
+      const sc = [new Set(), fnScope(fn)]; for (const p of fn.params) walkPattern(p, sc, {}, o); walk(fn.body, sc, { self }, o);
+      follow(o);
+    }
+  }
+  return out;
+}
+// (#371: every unit's names are read first, so a global set inside a function another script declares is seen)
+for (const u of units) if (u.ast) u.globals = globalsOf(u);
 // a classic script's top-level name (let, const, class, function, var); a global a classic script sets (#368); a module's own
 // top-level name; a global a module sets (not a bridge line), which every script sees once the module has run
 const classicDecl = (name) => { for (const u of units) if (u.decls && !u.module && u.decls.has(name)) return u.decls.get(name); return null; };
