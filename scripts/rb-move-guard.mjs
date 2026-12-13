@@ -27,10 +27,12 @@
 //              declares passes only if the module bridges it (below). A global a script sets as it loads (window.X =,
 //              globalThis.X =, self.X =, or Object/Reflect.defineProperty on one of them, with a literal name) declares X too
 //              (#368), and so does one set inside a function a top-level statement calls at load, followed down its calls the
-//              way the needs are (#371). A window, globalThis or self that the code binds itself to a provably new value (a
-//              local const self = {}) is not the global object, and only then: never with a with or an eval in reach, and
-//              never for a parameter, which always counts as the global object, as before #371 (Daniel's option J; see
-//              globalsOf). No global name is declared in two scripts: classic scripts' top-level names and those globals (a
+//              way the needs are (#371; never through a setter an assignment runs or a callback another function calls,
+//              such as forEach's, which stay out of scope, #378). A function's parameter list (its default values) is read
+//              without its body's names in scope, as it runs (#378). A window, globalThis or self that the code binds itself
+//              to a provably new value (a local const self = {}) is not the global object, and only then: never with a with
+//              or an eval in reach, and never for a parameter, which always counts as the global object, as before #371
+//              (Daniel's option J; see globalsOf). No global name is declared in two scripts: classic scripts' top-level names and those globals (a
 //              second const, let or class throws and its whole script fails; a second var, function or window.X quietly
 //              replaces the first), which the move check can't see once a split file is edited for real under a re-cut
 //              origin. A global a
@@ -146,13 +148,21 @@ function fnScope(fn) {
   if (fn.body.type === 'BlockStatement') { varsIn(fn.body.body).forEach((n) => s.add(n)); lexIn(fn.body.body).forEach((n) => s.add(n)); }
   return s;
 }
+// #378: the scope a function's parameter list runs in: its parameters and (a function expression) its own name, not its body's
+// names. A default value or a destructured key's expression can't see the body's var, let, const, function or class (with an
+// expression in the list, the body's names live in a scope of their own), so a free name there stays free.
+function paramScope(fn) {
+  const s = new Set(); for (const p of fn.params) bound(p).forEach((n) => s.add(n));
+  if (fn.type === 'FunctionExpression' && fn.id) s.add(fn.id.name);
+  return s;
+}
 // walk(node, scopes, opts, out): opts.deep: go into every nested function (else only into ones called on the spot); opts.self:
 // the top-level object `this` is inside a method being followed. out: { refs: Set, calls: Set, mcalls: [[obj, prop]], news: Set }
 function walk(node, scopes, opts, out) {
   if (!node || typeof node !== 'object') return;
   if (Array.isArray(node)) { for (const n of node) walk(n, scopes, opts, out); return; }
   const free = (name) => !scopes.some((s) => s.has(name));
-  const fnBody = (fn, self = opts.self) => { const sc = [...scopes, fnScope(fn)]; for (const p of fn.params) walkPattern(p, sc, opts, out); walk(fn.body, sc, { ...opts, self: fn.type === 'ArrowFunctionExpression' ? opts.self : self }, out); };
+  const fnBody = (fn, self = opts.self) => { const sc = [...scopes, fnScope(fn)], psc = [...scopes, paramScope(fn)]; for (const p of fn.params) walkPattern(p, psc, opts, out); walk(fn.body, sc, { ...opts, self: fn.type === 'ArrowFunctionExpression' ? opts.self : self }, out); };
   switch (node.type) {
     case 'Identifier': if (free(node.name)) out.refs.add(node.name); return;
     case 'MemberExpression': walk(node.object, scopes, opts, out); if (node.computed) walk(node.property, scopes, opts, out); return;
@@ -219,7 +229,12 @@ for (const [i, u] of units.entries()) {
 // at load, the way the load check follows them. Such a global is the calling script's, set at the calling statement's line.
 // (Object.assign(window, ...), names built at run time, an alias of the global object (const w = window; w.X = 1) and calls
 // through anything else, such as a callback, an alias or a function declared inside another (a local f() called in an IIFE),
-// are not seen; nothing in the game does any of them.) Each: { name, kind: 'global', how, node, unit, line, stmt, bridge }, where
+// are not seen; nothing in the game does any of them. #378 keeps two of these out of scope by name, each pinned as a known
+// miss in scripts/rb-move-guard-selftest.json: a setter run by an assignment (const o = { set p(v) { window.X = 1; } };
+// o.p = 0;) and a callback another function runs at load ([0].forEach(() => { window.X = 1; })). Following callbacks in
+// general would also follow an addEventListener('load', ...) handler, which #370 keeps allowed.)
+// #378: a function's parameters are read in their own scope (paramShadow, paramScope): a default value can't see the body's
+// var, let, const, function or class, so (function (a = self.X = 1) { var self = {}; })() sets the global X. Each: { name, kind: 'global', how, node, unit, line, stmt, bridge }, where
 // bridge marks a module's Object.defineProperty(globalThis, ...) line at its top level (the bridge check reads those; a
 // Reflect line is never a bridge, so it counts as a global the module sets).
 //
@@ -283,6 +298,13 @@ function fnShadow(fn) {
   if (fn.body.type === 'BlockStatement') pairs.push(...varPairs(fn.body.body), ...lexPairs(fn.body.body));
   return shadowScope(pairs, fn);
 }
+// #378: the scope its parameter list runs in (see paramScope): the parameters, never fresh, and a function expression's own name,
+// not the body's bindings. A parameter that shares the function's name is a parameter, so not fresh.
+function paramShadow(fn) {
+  const pairs = fn.params.flatMap((p) => bound(p)).map((n) => [n, false]);
+  if (fn.type === 'FunctionExpression' && fn.id) pairs.push([fn.id.name, true]);
+  return shadowScope(pairs, fn);
+}
 // is this identifier the global object here: window, globalThis or self, with no scope walked binding it to a fresh value
 // (the innermost binding decides; a binding that isn't provably fresh still counts as the global object)
 const isGlobalObj = (id, scopes) => {
@@ -312,7 +334,7 @@ function globalsOf(u) {
     if (n.type === 'CallExpression' || n.type === 'NewExpression') {
       const c = n.callee;
       const f = isFn(c) ? c : c.type === 'MemberExpression' && isFn(c.object) && !c.computed && /^(call|apply)$/.test(c.property.name) ? c.object : null;
-      if (f) { const fsc = [...sc, fnShadow(f)]; w(f.params, fsc); w(f.body, fsc); }
+      if (f) { w(f.params, [...sc, paramShadow(f)]); w(f.body, [...sc, fnShadow(f)]); }
     }
     let inner = sc;
     if (n.type === 'BlockStatement' || n.type === 'StaticBlock') inner = [...sc, shadowScope(lexPairs(n.body), n)];
@@ -345,8 +367,8 @@ function globalsOf(u) {
     follow(first);
     while (queue.length) {
       const [fn, self, home, via] = queue.shift(), o = newOut();
-      const fsc = [...topOf(home), fnShadow(fn)]; sets(fn.params, fsc, s, via); sets(fn.body, fsc, s, via);
-      const sc = [new Set(), fnScope(fn)]; for (const p of fn.params) walkPattern(p, sc, {}, o); walk(fn.body, sc, { self }, o);
+      sets(fn.params, [...topOf(home), paramShadow(fn)], s, via); sets(fn.body, [...topOf(home), fnShadow(fn)], s, via);
+      for (const p of fn.params) walkPattern(p, [new Set(), paramScope(fn)], {}, o); walk(fn.body, [new Set(), fnScope(fn)], { self }, o);
       follow(o);
     }
   }
@@ -421,7 +443,7 @@ function loadNeeds(u, s) {
   const needs = new Set(out.refs);
   while (queue.length) {
     const [fn, self] = queue.shift(), o = newOut();
-    const sc = [new Set(), fnScope(fn)]; for (const p of fn.params) walkPattern(p, sc, {}, o); walk(fn.body, sc, { self }, o);
+    for (const p of fn.params) walkPattern(p, [new Set(), paramScope(fn)], {}, o); walk(fn.body, [new Set(), fnScope(fn)], { self }, o);
     o.refs.forEach((n) => needs.add(n)); follow(o);
   }
   return [...needs].filter((n) => gameNames.has(n) || moduleDecl(n) || classicDecl(n) || classicGlobal(n) || moduleGlobal(n)).sort();
