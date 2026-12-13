@@ -2,6 +2,6 @@
   "test": "./scripts/check-html.sh",
   "merge": "merge",
   "merger": "builder",
-  "protected": ["docs/robot-battle/"],
+  "protected": ["docs/robot-battle/", "robot-battle/saves.js"],
   "autocompact": "200k"
 }
