@@ -28,13 +28,17 @@
 //              globalThis.X =, self.X =, or Object/Reflect.defineProperty on one of them, with a literal name) declares X too
 //              (#368). No global name is declared in two scripts: classic scripts' top-level names and those globals (a second
 //              const, let or class throws and its whole script fails; a second var, function or window.X quietly replaces the
-//              first), which the move check can't see once a split file is edited for real under a re-cut origin.
+//              first), which the move check can't see once a split file is edited for real under a re-cut origin. A global a
+//              classic script sets never stands in for a name a module declares: such a use still fails (the classic script's X
+//              would be window.X, not the module's X), and the module's name counts against the classic global as a second
+//              declaration of it.
 //   bridge   - #342's temporary bridge (Daniel's option 2): while the game is part module, part classic split files, the module
 //              publishes each module name a split file still uses on globalThis, one line each, right after its imports:
 //              Object.defineProperty(globalThis, 'X', { get: () => X, configurable: true }); (a getter, so it's always X's current
 //              value; configurable, so the later slice that moves X's declaration into a classic file can declare it). The
-//              manifest's bridged list names them. Every Object or Reflect.defineProperty on globalThis in a module is such a line, for a name that
-//              module declares; the module publishes exactly the bridged list; no classic script declares a bridged name or
+//              manifest's bridged list names them. Every Object.defineProperty on globalThis in a module is such a line, for a
+//              name that module declares, and a module's Reflect.defineProperty on globalThis is never one (it fails quietly
+//              where Object.defineProperty throws), so it fails as an odd line; the module publishes exactly the bridged list; no classic script declares a bridged name or
 //              assigns to one (a getter can't be set); and every bridged name is used by a split file, so the list only shrinks
 //              and is empty by slice 10. A classic script still can't use a bridged name at load (load, above): the module, and
 //              so the bridge, runs after it.
@@ -207,7 +211,8 @@ for (const [i, u] of units.entries()) {
 // globalThis.X = or self.X = (also inside an if, a block or a function called on the spot), and Object.defineProperty or
 // Reflect.defineProperty on window, globalThis or self with a literal name. (Object.assign(window, ...) and names built at
 // run time are not seen; nothing in the game does either.) Each: { name, kind: 'global', node, unit, line, stmt, bridge }, where
-// bridge marks a module's Object.defineProperty(globalThis, ...) line at its top level (the bridge check reads those).
+// bridge marks a module's Object.defineProperty(globalThis, ...) line at its top level (the bridge check reads those; a
+// Reflect line is never a bridge, so it counts as a global the module sets).
 function globalsOf(u) {
   const out = new Map(), GLOBAL_OBJ = /^(window|globalThis|self)$/;
   for (const s of u.ast.body) {
@@ -234,15 +239,18 @@ function globalsOf(u) {
   }
   return out;
 }
-// a classic script's name (let, const, class, function, var, or a global it sets, #368); a module's own top-level name; a
-// global a module sets (not a bridge line), which every script sees once the module has run
-const classicDecl = (name) => { for (const u of units) if (u.decls && !u.module && u.decls.has(name)) return u.decls.get(name);
-  for (const u of units) if (u.globals && !u.module && u.globals.has(name)) return u.globals.get(name); return null; };
+// a classic script's top-level name (let, const, class, function, var); a global a classic script sets (#368); a module's own
+// top-level name; a global a module sets (not a bridge line), which every script sees once the module has run
+const classicDecl = (name) => { for (const u of units) if (u.decls && !u.module && u.decls.has(name)) return u.decls.get(name); return null; };
+const classicGlobal = (name) => { for (const u of units) if (u.globals && !u.module && u.globals.has(name)) return u.globals.get(name); return null; };
 const moduleDecl = (name) => { for (const u of units) if (u.decls && u.module && u.decls.has(name)) return u.decls.get(name); return null; };
 const moduleGlobal = (name) => { for (const u of units) if (u.globals && u.module && u.globals.get(name) && !u.globals.get(name).bridge) return u.globals.get(name); return null; };
-// where a name used in unit u resolves: its own module's names, then the shared global scope of classic scripts, then a
-// global a module sets
-const resolve = (u, name) => (u.module && u.decls?.has(name) ? u.decls.get(name) : classicDecl(name) ?? moduleGlobal(name));
+// where a name used in unit u resolves: its own module's names, then the shared global scope of classic scripts. #368: only
+// where that finds nothing, and no module declares the name, a global a classic script or a module sets. So a global never
+// stands in for a module's name (a use of it from a classic script still fails), and every name resolved before still
+// resolves to the same declaration.
+const resolve = (u, name) => (u.module && u.decls?.has(name) ? u.decls.get(name) : classicDecl(name))
+  ?? (moduleDecl(name) ? null : classicGlobal(name) ?? moduleGlobal(name));
 // #342 bridge: the module lines that publish a name on globalThis (any Object.defineProperty(globalThis, ...) at a module's
 // top level), each with whether it has the one allowed shape: ('X', { get: () => X, configurable: true }), nothing else
 const bridges = [];
@@ -250,18 +258,22 @@ for (const u of units) {
   if (!u.ast || !u.module) continue;
   const body = u.ast.body, firstRun = body.findIndex((s) => s.type !== 'ImportDeclaration' && !isDefineGlobal(s));
   for (const [k, s] of body.entries()) {
-    if (!isDefineGlobal(s)) continue;
+    if (!isDefineGlobal(s, true)) continue;
     const [, key, desc] = s.expression.arguments, name = key?.type === 'Literal' && typeof key.value === 'string' ? key.value : null;
     const props = desc?.type === 'ObjectExpression' ? desc.properties : [], prop = (n) => props.find((p) => p.type === 'Property' && !p.computed && p.kind === 'init' && (p.key.name ?? p.key.value) === n);
     const get = prop('get')?.value, conf = prop('configurable')?.value;
-    const shape = name != null && s.expression.arguments.length === 3 && props.length === 2 && get?.type === 'ArrowFunctionExpression' && get.params.length === 0
+    const reflect = s.expression.callee.object.name !== 'Object';
+    const shape = !reflect && name != null && s.expression.arguments.length === 3 && props.length === 2 && get?.type === 'ArrowFunctionExpression' && get.params.length === 0
       && get.body.type === 'Identifier' && get.body.name === name && conf?.type === 'Literal' && conf.value === true;
-    bridges.push({ unit: u, name, shape, early: firstRun < 0 || k < firstRun, line: u.line0 + s.loc.start.line - 1 });
+    bridges.push({ unit: u, name, shape, reflect, early: firstRun < 0 || k < firstRun, line: u.line0 + s.loc.start.line - 1 });
   }
 }
-function isDefineGlobal(s) {
+// Object.defineProperty(globalThis|window|self, ...) as a statement; with orReflect, Reflect.defineProperty too (#368: the bridge
+// check walks those so a Reflect line fails as odd; it is never a bridge line, and, as on main, it ends the run of bridge
+// lines after the imports, so every bridge line after it is late)
+function isDefineGlobal(s, orReflect = false) {
   const c = s.type === 'ExpressionStatement' && s.expression.type === 'CallExpression' ? s.expression : null, f = c?.callee;
-  return !!c && f.type === 'MemberExpression' && !f.computed && f.object.type === 'Identifier' && /^(Object|Reflect)$/.test(f.object.name) && f.property.name === 'defineProperty'
+  return !!c && f.type === 'MemberExpression' && !f.computed && f.object.type === 'Identifier' && (f.object.name === 'Object' || (orReflect && f.object.name === 'Reflect')) && f.property.name === 'defineProperty'
     && c.arguments[0]?.type === 'Identifier' && /^(globalThis|window|self)$/.test(c.arguments[0].name);
 }
 const bridgedList = Array.isArray(M.bridged) ? M.bridged : [];
@@ -297,7 +309,7 @@ function loadNeeds(u, s) {
     const sc = [new Set(), fnScope(fn)]; for (const p of fn.params) walkPattern(p, sc, {}, o); walk(fn.body, sc, { self }, o);
     o.refs.forEach((n) => needs.add(n)); follow(o);
   }
-  return [...needs].filter((n) => gameNames.has(n) || moduleDecl(n) || classicDecl(n) || moduleGlobal(n)).sort();
+  return [...needs].filter((n) => gameNames.has(n) || moduleDecl(n) || classicDecl(n) || classicGlobal(n) || moduleGlobal(n)).sort();
 }
 
 // ---- manifest
@@ -459,8 +471,10 @@ function loadNeeds(u, s) {
     for (const d of u.globals.values()) if (!d.bridge && !mine.has(d.name)) mine.set(d.name, d);
     for (const d of mine.values()) { if (!owners.has(d.name)) owners.set(d.name, []); owners.get(d.name).push(d); }
   }
+  // a module's own top-level name and a global a classic script sets under it are two values under one name (#368)
+  for (const u of units) if (u.ast && u.module) for (const d of u.decls.values()) if (d.kind !== 'import' && owners.get(d.name)?.some((o) => o.kind === 'global' && !o.unit.module)) owners.get(d.name).push(d);
   const twice = [...owners.values()].filter((ds) => ds.length > 1).map((ds) => `${ds[0].name}: ${ds.map((d) => `${d.unit.label}:${d.line} (${d.kind === 'global' ? d.how : d.kind})`).join(', ')}`);
-  ok(`no global name is declared in two scripts (${owners.size} global names: each classic script's top-level names and every window.X or defineProperty global, ${units.filter((u) => u.ast && !u.module).length} classic scripts)`, twice.length === 0, twice.slice(0, 20));
+  ok(`no global name is declared in two scripts (${owners.size} global names: each classic script's top-level names and every window.X or defineProperty global, and a module's names against the classic ones, ${units.filter((u) => u.ast && !u.module).length} classic scripts)`, twice.length === 0, twice.slice(0, 20));
   ok(`no classic script uses a name only a module declares, unless the module bridges it (${units.filter((u) => !u.module).length} classic, ${units.filter((u) => u.module).length} module, ${published.size} bridged)`, cross.length === 0, cross.slice(0, 40));
   if (list && !json) { console.log('load-time statements (unit:line kind: what each needs at load)'); for (const r of rows) console.log(`  ${r.unit}:${r.line} ${r.kind.slice(0, 60)}: ${r.needs.join(' ')}`); }
   results.at(-1).rows = rows.length;
@@ -472,16 +486,16 @@ function loadNeeds(u, s) {
   const B = M.bridged;
   ok(`the manifest's bridged is a list of names, each once (${Array.isArray(B) ? B.length : 'none'})`, B === undefined || (Array.isArray(B) && B.every((n) => typeof n === 'string' && /^[A-Za-z_$][\w$]*$/.test(n)) && new Set(B).size === B.length), B);
   const odd = bridges.filter((b) => !b.shape).map((b) => `${b.unit.label}:${b.line}: ${b.name ?? '(no name)'}`);
-  ok(`every Object or Reflect.defineProperty on globalThis in a module is a bridge line: ('X', { get: () => X, configurable: true }) and nothing else (${bridges.length} lines)`, odd.length === 0, odd);
+  ok(`every Object.defineProperty on globalThis in a module is a bridge line: ('X', { get: () => X, configurable: true }) and nothing else, and none is a Reflect.defineProperty (${bridges.length} lines)`, odd.length === 0, odd);
   const late = bridges.filter((b) => !b.early).map((b) => `${b.unit.label}:${b.line}: ${b.name}`);
   ok('the bridge lines come right after the module\'s imports, before any statement that runs at load', late.length === 0, late);
   const undeclared = bridges.filter((b) => b.name != null && !b.unit.decls.has(b.name)).map((b) => `${b.unit.label}:${b.line}: ${b.name}`);
   ok('each bridged name is one the module declares at its top level', undeclared.length === 0, undeclared);
-  const pub = bridges.filter((b) => b.name != null).map((b) => b.name), twice = pub.filter((n, i) => pub.indexOf(n) !== i);
+  const pub = bridges.filter((b) => b.name != null && !b.reflect).map((b) => b.name), twice = pub.filter((n, i) => pub.indexOf(n) !== i);
   const unlisted = pub.filter((n) => !bridgedList.includes(n)), unpublished = bridgedList.filter((n) => !pub.includes(n));
   ok(`the module publishes exactly the manifest's bridged list, each name once (${pub.length} published, ${bridgedList.length} listed)`, unlisted.length === 0 && unpublished.length === 0 && twice.length === 0, { unlisted, unpublished, twice });
   const classic = units.filter((u) => u.ast && !u.module), split = classic.filter((u) => u.src && /^robot-battle\//.test(u.label));
-  const declared = bridgedList.filter((n) => classicDecl(n)).map((n) => `${n} (${classicDecl(n).unit.label})`);
+  const declared = bridgedList.filter((n) => classicDecl(n) ?? classicGlobal(n)).map((n) => `${n} (${(classicDecl(n) ?? classicGlobal(n)).unit.label})`);
   ok('no classic script declares a bridged name (once one does, it has left the module and its bridge line goes)', declared.length === 0, declared);
   const used = new Set(), sets = [];
   for (const u of split) {
