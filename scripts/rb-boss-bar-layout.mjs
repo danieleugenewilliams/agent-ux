@@ -14,10 +14,14 @@
 //   waves  - a real start on each boss's wave: ?wave=5 (the Knight), ?wave=10 (the Centipede), ?wave=15 (Razor)
 //   world  - the endless world, one player: each boss in turn 30 m off (in its bar's reach)
 //   two    - two players (#167): two pages in one room, each with its own squad and a boss 30 m off; checked on both screens
+//   calm   - #373: no boss up (the endless world, one player, every boss taken away): no bar shows, and each chip is on screen
+//            and clear of the other HUD boxes, the reticle among them, with the ★ box on and then off
+// #373: the page sets no viewport-fit=cover, so the safe-area insets are 0 on a real phone and the touch row under 600 wide
+// is never narrowed by a notch: checked first, as a static check (turning it on means checking that row with emulated insets)
 //
 // Usage:
 //   node scripts/rb-boss-bar-layout.mjs [path.html] [--only waves,world,two] [--shots DIR] [--json]
-// Sizes: 360x740, 740x360, 390x844, 844x390, 568x320, 533x320, 540x360, 540x400, 580x420, 480x320 (touch only), 768x1024,
+// Sizes: 360x740, 740x360, 390x844, 844x390, 568x320, 533x320, 540x360, 540x400, 580x420, 480x320, 768x1024,
 // 1024x768, 800x1280, 1280x800 (or SIZES=WxH,WxH; WxHt for touch only). The world's last boss is judged again with the ★ box off.
 // Chrome: CHROME=/path, else Playwright's chrome-headless-shell, else Google Chrome / Chromium. Node 22+.
 // Exit 0 only if every check passes with no page errors; 1 on a failed check; 2 if a run could not finish.
@@ -28,9 +32,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// (a size ending in t is judged with touch only: 480x320 with the keys is a window no phone has, where the boss bar already
-// crossed the reticle before #365 and the chips, now shown, land on the weapons row: a follow-up)
-const SIZES = (process.env.SIZES || '360x740,740x360,390x844,844x390,568x320,533x320,540x360,540x400,580x420,480x320t,768x1024,1024x768,800x1280,1280x800').split(',')
+// (a size ending in t is judged with touch only. #373: 480x320 is judged with the keys too: a laptop window
+// under 500 wide on its side, where the boss bar once crossed the reticle and the chips landed on the compass and weapons;
+// there the reticle, the wave chip, the compass, the speed bars and the weapon slots are judged against each other as well)
+const SIZES = (process.env.SIZES || '360x740,740x360,390x844,844x390,568x320,533x320,540x360,540x400,580x420,480x320,768x1024,1024x768,800x1280,1280x800').split(',')
   .map((s) => [...s.replace(/t$/, '').split('x').map(Number), s.endsWith('t')]);
 const BOSSES = [['knight', 5], ['centipede', 10], ['razor', 15]];
 const args = process.argv.slice(2);
@@ -253,6 +258,11 @@ const H = String.raw`
     if (!b) { const s = R.spawn(type, p.x + 21, p.z + 21); b = G.robots.find((q) => q.id === s.id); }
     b.pos.set(p.x + 21, b.pos.y, p.z + 21); hold(); R.step(1); hold(); R.step(1); return { type: b.type };
   };
+  // #373: no boss near: every boss of this page's taken away, as the world takes a robot away
+  const noBoss = () => {
+    for (const q of [...G.robots]) if (!q.net && BOSS.includes(q.type) && q.state !== 'ally') { R.two.unlist(q); if (G.robots.includes(q)) R.two.away(q); }
+    hold(); R.step(1); hold(); R.step(1); return { left: G.robots.filter((q) => BOSS.includes(q.type) && q.state !== 'ally').length };
+  };
   const measure = () => {
     hold(); R.step(1); R.render();
     const vis = (e) => { if (!e || !e.getClientRects().length) return false; const s = getComputedStyle(e); if (s.display === 'none' || s.visibility === 'hidden' || +s.opacity === 0) return false; const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1; };
@@ -265,9 +275,12 @@ const H = String.raw`
     const others = [...document.querySelectorAll('#hud .health, #hud .wave.on, #hud .weapons .wpn, #hud .speed, #hud .compass, #hud .mastery, #hud .counts > *, #hud .reticle, .tp-root .tp-ring, .tp-root .tp-btn, .tp-root .tp-stick, #battleTag')]
       .filter((e) => vis(e) && !bb.contains(e)).map((e) => ({ n: (e.id || e.className).slice(0, 24), b: box(e) }));
     const name = (o) => o.n + JSON.stringify(o.b);
+    // #373: the reticle, the wave chip, the compass, the speed bars and each weapon slot, against each other
+    const fixed = [...document.querySelectorAll('#hud .reticle, #hud .wave.on, #hud .compass, #hud .speed, #hud .weapons .wpn')].filter(vis).map((e) => ({ n: (e.id || e.className).slice(0, 24), b: box(e) }));
+    const clash = []; for (let i = 0; i < fixed.length; i++) for (let j = i + 1; j < fixed.length; j++) if (ov(fixed[i].b, fixed[j].b) > 0) clash.push(name(fixed[i]) + ' x ' + name(fixed[j]));
     const mates = [...document.querySelectorAll('#squad .mate')].map((m) => { const u = uni(m), mb = box(m), hp = m.querySelector('.mhp');
       return { shown: vis(m), hp: vis(hp), hpBox: hp && box(hp), box: u, inV: inV(u) && (!hp || inV(box(hp))), overBar: ov(u, B) + (hp ? ov(box(hp), B) : 0), hits: others.filter((o) => ov(o.b, mb) > 0).map(name) }; });
-    return { up: R.state().boss.up?.type ?? null, bar: vis(bb), B, inV: inV(B), hits: others.filter((o) => ov(o.b, Bp) > 0).map(name), squad: G.squad.length, mates, tp: document.documentElement.classList.contains('tp-mode') };
+    return { clash, up: R.state().boss.up?.type ?? null, bar: vis(bb), B, inV: inV(B), hits: others.filter((o) => ov(o.b, Bp) > 0).map(name), squad: G.squad.length, mates, tp: document.documentElement.classList.contains('tp-mode') };
   };
 `;
 
@@ -279,13 +292,21 @@ function judge(ok, label, m, want) {
   ok(`${label}: no squadmate's chip or energy bar overlaps the boss bar`, m.mates.length === 3 && m.mates.every((q) => q.shown && q.overBar === 0), { B: m.B, mates: m.mates.map((q) => ({ box: q.box, hp: q.hpBox, over: q.overBar })) });
   ok(`${label}: the squad chips clear the other HUD boxes`, m.mates.every((q) => !q.hits.length), m.mates.map((q) => ({ box: q.box, hits: q.hits })));
 }
-// every size, keys and touch, on these pages (each one's measure judged)
+// #373: with no boss up: no bar; every chip and energy bar shown, on screen and clear of the other HUD boxes (the reticle too)
+function judgeCalm(ok, label, m) {
+  ok(`${label}: no boss is up and no boss bar shows`, m.up === null && !m.bar, { up: m.up, bar: m.bar });
+  ok(`${label}: all ${m.squad} squadmates' chips and energy bars show, on screen`, m.squad === 3 && m.mates.length === 3 && m.mates.every((q) => q.shown && q.hp && q.inV), { squad: m.squad, mates: m.mates.map((q) => ({ shown: q.shown, hp: q.hp, inV: q.inV, box: q.box })) });
+  ok(`${label}: the squad chips clear the other HUD boxes`, m.mates.every((q) => !q.hits.length), m.mates.map((q) => ({ box: q.box, hits: q.hits })));
+}
+// every size, keys and touch, on these pages (each one's measure judged; want null: no boss up)
 async function sizes(ok, pages, want, tag) {
   for (const [w, h, touchOnly] of SIZES) for (const touch of touchOnly ? [true] : [false, true]) {
     for (const [, C] of pages) await C.size(w, h, touch);
     for (const [who, C] of pages) {
       const m = await C.js('return measure();'), label = `${tag}${who ? ' ' + who : ''} ${w}x${h} ${touch ? 'touch' : 'keys'}`;
-      judge(ok, label, m, want);
+      if (want === null) judgeCalm(ok, label, m); else judge(ok, label, m, want);
+      // #373: a keys window under 500 wide: the reticle, wave chip, compass, speed bars and weapon slots clear each other too
+      if (!touch && w < 500) ok(`${label}: the reticle, wave chip, compass, speed bars and weapon slots clear each other`, !m.clash.length, m.clash);
       if (shots) await C.shot(`${tag.replace(/ /g, "-")}${who ? '-' + who : ''}-${w}x${h}-${touch ? 't' : 'k'}`);
     }
   }
@@ -322,6 +343,22 @@ const RUNS = {
       ok('world: no page errors', !C.errs.length, C.errs.slice(0, 4));
     } finally { await kill(S); }
   },
+  // #373: the endless world, one player, no boss up: the chips with the ★ box on, then off
+  async calm(ok) {
+    const S = launch(); try {
+      const C = await connect(S); await C.open(1280, 800, false);
+      const r = await C.js(`R.player('tester'); R.world(true); R.start(0); R.manual(true); R.step(2); R.worldGo(60, 60);
+        for (const q of [...G.robots]) if (q.state !== 'ally') R.two.unlist(q), G.robots.includes(q) && R.two.away(q); hold(); return { world: !!G.world, ...squad() };`);
+      ok('calm: in the world, three squadmates fixed', r.world && r.squad === 3 && r.done.every(Boolean), r);
+      const nb = await C.js('return noBoss();'); ok('calm: no boss left near', nb.left === 0, nb);
+      ok('calm: the ★ box is on', await C.js(`return document.getElementById('masteryB').classList.contains('on');`));
+      await sizes(ok, [['', C]], null, 'calm');
+      const off = await C.js(`const m = document.getElementById('masteryB'); m.classList.remove('on'); R.step(1); R.render(); return !m.classList.contains('on');`);
+      ok('calm: the ★ box is off', off);
+      await sizes(ok, [['', C]], null, 'calm star off');
+      ok('calm: no page errors', !C.errs.length, C.errs.slice(0, 4));
+    } finally { await kill(S); }
+  },
   // two players in one room, each with a squad and a boss near: both screens
   async two(ok) {
     const S1 = launch(), S2 = launch(); try {
@@ -355,6 +392,11 @@ const RUNS = {
 
 async function main() {
   const all = [], unfinished = [], names = Object.keys(RUNS).filter((n) => !only || only.includes(n));
+  // #373: viewport-fit=cover stays off (so env(safe-area-inset-*) is 0 on a real phone: the narrow touch row is never notched)
+  { const vp = /<meta\s+name=["']viewport["']\s+content=["']([^"']*)["']/i.exec(fs.readFileSync(target, 'utf8'));
+    const pass = !!vp && !/viewport-fit\s*=\s*cover/i.test(vp[1]);
+    all.push({ name: 'page: the viewport sets no viewport-fit=cover (safe-area insets stay 0)', pass, got: vp?.[1] ?? null });
+    if (!json) console.log(`page: viewport-fit=cover ${pass ? 'off: pass' : 'on, or no viewport meta: FAIL (turning it on needs the touch row checked with emulated notch insets)'}`); }
   for (const n of names) {
     const t0 = Date.now(), res = []; const ok = (name, pass, got) => { res.push({ name: n + ': ' + name, pass: !!pass, got: pass && !json ? undefined : got }); return !!pass; };
     try { await RUNS[n](ok); } catch (e) { unfinished.push(n + ': ' + (e?.stack || e)); if (!json) console.log(`${n}: did not finish: ${e?.message || e}`); }
