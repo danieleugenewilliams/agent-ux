@@ -452,7 +452,8 @@
   @media (max-height: 460px) and (min-width: 500px) and (max-width: 599px) { html:not(.tp-mode) #hud .bossbar { flex: 0 1 auto; width: calc(100vw - 392px); } }
   /* #365, keys and mouse, a phone either way up: while the bar is up the chips go small (the robot and its energy bar, as on
      touch; the name is over its head in the meadow). Upright they keep one row under 🔩 🔍 🎒, clear of the reticle; on its side
-     the bar has their row, so they sit under the pilot, above the speed bars (in the world, beside its ★ box) */
+     the bar has their row, so they sit under the pilot, above the speed bars (in the world, on the ★ box's row, right of it:
+     beside the pilot they'd reach the reticle on a taller phone) */
   @media (max-width: 760px), (max-height: 460px) and (min-width: 500px) {
     html:not(.tp-mode) #hud .right.boss-on .squad { flex-wrap: nowrap; gap: 6px; }
     html:not(.tp-mode) #hud .right.boss-on .mate { font-size: 0; gap: 0; padding: 4px 9px 10px; }
@@ -460,7 +461,7 @@
     html:not(.tp-mode) #hud .right.boss-on .mate .mhp { left: 6px; right: 6px; height: 4px; }
   }
   @media (max-height: 460px) and (min-width: 500px) { html:not(.tp-mode) #hud .right.boss-on .squad { position: fixed; left: 22px; top: 156px; }
-    html:not(.tp-mode) #hud:has(.mastery.on) .right.boss-on .squad { left: 150px; } }   /* (the pilot ends 144 px down; the ★ box ends 135 px in) */
+    html:not(.tp-mode) #hud:has(.mastery.on) .right.boss-on .squad { left: 150px; top: auto; bottom: 112px; } }   /* (the pilot ends 144 px down; the ★ box ends 135 px in, 112 px up) */
   #hud .bossbar.down .blade { filter: grayscale(.7) brightness(.8); box-shadow: none; }
   #hud .bossbar.hot .blade { box-shadow: 0 0 14px #ff4d5e; }
   /* #123: the boss linked by a satellite: its glowing shield, as a pulsing magenta edge round the blade (an outline: the bar's box
@@ -1514,6 +1515,13 @@
      on its side, under it upright */
   html.tp-mode #hud .right { left: calc(55px + 186px * var(--tpu)); right: calc(max(16px, env(safe-area-inset-right)) + 96px + 44px * var(--tpu)); top: max(12px, env(safe-area-inset-top)); justify-content: flex-start; gap: 6px; }
   html.tp-mode #hud .squad { flex-basis: auto; justify-content: flex-start; gap: 6px; }
+  /* #365: a phone on its side under 600 wide, while a boss is up: there's no room between the health bar and the wave chip for
+     the boss bar and three chips, so they take one row of their own under the health bar, from edge to edge, the chips never
+     wrapping (above the reticle: wrapped, they pushed the bar onto it) */
+  @media (orientation: landscape) and (max-width: 599px) {
+    html.tp-mode #hud .right.boss-on { left: max(16px, env(safe-area-inset-left)); right: max(16px, env(safe-area-inset-right)); top: calc(max(12px, env(safe-area-inset-top)) + 52px); }
+    html.tp-mode #hud .right.boss-on .squad { flex-wrap: nowrap; }
+  }
   html.tp-mode #hud .mate { font-size: 0; gap: 0; padding: 4px 9px 10px; border-width: 2px; }
   html.tp-mode #hud .mate b { font-size: calc(22px * var(--tpu)); }
   html.tp-mode #hud .mate .mhp { left: 6px; right: 6px; height: 4px; }
