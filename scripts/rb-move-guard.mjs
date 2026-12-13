@@ -29,7 +29,8 @@
 //              (#368), and so does one set inside a function a top-level statement calls at load, followed down its calls the
 //              way the needs are (#371). A window, globalThis or self that the code binds itself to a provably new value (a
 //              local const self = {}) is not the global object, and only then: never with a with, an eval or (for a
-//              parameter) arguments in reach (#371; see globalsOf). No global name is
+//              parameter) arguments in reach, nor (for a parameter) on a page with any code that could reach a function's
+//              arguments some other way, such as f.arguments or g.caller (#371; see globalsOf). No global name is
 //              declared in two scripts: classic scripts' top-level names and those globals (a second const, let or class
 //              throws and its whole script fails; a second var, function or window.X quietly replaces the first), which the move check can't see once a split file is edited for real under a re-cut origin. A global a
 //              classic script sets never stands in for a name a module declares: such a use still fails (the classic script's X
@@ -231,7 +232,8 @@ for (const [i, u] of units.entries()) {
 // global binding every classic script shares, so it stays counted). Also any binding whose scope holds a with statement or a
 // call to eval anywhere in it (eval('self = window') rebinds it at run time, a with's object can stand in for it), any use
 // inside a with, and a parameter of a function whose own code (or an arrow in it) refers to arguments (arguments[0] = window
-// rebinds it in sloppy code). Where in doubt, the name is the global object: this rule may only make the guard stricter.
+// rebinds it in sloppy code), or of any function at all on a page where some code could reach a running function's arguments
+// another way (f.arguments, g.caller.arguments, a computed key, reflection, eval: see reflectsFrames). Where in doubt, the name is the global object: this rule may only make the guard stricter.
 const GLOBAL_OBJ = /^(window|globalThis|self)$/;
 const freshValue = (e) => !!e && ['ObjectExpression', 'ArrayExpression', 'FunctionExpression', 'ArrowFunctionExpression', 'ClassExpression', 'TemplateLiteral'].includes(e.type)
   || (e?.type === 'Literal');
@@ -283,10 +285,40 @@ function usesArguments(node) {
   for (const k in node) if (k !== 'loc' && node[k] && typeof node[k] === 'object' && usesArguments(node[k])) return true;
   return false;
 }
+// could node (at any depth, nested functions and classes too) reach a running function's arguments other than through its own
+// bare arguments? f.arguments, g.caller.arguments and arguments.callee.caller.arguments do, from any function that runs while
+// f is on the stack, wherever it is declared; what a write through them does is implementation-defined (#371 round 3). Any
+// sign of that counts: a member access or key named arguments or caller (x.caller, x['arguments'], { caller: c } = g), a bare
+// caller, a string or template that names either, a computed member access whose key isn't a literal (x[k]), anything that
+// reads keys or descriptors without naming them (Reflect, getOwnPropertyDescriptor(s), getOwnPropertyNames, ownKeys), code
+// built at run time (eval, Function, .constructor), and a with (with (f) { arguments[0] = window; } reads f.arguments).
+const FRAME_NAMES = /\b(arguments|caller)\b/, REFLECT_NAMES = /^(caller|Reflect|getOwnPropertyDescriptors?|getOwnPropertyNames|ownKeys|eval|Function|constructor)$/;
+function reflectsFrames(node) {
+  if (!node || typeof node !== 'object') return false;
+  if (Array.isArray(node)) return node.some(reflectsFrames);
+  const lit = (k) => (k?.type === 'Literal' ? k.value : k?.type === 'TemplateLiteral' && !k.expressions.length ? k.quasis[0].value.cooked : undefined);
+  switch (node.type) {
+    case 'WithStatement': return true;
+    case 'Identifier': if (REFLECT_NAMES.test(node.name)) return true; break;
+    case 'Literal': if (typeof node.value === 'string' && FRAME_NAMES.test(node.value)) return true; break;
+    case 'TemplateElement': if (FRAME_NAMES.test(node.value.cooked ?? node.value.raw)) return true; break;
+    case 'MemberExpression': {
+      const k = node.computed ? lit(node.property) : node.property.name;
+      if (k === undefined || k === null || FRAME_NAMES.test(String(k))) return true; break;
+    }
+    case 'Property': case 'PropertyDefinition': case 'MethodDefinition': {
+      const k = node.computed ? lit(node.key) : node.key.name ?? node.key.value;
+      if (k === undefined || FRAME_NAMES.test(String(k))) return true; break;
+    }
+  }
+  for (const k in node) if (k !== 'loc' && node[k] && typeof node[k] === 'object' && reflectsFrames(node[k])) return true;
+  return false;
+}
 // a function's scope; args: the arguments it is called with on the spot (null: a named function, whose parameters never count).
-// A parameter never counts in a function whose own code refers to arguments (usesArguments).
+// A parameter never counts in a function whose own code refers to arguments (usesArguments), nor anywhere on a page any of
+// whose code could reach a function's arguments some other way (FRAME_REFLECTION: reflectsFrames on every script).
 function fnShadow(fn, args) {
-  const pairs = [], aliased = usesArguments(fn.params) || usesArguments(fn.body);
+  const pairs = [], aliased = FRAME_REFLECTION || usesArguments(fn.params) || usesArguments(fn.body);
   fn.params.forEach((p, i) => { if (p.type === 'Identifier') pairs.push([p.name, !aliased && !!args && i < args.length && args[i].type !== 'SpreadElement' && !args.slice(0, i).some((a) => a.type === 'SpreadElement') && freshValue(args[i])]); else bound(p).forEach((n) => pairs.push([n, false])); });
   if (fn.type === 'FunctionExpression' && fn.id) pairs.push([fn.id.name, true]);
   if (fn.body.type === 'BlockStatement') pairs.push(...varPairs(fn.body.body), ...lexPairs(fn.body.body));
@@ -362,6 +394,9 @@ function globalsOf(u) {
   }
   return out;
 }
+// (#371 round 3: page-wide, as a function declared anywhere can reach another's arguments while it runs; a script the guard
+// can't read, remote or missing or unparsed, might do anything, so it counts too)
+const FRAME_REFLECTION = units.some((u) => !u.ast || reflectsFrames(u.ast)) || /<script\b[^>]*\bsrc=["']?(https?:)?\/\//i.test(html);
 // (#371: every unit's names are read first, so a global set inside a function another script declares is seen)
 for (const u of units) if (u.ast) u.globals = globalsOf(u);
 // a classic script's top-level name (let, const, class, function, var); a global a classic script sets (#368); a module's own
