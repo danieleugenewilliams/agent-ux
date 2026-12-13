@@ -28,7 +28,8 @@
 //              globalThis.X =, self.X =, or Object/Reflect.defineProperty on one of them, with a literal name) declares X too
 //              (#368), and so does one set inside a function a top-level statement calls at load, followed down its calls the
 //              way the needs are (#371). A window, globalThis or self that the code binds itself to a provably new value (a
-//              local const self = {}) is not the global object, and only then (#371; see globalsOf). No global name is
+//              local const self = {}) is not the global object, and only then: never with a with, an eval or (for a
+//              parameter) arguments in reach (#371; see globalsOf). No global name is
 //              declared in two scripts: classic scripts' top-level names and those globals (a second const, let or class
 //              throws and its whole script fails; a second var, function or window.X quietly replaces the first), which the move check can't see once a split file is edited for real under a re-cut origin. A global a
 //              classic script sets never stands in for a name a module declares: such a use still fails (the classic script's X
@@ -214,8 +215,9 @@ for (const [i, u] of units.entries()) {
 // because a top-level statement calls it (a top-level function, or a const or let function, in this script or another classic
 // script, or for a module its own; a method of a top-level object; a class's constructor), and so on down every call it makes
 // at load, the way the load check follows them. Such a global is the calling script's, set at the calling statement's line.
-// (Object.assign(window, ...), names built at run time and calls through anything else, such as a callback or an alias, are not
-// seen; nothing in the game does any of them.) Each: { name, kind: 'global', how, node, unit, line, stmt, bridge }, where
+// (Object.assign(window, ...), names built at run time, an alias of the global object (const w = window; w.X = 1) and calls
+// through anything else, such as a callback, an alias or a function declared inside another (a local f() called in an IIFE),
+// are not seen; nothing in the game does any of them.) Each: { name, kind: 'global', how, node, unit, line, stmt, bridge }, where
 // bridge marks a module's Object.defineProperty(globalThis, ...) line at its top level (the bridge check reads those; a
 // Reflect line is never a bridge, so it counts as a global the module sets).
 //
@@ -226,14 +228,20 @@ for (const [i, u] of units.entries()) {
 // function called on the spot whose argument there is one of those. Anything else still counts as the global object: a binding
 // to another name (const self = globalThis), to this, to a call or a new, a parameter of a named function, a missing argument,
 // a destructured, catch or loop binding, any reassignment, and a classic script's own top-level binding of the name (that is a
-// global binding every classic script shares, so it stays counted).
+// global binding every classic script shares, so it stays counted). Also any binding whose scope holds a with statement or a
+// call to eval anywhere in it (eval('self = window') rebinds it at run time, a with's object can stand in for it), any use
+// inside a with, and a parameter of a function whose own code (or an arrow in it) refers to arguments (arguments[0] = window
+// rebinds it in sloppy code). Where in doubt, the name is the global object: this rule may only make the guard stricter.
 const GLOBAL_OBJ = /^(window|globalThis|self)$/;
 const freshValue = (e) => !!e && ['ObjectExpression', 'ArrayExpression', 'FunctionExpression', 'ArrowFunctionExpression', 'ClassExpression', 'TemplateLiteral'].includes(e.type)
   || (e?.type === 'Literal');
-// names among window, globalThis and self that some assignment, update or for-in/of in node (at any depth) writes
+// names among window, globalThis and self that some assignment, update or for-in/of in node (at any depth) writes. A with
+// statement or a call to the identifier eval anywhere in node (in a nested function too) counts as writing all three: a with's
+// object can stand in for the name, and a direct eval can assign to it (even in strict code and in a module).
 function reassigned(node, out = new Set()) {
   if (!node || typeof node !== 'object') return out;
   if (Array.isArray(node)) { for (const n of node) reassigned(n, out); return out; }
+  if (node.type === 'WithStatement' || ((node.type === 'CallExpression' || node.type === 'NewExpression') && node.callee.type === 'Identifier' && node.callee.name === 'eval')) ['window', 'globalThis', 'self'].forEach((n) => out.add(n));
   const t = node.type === 'AssignmentExpression' ? node.left : node.type === 'UpdateExpression' ? node.argument : (node.type === 'ForInStatement' || node.type === 'ForOfStatement') && node.left.type !== 'VariableDeclaration' ? node.left : null;
   if (t) for (const n of t.type === 'Identifier' ? [t.name] : bound(t)) if (GLOBAL_OBJ.test(n)) out.add(n);
   for (const k in node) if (k !== 'loc' && node[k] && typeof node[k] === 'object') reassigned(node[k], out);
@@ -265,10 +273,21 @@ function lexPairs(stmts) {
   }
   return out;
 }
-// a function's scope; args: the arguments it is called with on the spot (null: a named function, whose parameters never count)
+// does fn's own code (its parameters and body, and arrows in them, but not nested non-arrow functions, which have their own)
+// refer to arguments? In sloppy code arguments[i] is the i-th parameter, so a write through it rebinds the parameter.
+function usesArguments(node) {
+  if (!node || typeof node !== 'object') return false;
+  if (Array.isArray(node)) return node.some(usesArguments);
+  if (node.type === 'FunctionExpression' || node.type === 'FunctionDeclaration') return false;
+  if (node.type === 'Identifier' && node.name === 'arguments') return true;
+  for (const k in node) if (k !== 'loc' && node[k] && typeof node[k] === 'object' && usesArguments(node[k])) return true;
+  return false;
+}
+// a function's scope; args: the arguments it is called with on the spot (null: a named function, whose parameters never count).
+// A parameter never counts in a function whose own code refers to arguments (usesArguments).
 function fnShadow(fn, args) {
-  const pairs = [];
-  fn.params.forEach((p, i) => { if (p.type === 'Identifier') pairs.push([p.name, !!args && i < args.length && args[i].type !== 'SpreadElement' && !args.slice(0, i).some((a) => a.type === 'SpreadElement') && freshValue(args[i])]); else bound(p).forEach((n) => pairs.push([n, false])); });
+  const pairs = [], aliased = usesArguments(fn.params) || usesArguments(fn.body);
+  fn.params.forEach((p, i) => { if (p.type === 'Identifier') pairs.push([p.name, !aliased && !!args && i < args.length && args[i].type !== 'SpreadElement' && !args.slice(0, i).some((a) => a.type === 'SpreadElement') && freshValue(args[i])]); else bound(p).forEach((n) => pairs.push([n, false])); });
   if (fn.type === 'FunctionExpression' && fn.id) pairs.push([fn.id.name, true]);
   if (fn.body.type === 'BlockStatement') pairs.push(...varPairs(fn.body.body), ...lexPairs(fn.body.body));
   return shadowScope(pairs, fn);
@@ -310,6 +329,8 @@ function globalsOf(u) {
     else if (n.type === 'SwitchStatement') { w(n.discriminant, sc); w(n.cases, [...sc, shadowScope(lexPairs(n.cases.flatMap((x) => x.consequent)), n)]); return; }
     else if ((n.type === 'ForStatement' || n.type === 'ForInStatement' || n.type === 'ForOfStatement') && (n.init || n.left)?.type === 'VariableDeclaration' && (n.init || n.left).kind !== 'var') inner = [...sc, shadowScope((n.init || n.left).declarations.flatMap((d) => bound(d.id).map((x) => [x, false])), n)];
     else if (n.type === 'CatchClause') inner = [...sc, shadowScope(bound(n.param).map((x) => [x, false]), n)];
+    // (inside a with, its object may hold any of the three names: none is fresh there, whatever binds it further out)
+    else if (n.type === 'WithStatement') { w(n.object, sc); w(n.body, [...sc, new Map([['window', false], ['globalThis', false], ['self', false]])]); return; }
     for (const k in n) if (k !== 'loc' && n[k] && typeof n[k] === 'object') w(n[k], inner);
   })(node, scopes);
   // where a name called at load from unit u leads: u's own top-level name, then (from any script) a classic script's
