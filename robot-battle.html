@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Titan+One&family=Asap:wght@600;700;800;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="robot-battle/style.css?v=1">
+<link rel="stylesheet" href="robot-battle/style.css?v=2">
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
@@ -12332,7 +12332,7 @@ function updateHud() {
     }
   }
   // #122: the boss bar: up while a boss is in the meadow (glitched, or powered down till it's fixed, taken apart or reboots),
-  // in the squad chips' place; its name, and its health as the blade's gold (dimmed while it's down, red-edged as it winds up)
+  // beside the squad chips (#365: never in their place); its name, and its health as the blade's gold (dimmed while it's down, red-edged as it winds up)
   const boss = bossUp(), bb = $('bossBar'), rt = bb.parentElement;
   if (rt.classList.contains('boss-on') !== !!boss) { rt.classList.toggle('boss-on', !!boss); updateHud.squadKey = null; }
   if (boss) {

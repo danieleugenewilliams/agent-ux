@@ -429,11 +429,10 @@
   /* #167 slice 2: in the endless world the chip is the level, by the world's mountain (the ⚔️ from the level bosses come on) */
   #hud .wave .wl { display: none; } #hud .wave.lvl .wi { display: none; } #hud .wave.lvl:not(.boss) .wl { display: inline-flex; }
   /* #122: the boss bar (the boys' sword: a long blade, a hilt and a point at each end, a sword standing across the middle), in
-     the top-right group where the squad chips are: while a boss is up (.boss-on) it takes their place. It grows to fill the
-     room the chips had, up to 460 px, never under 150 */
+     the top-right group with the squad chips. While a boss is up (.boss-on) it shows; it grows up to 460 px, never under 150.
+     #365: the chips stay up beside it, never under it (it once took their place, so the squad's health couldn't be read) */
   #hud .bossbar { display: none; position: relative; flex: 1 1 260px; min-width: 150px; max-width: 460px; height: 44px; align-items: center; }
   #hud .right.boss-on .bossbar { display: flex; }
-  #hud .right.boss-on #squad { display: none; }
   #hud .bossbar .bend { flex: none; width: 30px; height: 44px; margin: 0 -3px; position: relative; z-index: 1; }
   #hud .bossbar svg path.bl, #hud .bossbar svg .bl { fill: #dfe5f0; stroke: var(--ink); stroke-width: 2.5; stroke-linejoin: round; }
   #hud .bossbar svg .bh { fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; opacity: .8; }
@@ -451,6 +450,18 @@
      row right of the health panel, where its icon-only chips go */
   @media (max-height: 460px) and (min-width: 600px) { html:not(.tp-mode) #hud .bossbar { order: 0; position: absolute; right: 0; top: calc(100% + 8px); width: min(300px, calc(50vw - 110px)); max-width: none; } }   /* (under the counts, from the right, short of the middle: clear of the copier's saucer, over the mech mid-screen) */
   @media (max-height: 460px) and (min-width: 500px) and (max-width: 599px) { html:not(.tp-mode) #hud .bossbar { flex: 0 1 auto; width: calc(100vw - 392px); } }
+  /* #365, keys and mouse, a phone either way up: while the bar is up the chips go small (the robot and its energy bar, as on
+     touch; the name is over its head in the meadow). Upright they keep one row under 🔩 🔍 🎒, clear of the reticle; on its side
+     the bar has their row, so they sit under the pilot, above the speed bars (in the world, on the ★ box's row, right of it:
+     beside the pilot they'd reach the reticle on a taller phone) */
+  @media (max-width: 760px), (max-height: 460px) and (min-width: 500px) {
+    html:not(.tp-mode) #hud .right.boss-on .squad { flex-wrap: nowrap; gap: 6px; }
+    html:not(.tp-mode) #hud .right.boss-on .mate { font-size: 0; gap: 0; padding: 4px 9px 10px; }
+    html:not(.tp-mode) #hud .right.boss-on .mate b { font-size: 22px; }
+    html:not(.tp-mode) #hud .right.boss-on .mate .mhp { left: 6px; right: 6px; height: 4px; }
+  }
+  @media (max-height: 460px) and (min-width: 500px) { html:not(.tp-mode) #hud .right.boss-on .squad { position: fixed; left: 22px; top: 156px; }
+    html:not(.tp-mode) #hud:has(.mastery.on) .right.boss-on .squad { left: 150px; top: auto; bottom: 112px; } }   /* (the pilot ends 144 px down; the ★ box ends 135 px in, 112 px up) */
   #hud .bossbar.down .blade { filter: grayscale(.7) brightness(.8); box-shadow: none; }
   #hud .bossbar.hot .blade { box-shadow: 0 0 14px #ff4d5e; }
   /* #123: the boss linked by a satellite: its glowing shield, as a pulsing magenta edge round the blade (an outline: the bar's box
@@ -1504,6 +1515,13 @@
      on its side, under it upright */
   html.tp-mode #hud .right { left: calc(55px + 186px * var(--tpu)); right: calc(max(16px, env(safe-area-inset-right)) + 96px + 44px * var(--tpu)); top: max(12px, env(safe-area-inset-top)); justify-content: flex-start; gap: 6px; }
   html.tp-mode #hud .squad { flex-basis: auto; justify-content: flex-start; gap: 6px; }
+  /* #365: a phone on its side under 600 wide, while a boss is up: there's no room between the health bar and the wave chip for
+     the boss bar and three chips, so they take one row of their own under the health bar, from edge to edge, the chips never
+     wrapping (above the reticle: wrapped, they pushed the bar onto it) */
+  @media (orientation: landscape) and (max-width: 599px) {
+    html.tp-mode #hud .right.boss-on { left: max(16px, env(safe-area-inset-left)); right: max(16px, env(safe-area-inset-right)); top: calc(max(12px, env(safe-area-inset-top)) + 52px); }
+    html.tp-mode #hud .right.boss-on .squad { flex-wrap: nowrap; }
+  }
   html.tp-mode #hud .mate { font-size: 0; gap: 0; padding: 4px 9px 10px; border-width: 2px; }
   html.tp-mode #hud .mate b { font-size: calc(22px * var(--tpu)); }
   html.tp-mode #hud .mate .mhp { left: 6px; right: 6px; height: 4px; }
