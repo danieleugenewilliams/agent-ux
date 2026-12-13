@@ -12,7 +12,9 @@
 //                15 and 30 spawned fresh bring one Razor (and no other boss), wave 20 the Knight, wave 25 the Centipede; Hard's
 //                Razor has 1.25 x Normal's health; ?wave=15 (a real start) brings it;
 //              * each move, measured on player 1's mech: STOMP's shockwave hits (18) a mech standing 20 m off and one 20 m
-//                behind it, misses one 34 m off (past its 30 m reach), and a mech that jumps as the ring comes clears it;
+//                behind it, hits one 31 m off (its body's edge 28.7 m off, near the end of the reach),
+//                misses one 33 m off (its body's edge past the 30 m reach), the ring drawn out to 29 m or more (the rocks
+//                near the measured lane are taken away first), and a mech that jumps as the ring comes clears it;
 //                SHOOT fires a round from each gun and both land (2 x 30) on a mech 40 m in front; SMASH hits (16) up close in
 //                front and throws the mech up (its height off the ground rises past 7 m, and it lands again), and misses one
 //                out of its reach and one behind it; a wind-up shows the ❗ and its move follows; its saws turn;
@@ -268,12 +270,15 @@ async function runLogic(C) {
   // ---- each move, measured
   await C.open(1280, 800, false);
   r = await C.ev(String.raw`(() => { ${H} R.manual(true); R.player('guest'); R.start(0); empty(); const c0 = clear(), K = R.RAZOR, out = {};
+    // (the arena often has no spot 34 m clear, and clear() falls back to its middle, where a rock can stand in the measured
+    // lane and shove a teleported mech a metre or more; so the rocks within 40 m of c0 go, and each distance is the real one)
+    for (const o of R.obstacles.filter((q) => Math.hypot(q.x - c0.x, q.z - c0.z) < q.r + 40)) R.obstacles.splice(R.obstacles.indexOf(o), 1);
     const c = razor(c0.x, c0.z, 0), at = (d, side = 0) => R.teleport(0, c0.x + side, c0.z - d);   // (it faces -z)
     const settle = () => { stepUntil(() => !c.ring && !(P0().hop), 400); freeze(c); c.pos.x = c0.x; c.pos.z = c0.z; c.legHeading = 0; };
     const stomp = (d, back, jumpAt) => { heal(); settle(); R.teleport(0, c0.x, back ? c0.z + d : c0.z - d); const m = P0(); m.upg.spring = 2; const h0 = hp(); R.razorAttack(c.id, 'stomp');
-      let jumped = null, ringMax = 0, shown = false; for (let i = 0; i < 120; i++) { if (i === jumpAt) jumped = R.jump(0).ok; R.step(1); if (i % 6 === 3) R.render(); const s = st(c).razor; ringMax = Math.max(ringMax, s.ring || 0); shown ||= s.ringShown; }
-      const e = { d, back, dealt: h0 - hp(), jumped, ringMax, shown, last: st(c).razor.last }; m.upg.spring = 0; return e; };
-    out.stompIn = stomp(20, false); out.stompBack = stomp(20, true); out.stompOut = stomp(34, false);
+      let jumped = null, ringMax = 0, shown = false, stood = null; for (let i = 0; i < 120; i++) { if (i === jumpAt) jumped = R.jump(0).ok; R.step(1); stood ??= Math.hypot(m.pos.x - c.pos.x, m.pos.z - c.pos.z); if (i % 6 === 3) R.render(); const s = st(c).razor; ringMax = Math.max(ringMax, s.ring || 0); shown ||= s.ringShown; }
+      const e = { d, back, stood, dealt: h0 - hp(), jumped, ringMax, shown, last: st(c).razor.last }; m.upg.spring = 0; return e; };
+    out.stompIn = stomp(20, false); out.stompBack = stomp(20, true); out.stompFar = stomp(31, false); out.stompOut = stomp(33, false);
     out.stompJump = stomp(20, false, Math.round((20 - R.MECH.radius) / K.stomp.speed * 60) - 8);
     out.cleared = st(c).razor.cleared;
     settle(); heal(); at(40); let h0 = hp(); const n0 = st(c).razor.shots; R.razorAttack(c.id, 'shoot'); R.step(90);
@@ -287,8 +292,9 @@ async function runLogic(C) {
     stepUntil(() => st(c).razor.shots > s0, 200); out.windup = { hot, wind, then: st(c).razor.last?.what };
     R.render(); const a0 = st(c).razor.saws; for (let i = 0; i < 30; i++) { R.step(1); R.render(); } out.saws = { a0, a1: st(c).razor.saws };
     out.rz = st(c).razor; return out; })()`);
-  ok(`STOMP's shockwave hits a mech standing 20 m in front (${r.stompIn.dealt} = 18) and one 20 m behind (${r.stompBack.dealt} = 18), the ring shown out to ${r.stompIn.ringMax.toFixed(1)} m`, r.stompIn.dealt === 18 && r.stompBack.dealt === 18 && r.stompIn.shown && r.stompIn.ringMax > 25, { in: r.stompIn, back: r.stompBack });
-  ok(`STOMP misses a mech 34 m off, past its 30 m reach (${r.stompOut.dealt})`, r.stompOut.dealt === 0, r.stompOut);
+  ok(`STOMP's shockwave hits a mech standing 20 m in front (${r.stompIn.dealt} = 18) and one 20 m behind (${r.stompBack.dealt} = 18), the ring shown out to ${r.stompIn.ringMax.toFixed(1)} m`, r.stompIn.dealt === 18 && r.stompBack.dealt === 18 && r.stompIn.shown && r.stompIn.ringMax >= 29, { in: r.stompIn, back: r.stompBack });
+  ok(`STOMP still hits a mech 31 m off, its body's edge 28.7 m off, near the end of its 30 m reach (${r.stompFar.dealt} = 18, standing ${r.stompFar.stood.toFixed(2)} m off as the ring went out to ${r.stompFar.ringMax.toFixed(1)} m)`, r.stompFar.dealt === 18 && Math.abs(r.stompFar.stood - 31) < 0.2, r.stompFar);
+  ok(`STOMP misses a mech 33 m off, its body's edge past its 30 m reach (${r.stompOut.dealt}, standing ${r.stompOut.stood.toFixed(2)} m off)`, r.stompOut.dealt === 0 && Math.abs(r.stompOut.stood - 33) < 0.2, r.stompOut);
   ok(`a mech that jumps as the ring comes clears it (${r.stompJump.dealt}, jumped ${r.stompJump.jumped}, cleared ${r.cleared})`, r.stompJump.jumped === true && r.stompJump.dealt === 0 && r.cleared === 1, r.stompJump);
   ok(`SHOOT fires a round from each gun (${r.shoot.rounds}) and both land on a mech 40 m in front (${r.shoot.dealt} = 2 x 30)`, r.shoot.rounds === 2 && r.shoot.dealt === 60, r.shoot);
   ok(`SMASH hits up close in front (${r.smashIn.dealt} = 16, reach ${r.reach.toFixed(1)} m centre to centre)`, r.smashIn.dealt === 16, r.smashIn);
