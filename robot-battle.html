@@ -418,6 +418,9 @@ const ROBOT_HITS = {
   sword: { push: 10 }, axe: { push: 6 },
   // #141: the Centipede's laser, crunch and dig (their damage and knock-back: CENTIPEDE.laser / .crunch / .dig)
   laser: { push: 3 }, crunch: { push: 9 }, dig: { push: 8 },
+  // #355: Razor's stomp shockwave, its gun rounds (Bullets: their speed, range and damage) and its smash (their damage and
+  // knock-back: RAZOR.stomp / .shoot / .smash)
+  rstomp: { push: 12 }, rshot: { dmg: 30, speed: 70, range: 95, push: 5 }, rsmash: { push: 6 },
 };
 const ROBOT = {
   downTime: 12,              // seconds a beaten robot stays powered down
@@ -439,7 +442,8 @@ const FAULTS = {
   weight: { em: 0, punch: 0.6, setup: 1, gun: 1.4, snipe: 1.4, kick: 1.6, stomp: 1.6, rail: 2, flank: 1.6,   // (#120: a flanker's kick, as a kick)
     cgun: 1.4, cpunch: 0.6, ckick: 1.6, crail: 2, cem: 0,   // (#121: a clone's hits on a squadmate, as the weapon's own)
     sword: 1.4, axe: 1.6,                                   // (#122: the Knight's, on a squadmate: a cut, and a blow to the legs)
-    laser: 2, crunch: 1.4, dig: 1.6 },                      // (#141: the Centipede's: a burn like a rail shot, a cut, and a blow from under)
+    laser: 2, crunch: 1.4, dig: 1.6,                        // (#141: the Centipede's: a burn like a rail shot, a cut, and a blow from under)
+    rstomp: 1.6, rshot: 1.4, rsmash: 1.6 },                 // (#355: Razor's: a blow to the legs, rounds, and a blow like a kick)
   em: 0.5, burnt: [1.2, 1.8], scrub: 3,
 };
 // Fix it or take the parts. A downed robot within promptRange shows the choice.
@@ -470,6 +474,9 @@ const PARTS = {
   // #141: the Centipede's saw (its serrated CRUNCH blade), its rare part: only fixing the Centipede gives one (Q4 A). A trophy
   // for the 🏆 wall: it buys nothing yet
   saw: { icon: '🪚', ic: 'saw', hex: '#ff7a1a', fixes: null },
+  // #355: Razor's saw blade (one of its spinning discs), its rare part: only fixing Razor gives one. A trophy for the 🏆 wall:
+  // it buys nothing yet
+  blade: { icon: '💿', ic: 'blade', hex: '#e0283c', fixes: null },
 };
 // Getting hearts back. Damage lands in areas of the mech (AREAS); its health is
 // always maxHealth minus the damage in every area, so every heal mends areas too
@@ -488,7 +495,8 @@ const AREA_IC = { hull: 'torso', legs: 'legs', power: 'power', wiring: 'wire' };
 const HIT_AREAS = { hit: { hull: 1 }, ram: { hull: 0.5, legs: 0.5 }, snipe: { hull: 1 }, zap: { power: 0.5, wiring: 0.5 }, stomp: { hull: 0.4, legs: 0.6 }, nkick: { hull: 0.4, legs: 0.6 }, flank: { hull: 0.4, legs: 0.6 },
   ckick: { hull: 0.4, legs: 0.6 }, cem: { power: 0.5, wiring: 0.5 },
   axe: { hull: 0.3, legs: 0.7 },   // (#122: the Knight's axe comes along the ground: mostly the legs; its sword, the hull)
-  laser: { hull: 0.5, power: 0.5 }, crunch: { hull: 0.7, legs: 0.3 }, dig: { hull: 0.3, legs: 0.7 } };   // (#141: the Centipede's: its laser burns, its dig comes up from under)
+  laser: { hull: 0.5, power: 0.5 }, crunch: { hull: 0.7, legs: 0.3 }, dig: { hull: 0.3, legs: 0.7 },   // (#141: the Centipede's: its laser burns, its dig comes up from under)
+  rstomp: { hull: 0.2, legs: 0.8 }, rshot: { hull: 1 }, rsmash: { hull: 0.6, legs: 0.4 } };   // (#355: Razor's: its stomp's shockwave along the ground, its rounds, its smash)
 // #167 slice 8: where a player's weapon lands on the friend's mech in a Battle (the rounds, rail and punch on the hull)
 const BATTLE_AREAS = { gun: 'hit', rail: 'hit', punch: 'hit', kick: 'nkick', em: 'cem' };
 const HEAL = { part: 25, allyRate: 5, allyRange: 15, safeRange: 30, kit: 75, kitReach: 3.5, kits: 6 };
@@ -965,8 +973,8 @@ function median(a) { if (!a?.length) return null; const b = [...a].sort((x, y) =
 // Kick, stomp, punch (and a squadmate's ram) leave it limping; rounds leave holes; the rail gun drains it; anything
 // else (setup damage, an electromagnet) leaves its wiring sparking.
 const SYMPTOMS = {
-  limp: { ic: 'limp', parts: ['motor', 'rotor'], by: ['kick', 'stomp', 'punch', 'ram', 'nkick', 'flank', 'ckick', 'cpunch', 'axe', 'dig'] },   // (#120: a Ninja's kicks too; #121: a clone's; #122: the Knight's axe; #141: the Centipede's dig)
-  holes: { ic: 'holes', parts: ['armour', 'rotor'], by: ['gun', 'snipe', 'cgun', 'sword', 'crunch'] },   // (#122: and its sword's cuts; #141: the Centipede's saw)
+  limp: { ic: 'limp', parts: ['motor', 'rotor'], by: ['kick', 'stomp', 'punch', 'ram', 'nkick', 'flank', 'ckick', 'cpunch', 'axe', 'dig', 'rstomp', 'rsmash'] },   // (#120: a Ninja's kicks too; #121: a clone's; #122: the Knight's axe; #141: the Centipede's dig; #355: Razor's stomp and smash)
+  holes: { ic: 'holes', parts: ['armour', 'rotor'], by: ['gun', 'snipe', 'cgun', 'sword', 'crunch', 'rshot'] },   // (#122: and its sword's cuts; #141: the Centipede's saw; #355: Razor's rounds)
   drained: { ic: 'drained', parts: ['battery', 'wiring'], by: ['rail', 'crail', 'laser'] },   // (#141: and the Centipede's laser)
   sparks: { ic: 'power', parts: ['wiring', 'battery'], by: ['setup', 'em', 'cem'] },
 };
@@ -1084,7 +1092,7 @@ const COPIER = {
 // playtest. Waves (boss, list, copier, satellite), ROBOT_TYPES.knight, its brain, its axes (Axes), its fix board (bossPlan),
 // the boss bar and the 🏆 latch all read them.
 // BOSS_WAVE: every `every`th wave (5, 10, 15 …) is a boss wave: the wave's normal robots plus its boss (the Knight; #141: the
-// Knight and the Centipede in turn, Waves.bossOf). What a
+// Knight and the Centipede in turn; #355: the Knight, the Centipede and Razor in turn, Waves.bossOf). What a
 // boss wave keeps of the normal wave is one switch a line, all on as the child chose (Dad, #117: no boss-wave exception), so
 // dropping one later is a one-line change:
 //   extras     the robots past WAVE.base's four, with the Ninja crew that takes the last extra's place (from wave NINJA.from)
@@ -1126,7 +1134,8 @@ const KNIGHT = {
 // #141 (#117 N6, the children's Q1 A / Q2 A / Q3 A / Q4 A): a child's centipede, the second boss. Every number here is a
 // starting value, tuned at the playtest. Waves.bossOf, ROBOT_TYPES.centipede, its brain (centipedeAI), its moves (centStep),
 // its hit shape (centBalls), its fix board (bossPlan) and the 🏆 latch read them.
-//   Q1 A: it alternates with the Knight on the boss waves: the Knight on 5, 15, 25 …, the Centipede on 10, 20, 30 … (bossOf)
+//   Q1 A: it alternates with the Knight on the boss waves (#355: and Razor, the three in turn: the Knight on 5, 20, 35 …, the
+//   Centipede on 10, 25, 40 …, Razor on 15, 30, 45 …: bossOf)
 //   scale:  its size against the model's (a child's model is about 5 m long and 3 m to its antenna tips in Blender; ×3 here, so it
 //           rears up past a mech's head); radius: its front's body circle (what pushes against a mech)
 //   hit:    its hit shape, in the model's metres (× scale): a ball on its head, its neck and its front segment ([forward, up,
@@ -1160,6 +1169,35 @@ const CENTIPEDE = {
   dig: { windup: 0.85, speed: 9, reach: 3, feet: 1, dmg: 22, push: 8, min: 10, max: 34, trail: 0.07, cool: 7 },
   board: { math: 1, puzzles: 1 },
   part: 'saw',
+};
+// #355: Razor, the third boss (one of the boys' drawings): big, with a jagged, angular body, four long pointed blade legs, two
+// long arms up and out each ending in a spiky gun, and three spinning saw discs on its body (one on top like a head, one each
+// side). Built as drawn, the numbers literal (the boys' picks: a far stomp, a hard-hitting shot, a smash that throws you up);
+// tuned at the playtest. Waves.bossOf, ROBOT_TYPES.razor, its brain (razorAI), its moves, its fix board (bossPlan) and the 🏆
+// latch read them.
+//   the rotation: the Knight on 5, 20, 35 …, the Centipede on 10, 25, 40 …, Razor on 15, 30, 45 … (bossOf)
+//   scale:  its size against the model's (about 5.7 m to its gun tips in Blender; × scale here, so it towers over the Knight);
+//           radius: its body circle (what pushes against a mech)
+//   Each move starts with a wind-up (the ❗, its armour pulsing red, its saws spinning faster; it stops and doesn't turn), then:
+//   stomp:  `windup` s (its front blade legs rise), then it slams them down and a shockwave rings out along the ground at
+//           `speed` m/s to `reach` m (its far reach). As the ring passes each running mech or ground squadmate whose feet
+//           are lower than `feet` m (a jump clears it), it takes `dmg` and is pushed out (`push`). Chosen within `max` m
+//   shoot:  `windup` s (its guns swing down to aim), then both guns fire a round (ROBOT_HITS.rshot: `dmg` each, its speed
+//           and range) from their muzzles at its target's middle; chosen `min` m off or more, facing within `aim` rad
+//   smash:  `windup` s (both arms up over its head), then it smashes them down: every running mech or ground squadmate within
+//           `reach` m past the two bodies' edges and `arc` rad of where it faces takes `dmg`, and a player's mech is thrown
+//           `launch` m up into the air (a squadmate only pushed)
+//   cool:   s from a move to that move again
+//   heavy, board, downTime: as the Knight's; fixed it gives its rare part (`part`: the 💿 saw blade) and the Razor trophy
+//           (garage.bosses.razor, latched with ||=), and doesn't join the squad
+const RAZOR = {
+  name: 'Razor', health: 500, scale: 2.4, topSpeed: 3, legTurn: 0.6, radius: 4.2, notice: 95, downTime: 40,
+  weight: 0.15, shockK: 0.35, pushK: 0.3,
+  stomp: { windup: 0.9, speed: 24, reach: 30, band: 2.5, feet: 1, dmg: 18, push: 12, max: 26, cool: 6 },
+  shoot: { windup: 0.85, min: 9, aim: 0.15, dmg: 30, recoil: 0.45, cool: 3.5 },
+  smash: { windup: 0.8, reach: 3, arc: 1.0, swing: 0.3, dmg: 16, push: 6, launch: 9, cool: 2.5 },
+  board: { math: 1, puzzles: 1 },
+  part: 'blade',
 };
 // #123 (#117 N4, a child's Q11): the satellite (the boys' drawing, page 1: a round body between two long solar-panel wings, "makes
 // enemies stronger", "off the ground"). Every number here is a starting value, tuned at the playtest.
@@ -1240,6 +1278,12 @@ const MODELS = {
     joints: ['CE_Body', 'CE_Neck_1', 'CE_Neck_2', 'CE_Head', ...['Shoulder', 'Elbow', 'Wrist'].flatMap((j) => ['CE_' + j + '_L', 'CE_' + j + '_R']),
       ...Array.from({ length: 8 }, (_, i) => 'CE_Tail_' + (i + 1)), ...['L', 'R'].flatMap((s) => Array.from({ length: 8 }, (_, i) => `CE_Leg_${i + 1}_${s}`)), 'CE_Mandible_L', 'CE_Mandible_R'],
     anchors: ['CE_LaserLens_L', 'CE_LaserLens_R'] },
+  // #355: Razor (one of the boys' drawings, modelled as the #124 robots were), anchored at its blade tips and grown RAZOR.scale.
+  // Its three saw discs are `keep` meshes, each on a pivot of its own at its middle, so razorPose spins them (the head's on
+  // its z, facing forward; the side ones' on x); its gun muzzles are `anchors`, where its rounds leave from
+  razor: { file: 'razor-lo.glb', scale: RAZOR.scale, anchor: 0, hud: [6.4 * RAZOR.scale, 6],
+    joints: ['RZ_Body', 'RZ_Shoulder_L', 'RZ_Shoulder_R', 'RZ_Elbow_L', 'RZ_Elbow_R', 'RZ_Hip_FL', 'RZ_Hip_FR', 'RZ_Hip_BL', 'RZ_Hip_BR'],
+    keep: { RZ_Saw_Head: 'body', RZ_Saw_L: 'body', RZ_Saw_R: 'body' }, anchors: ['RZ_Muzzle_L', 'RZ_Muzzle_R'] },
 };
 
 const V3 = THREE.Vector3;
@@ -1376,6 +1420,8 @@ const ICONS = {
   // #141: the Centipede's saw (its rare part): a steel blade with its teeth along the bottom and an orange grip, on the slant
   saw: ['saw', ['🪚'], rot(-30, pa('M2.2 8.6 L16.4 8.6 L16.4 15 L2.2 12.6 Z', G('steel')) + '<path d="M2.6 12.6 L3.6 14.4 L4.8 13 L5.8 14.8 L7 13.4 L8 15.2 L9.2 13.8 L10.2 15.6 L11.4 14.2 L12.4 16 L13.6 14.6 L14.6 16.2" fill="none" stroke="#14182a" stroke-width="1"/>'
     + re(15.6, 6.4, 6.6, 11, 2.6, G('orange')) + rn(17.6, 9.4, 2.6, 5, 1.3, '#14182a') + hl('M3.8 10 L14.8 10'))],
+  // #355: Razor's saw blade (its rare part): a round steel disc of raked teeth round a red hub
+  blade: ['saw blade', ['💿'], pa(starD(12, 12, 10.6, 7.6, 14), G('steel')) + ci(12, 12, 3.6, G('red')) + cn(12, 12, 1.3, INK) + hl('M6.6 8.6 C7.4 7.2 8.6 6.2 10 5.8')],
   // ---- robot types: each one's own silhouette, in its armour colour ----
   charger: ['Charger', ['🐏'], re(3.6, 17, 3.4, 4.4, 1, G('dark')) + re(17, 17, 3.4, 4.4, 1, G('dark')) + re(2.4, 6.4, 19.2, 11.6, 3.4, G('purple')) + rn(5.4, 9.2, 13.2, 3.6, 1.8, INK) + rn(7, 10.2, 10, 1.6, 0.8, '#ff2f5b')
     + re(7.2, 14.6, 9.6, 4.6, 1, G('steel')) + hl('M4.6 9 L4.6 13')],
@@ -1400,6 +1446,11 @@ const ICONS = {
   centipede: ['Centipede', [], ln('M9.8 4 L8 1 M12.2 4.8 L15 2', G('red'), 1) + ln('M12.6 17.6 L11.6 20.4 M16.4 19.4 L16 22 M19.8 20.6 L20.6 22.8', G('dark'), 1)
     + ci(19.8, 18.4, 2.6, G('orange')) + ci(15.8, 16.4, 3, G('orange')) + ci(11.6, 13.6, 3.4, G('orange')) + ln('M3.6 10.4 Q1.4 12 2.6 14.4', '#14182a', 1.2)
     + ci(8.4, 8.6, 4.8, G('orange')) + cn(6.6, 7.4, 1.4, '#ff2f5b') + hl('M6 5.8 C6.6 5 7.4 4.6 8.2 4.4')],
+  // #355: Razor (one of the boys' drawings): a jagged dark body with a glitch-red eye, a spinning saw on top like a head, two long
+  // arms up and out to its red spiky guns, and long pointed blade legs
+  razor: ['Razor', [], ln('M9.4 16 L4 22.4 M14.6 16 L20 22.4', G('steel'), 1.4) + ln('M8.4 11.6 L3.6 4.6 M15.6 11.6 L20.4 4.6', G('carbon'), 1.4)
+    + pa(starD(3.4, 4, 2.2, 1.2, 6), G('red')) + pa(starD(20.6, 4, 2.2, 1.2, 6), G('red')) + pa(starD(12, 13.4, 6.6, 4.6, 9), G('carbon'))
+    + pa(starD(12, 5.4, 3.8, 2.7, 10), G('steel')) + cn(12, 5.4, 1.1, '#ff2f5b') + cn(12, 13.6, 1.5, '#ff2f5b') + hl('M8.4 11.4 L9.4 9.8')],
   knight: ['Knight', [], ln('M12 1.8 L12 4.2', G('dark'), 1.2) + ci(12, 1.8, 1.3, G('gold')) + re(2.4, 14.2, 19.2, 8, 2.4, G('yellow')) + rn(2.4, 18.6, 19.2, 1.8, 0, '#b8860b')
     + re(6.8, 4, 10.4, 10.4, 1.8, G('yellow')) + rn(8.2, 7.6, 7.6, 2.8, 1.2, INK) + cn(10.2, 9, 0.9, '#ff2f5b') + cn(13.8, 9, 0.9, '#ff2f5b') + hl('M4.6 16.4 L4.6 18') + hl('M8.4 5.8 L8.4 6.8')],
   // #123: the satellite (the PDF on #117, page 1): a round body with a glitch-red eye between two long solar-panel wings
@@ -5441,7 +5492,7 @@ function mechTick(m, dt) {
   if (J) {
     J.y += J.v * dt - 0.5 * UPGRADE.gravity * dt * dt; J.v -= UPGRADE.gravity * dt; J.peak = Math.max(J.peak, J.y);   // exact under constant gravity
     if (J.y <= 0) {
-      m.hop = null; m.hopPeak = J.peak; m.jumps++; m.onLand?.(m, J.peak);
+      m.hop = null; m.hopPeak = J.peak; if (!J.launched) m.jumps++; m.onLand?.(m, J.peak);   // (#355: a smash's throw isn't a jump)
       if (beside) for (const p of beside) if (!m.over?.has(p)) (stomped ||= new Set()).add(p);   // #46: landed in its reach: came down into it
     } else m.pos.y += J.y;
   }
@@ -6878,6 +6929,7 @@ function hurtMech(m, amount, how = 'hit') {
   m.health = Math.max(0, m.health - dealt); m.hitsTaken++;
   if (m.human) { Game.hurtFlash = 1; m.human.rig.kick(1.2); }
   if (m.type) { m.hitFlash = 1; m.lastHitBy = how; m.harm[how] = (m.harm[how] || 0) + dealt; }   // (its harm sets the fix board's faults)
+  if (how === 'rsmash' && !m.type && m.health > 0) razorLaunch(m);   // #355: Razor's smash throws a player's mech up
   if (m.health <= 0) (m.type ? mateDown(m) : powerDownMech(m));
   return dealt;
 }
@@ -7083,10 +7135,34 @@ MODEL_POSES.centipede = ((D) => {
   return { stance: S, curl: X(D.poses.curl_up), laser: X(D.poses.laser), crunch: X(D.poses.crunch), dig: X(D.poses.dig), walk: D.walk.map(X),
     tl: Object.fromEntries(Object.entries(D.tl).map(([k, T]) => [k, { dur: T.dur, hit: T.hit, keys: T.keys.map(([t, d, lift]) => [t, X(d), lift ?? 0]) }])), bite: D.bite };
 })({stance:{CE_Body:[0,0,0],CE_Neck_1:[0,0,0],CE_Neck_2:[0,0,0],CE_Head:[0,0,0],CE_Shoulder_L:[0,0,-20],CE_Shoulder_R:[0,0,20],CE_Elbow_L:[0,0,15],CE_Elbow_R:[0,0,-15],CE_Wrist_L:[10,0,0],CE_Wrist_R:[10,0,0],CE_Tail_1:[0,0,0],CE_Tail_2:[0,0,0],CE_Tail_3:[0,0,0],CE_Tail_4:[0,0,0],CE_Tail_5:[0,0,0],CE_Tail_6:[0,0,0],CE_Tail_7:[0,0,0],CE_Tail_8:[0,0,0],CE_Leg_1_L:[0,0,40],CE_Leg_2_L:[0,0,40],CE_Leg_3_L:[0,0,40],CE_Leg_4_L:[0,0,40],CE_Leg_5_L:[0,0,40],CE_Leg_6_L:[0,0,40],CE_Leg_7_L:[0,0,40],CE_Leg_8_L:[0,0,40],CE_Leg_1_R:[0,0,-40],CE_Leg_2_R:[0,0,-40],CE_Leg_3_R:[0,0,-40],CE_Leg_4_R:[0,0,-40],CE_Leg_5_R:[0,0,-40],CE_Leg_6_R:[0,0,-40],CE_Leg_7_R:[0,0,-40],CE_Leg_8_R:[0,0,-40],CE_Mandible_L:[12,0,0],CE_Mandible_R:[12,0,0]},poses:{laser:{CE_Neck_2:[-6,0,0]},crunch:{CE_Neck_1:[22,0,0],CE_Neck_2:[15,-10,0],CE_Shoulder_R:[0,-80,5],CE_Elbow_R:[0,0,-10]},dig:{CE_Neck_1:[25,0,0],CE_Neck_2:[25,0,0],CE_Shoulder_L:[0,70,20],CE_Wrist_L:[60,0,0]},curl_up:{CE_Neck_1:[30,0,0],CE_Neck_2:[30,0,0],CE_Shoulder_L:[0,60,30],CE_Shoulder_R:[0,-60,-30]}},walk:[{CE_Tail_1:[0,-5.8,0],CE_Tail_2:[0,-8.87,0],CE_Tail_3:[0,-7.77,0],CE_Tail_4:[0,-3.01,0],CE_Tail_5:[0,3.16,0],CE_Tail_6:[0,7.84,0],CE_Tail_7:[0,8.84,0],CE_Tail_8:[0,5.68,0],CE_Leg_1_L:[-16.61,0,40],CE_Leg_2_L:[-25.41,0,40],CE_Leg_3_L:[-22.26,0,40],CE_Leg_4_L:[-8.64,0,40],CE_Leg_5_L:[9.04,0,40],CE_Leg_6_L:[22.47,0,40],CE_Leg_7_L:[25.33,0,40],CE_Leg_8_L:[16.28,0,40],CE_Leg_1_R:[16.61,0,-40],CE_Leg_2_R:[25.41,0,-40],CE_Leg_3_R:[22.26,0,-40],CE_Leg_4_R:[8.64,0,-40],CE_Leg_5_R:[-9.04,0,-40],CE_Leg_6_R:[-22.47,0,-40],CE_Leg_7_R:[-25.33,0,-40],CE_Leg_8_R:[-16.28,0,-40]},{CE_Neck_2:[2.83,0,0],CE_Tail_1:[0,0.77,0],CE_Tail_2:[0,-5.19,0],CE_Tail_3:[0,-8.71,0],CE_Tail_4:[0,-8.13,0],CE_Tail_5:[0,-3.73,0],CE_Tail_6:[0,2.43,0],CE_Tail_7:[0,7.44,0],CE_Tail_8:[0,8.95,0],CE_Leg_1_L:[2.2,0,40],CE_Leg_2_L:[-14.87,0,40],CE_Leg_3_L:[-24.94,0,40],CE_Leg_4_L:[-23.29,0,40],CE_Leg_5_L:[-10.68,0,40],CE_Leg_6_L:[6.95,0,40],CE_Leg_7_L:[21.31,0,40],CE_Leg_8_L:[25.65,0,40],CE_Leg_1_R:[-2.2,0,-40],CE_Leg_2_R:[14.87,0,-40],CE_Leg_3_R:[24.94,0,-40],CE_Leg_4_R:[23.29,0,-40],CE_Leg_5_R:[10.68,0,-40],CE_Leg_6_R:[-6.95,0,-40],CE_Leg_7_R:[-21.31,0,-40],CE_Leg_8_R:[-25.65,0,-40]},{CE_Neck_2:[4,0,0],CE_Tail_1:[0,6.88,0],CE_Tail_2:[0,1.53,0],CE_Tail_3:[0,-4.54,0],CE_Tail_4:[0,-8.48,0],CE_Tail_5:[0,-8.43,0],CE_Tail_6:[0,-4.41,0],CE_Tail_7:[0,1.68,0],CE_Tail_8:[0,6.98,0],CE_Leg_1_L:[19.72,0,40],CE_Leg_2_L:[4.38,0,40],CE_Leg_3_L:[-13.02,0,40],CE_Leg_4_L:[-24.29,0,40],CE_Leg_5_L:[-24.14,0,40],CE_Leg_6_L:[-12.64,0,40],CE_Leg_7_L:[4.81,0,40],CE_Leg_8_L:[20,0,40],CE_Leg_1_R:[-19.72,0,-40],CE_Leg_2_R:[-4.38,0,-40],CE_Leg_3_R:[13.02,0,-40],CE_Leg_4_R:[24.29,0,-40],CE_Leg_5_R:[24.14,0,-40],CE_Leg_6_R:[12.64,0,-40],CE_Leg_7_R:[-4.81,0,-40],CE_Leg_8_R:[-20,0,-40]},{CE_Neck_2:[2.83,0,0],CE_Tail_1:[0,8.97,0],CE_Tail_2:[0,7.35,0],CE_Tail_3:[0,2.28,0],CE_Tail_4:[0,-3.86,0],CE_Tail_5:[0,-8.19,0],CE_Tail_6:[0,-8.67,0],CE_Tail_7:[0,-5.07,0],CE_Tail_8:[0,0.92,0],CE_Leg_1_L:[25.69,0,40],CE_Leg_2_L:[21.06,0,40],CE_Leg_3_L:[6.53,0,40],CE_Leg_4_L:[-11.07,0,40],CE_Leg_5_L:[-23.47,0,40],CE_Leg_6_L:[-24.83,0,40],CE_Leg_7_L:[-14.51,0,40],CE_Leg_8_L:[2.63,0,40],CE_Leg_1_R:[-25.69,0,-40],CE_Leg_2_R:[-21.06,0,-40],CE_Leg_3_R:[-6.53,0,-40],CE_Leg_4_R:[11.07,0,-40],CE_Leg_5_R:[23.47,0,-40],CE_Leg_6_R:[24.83,0,-40],CE_Leg_7_R:[14.51,0,-40],CE_Leg_8_R:[-2.63,0,-40]},{CE_Tail_1:[0,5.8,0],CE_Tail_2:[0,8.87,0],CE_Tail_3:[0,7.77,0],CE_Tail_4:[0,3.01,0],CE_Tail_5:[0,-3.16,0],CE_Tail_6:[0,-7.84,0],CE_Tail_7:[0,-8.84,0],CE_Tail_8:[0,-5.68,0],CE_Leg_1_L:[16.61,0,40],CE_Leg_2_L:[25.41,0,40],CE_Leg_3_L:[22.26,0,40],CE_Leg_4_L:[8.64,0,40],CE_Leg_5_L:[-9.04,0,40],CE_Leg_6_L:[-22.47,0,40],CE_Leg_7_L:[-25.33,0,40],CE_Leg_8_L:[-16.28,0,40],CE_Leg_1_R:[-16.61,0,-40],CE_Leg_2_R:[-25.41,0,-40],CE_Leg_3_R:[-22.26,0,-40],CE_Leg_4_R:[-8.64,0,-40],CE_Leg_5_R:[9.04,0,-40],CE_Leg_6_R:[22.47,0,-40],CE_Leg_7_R:[25.33,0,-40],CE_Leg_8_R:[16.28,0,-40]},{CE_Neck_2:[-2.83,0,0],CE_Tail_1:[0,-0.77,0],CE_Tail_2:[0,5.19,0],CE_Tail_3:[0,8.71,0],CE_Tail_4:[0,8.13,0],CE_Tail_5:[0,3.73,0],CE_Tail_6:[0,-2.43,0],CE_Tail_7:[0,-7.44,0],CE_Tail_8:[0,-8.95,0],CE_Leg_1_L:[-2.2,0,40],CE_Leg_2_L:[14.87,0,40],CE_Leg_3_L:[24.94,0,40],CE_Leg_4_L:[23.29,0,40],CE_Leg_5_L:[10.68,0,40],CE_Leg_6_L:[-6.95,0,40],CE_Leg_7_L:[-21.31,0,40],CE_Leg_8_L:[-25.65,0,40],CE_Leg_1_R:[2.2,0,-40],CE_Leg_2_R:[-14.87,0,-40],CE_Leg_3_R:[-24.94,0,-40],CE_Leg_4_R:[-23.29,0,-40],CE_Leg_5_R:[-10.68,0,-40],CE_Leg_6_R:[6.95,0,-40],CE_Leg_7_R:[21.31,0,-40],CE_Leg_8_R:[25.65,0,-40]},{CE_Neck_2:[-4,0,0],CE_Tail_1:[0,-6.88,0],CE_Tail_2:[0,-1.53,0],CE_Tail_3:[0,4.54,0],CE_Tail_4:[0,8.48,0],CE_Tail_5:[0,8.43,0],CE_Tail_6:[0,4.41,0],CE_Tail_7:[0,-1.68,0],CE_Tail_8:[0,-6.98,0],CE_Leg_1_L:[-19.72,0,40],CE_Leg_2_L:[-4.38,0,40],CE_Leg_3_L:[13.02,0,40],CE_Leg_4_L:[24.29,0,40],CE_Leg_5_L:[24.14,0,40],CE_Leg_6_L:[12.64,0,40],CE_Leg_7_L:[-4.81,0,40],CE_Leg_8_L:[-20,0,40],CE_Leg_1_R:[19.72,0,-40],CE_Leg_2_R:[4.38,0,-40],CE_Leg_3_R:[-13.02,0,-40],CE_Leg_4_R:[-24.29,0,-40],CE_Leg_5_R:[-24.14,0,-40],CE_Leg_6_R:[-12.64,0,-40],CE_Leg_7_R:[4.81,0,-40],CE_Leg_8_R:[20,0,-40]},{CE_Neck_2:[-2.83,0,0],CE_Tail_1:[0,-8.97,0],CE_Tail_2:[0,-7.35,0],CE_Tail_3:[0,-2.28,0],CE_Tail_4:[0,3.86,0],CE_Tail_5:[0,8.19,0],CE_Tail_6:[0,8.67,0],CE_Tail_7:[0,5.07,0],CE_Tail_8:[0,-0.92,0],CE_Leg_1_L:[-25.69,0,40],CE_Leg_2_L:[-21.06,0,40],CE_Leg_3_L:[-6.53,0,40],CE_Leg_4_L:[11.07,0,40],CE_Leg_5_L:[23.47,0,40],CE_Leg_6_L:[24.83,0,40],CE_Leg_7_L:[14.51,0,40],CE_Leg_8_L:[-2.63,0,40],CE_Leg_1_R:[25.69,0,-40],CE_Leg_2_R:[21.06,0,-40],CE_Leg_3_R:[6.53,0,-40],CE_Leg_4_R:[-11.07,0,-40],CE_Leg_5_R:[-23.47,0,-40],CE_Leg_6_R:[-24.83,0,-40],CE_Leg_7_R:[-14.51,0,-40],CE_Leg_8_R:[2.63,0,-40]}],tl:{LASER:{dur:0.75,hit:0.15,keys:[[0,{}],[0.1,{CE_Neck_2:[-6,0,0]}],[0.55,{CE_Neck_2:[-6,0,0]}],[0.75,{}]]},CRUNCH:{dur:0.8,hit:0.38,keys:[[0,{}],[0.15,{CE_Neck_2:[-5,10,0],CE_Shoulder_R:[0,25,35]}],[0.35,{CE_Neck_1:[22,0,0],CE_Neck_2:[15,-10,0],CE_Shoulder_R:[0,-80,5],CE_Elbow_R:[0,0,-10]}],[0.55,{CE_Neck_1:[22,0,0],CE_Neck_2:[15,-10,0],CE_Shoulder_R:[0,-80,5],CE_Elbow_R:[0,0,-10]}],[0.8,{}]]},DIG:{dur:1.5,hit:1.15,keys:[[0,{}],[0.3,{CE_Neck_1:[25,0,0],CE_Neck_2:[25,0,0],CE_Shoulder_L:[0,70,20],CE_Wrist_L:[60,0,0]},0],[0.5,{CE_Neck_1:[25,0,0],CE_Neck_2:[25,0,0],CE_Shoulder_L:[0,70,20],CE_Wrist_L:[60,0,0]},-3],[1.05,{CE_Neck_1:[25,0,0],CE_Neck_2:[25,0,0],CE_Shoulder_L:[0,70,20],CE_Wrist_L:[60,0,0]},-3],[1.25,{CE_Neck_1:[-15,0,0],CE_Shoulder_L:[0,0,-50],CE_Shoulder_R:[0,0,50]},0.5],[1.5,{}]]}},bite:[[0,0],[0.04,-3.64],[0.08,-12.32],[0.12,-22.68],[0.16,-31.36],[0.2,-35],[0.24,-35],[0.28,-35],[0.32,8],[0.36,8],[0.4,8],[0.44,8],[0.48,8],[0.52,8],[0.56,8],[0.6,0],[0.64,0],[0.68,0],[0.72,0],[0.76,0],[0.8,0]]});
+// #355: Razor (degrees, YZX; its joints rest at 0, as modelled: a joint a pose leaves out is at rest). Its walk: two diagonal
+// pairs of blade legs (FL + BR, then FR + BL) swinging, each lifted out as it swings forward, its arms swaying and its body
+// turning a little; each move's ready pose (its wind-up) and hit pose; down, its legs splayed and its arms drooping
+MODEL_POSES.razor = (() => {
+  const walk = Array.from({ length: 8 }, (_, i) => {
+    const a = i / 8 * Math.PI * 2, leg = (b, s) => [+(16 * Math.sin(b)).toFixed(2), 0, +(s * 10 * Math.max(0, Math.cos(b))).toFixed(2)];
+    return { RZ_Hip_FL: leg(a, 1), RZ_Hip_BR: leg(a, -1), RZ_Hip_FR: leg(a + Math.PI, -1), RZ_Hip_BL: leg(a + Math.PI, 1),
+      RZ_Shoulder_L: [+(5 * Math.sin(a)).toFixed(2), 0, 0], RZ_Shoulder_R: [+(-5 * Math.sin(a)).toFixed(2), 0, 0], RZ_Body: [0, +(3 * Math.sin(a)).toFixed(2), 0] };
+  });
+  return {
+    stance: { RZ_Body: [0, 0, 0] }, walk,
+    ready: {
+      stomp: { RZ_Body: [-10, 0, 0], RZ_Hip_FL: [-35, 0, 12], RZ_Hip_FR: [-35, 0, -12], RZ_Shoulder_L: [0, 0, 15], RZ_Shoulder_R: [0, 0, -15] },
+      shoot: { RZ_Body: [4, 0, 0], RZ_Shoulder_L: [65, -25, 0], RZ_Shoulder_R: [65, 25, 0], RZ_Elbow_L: [30, 0, 0], RZ_Elbow_R: [30, 0, 0] },
+      smash: { RZ_Body: [-10, 0, 0], RZ_Shoulder_L: [0, 0, 35], RZ_Shoulder_R: [0, 0, -35], RZ_Elbow_L: [0, 0, 25], RZ_Elbow_R: [0, 0, -25] },
+    },
+    hit: {
+      stomp: { RZ_Body: [6, 0, 0], RZ_Hip_FL: [8, 0, -4], RZ_Hip_FR: [8, 0, 4] },
+      shoot: { RZ_Body: [0, 0, 0], RZ_Shoulder_L: [52, -25, 0], RZ_Shoulder_R: [52, 25, 0], RZ_Elbow_L: [8, 0, 0], RZ_Elbow_R: [8, 0, 0] },
+      smash: { RZ_Body: [15, 0, 0], RZ_Shoulder_L: [110, -20, 0], RZ_Shoulder_R: [110, 20, 0], RZ_Elbow_L: [20, 0, 0], RZ_Elbow_R: [20, 0, 0] },
+    },
+    down: { RZ_Body: [6, 0, 0], RZ_Hip_FL: [0, 0, 25], RZ_Hip_BL: [0, 0, 25], RZ_Hip_FR: [0, 0, -25], RZ_Hip_BR: [0, 0, -25], RZ_Shoulder_L: [0, 0, -45], RZ_Shoulder_R: [0, 0, 45] },
+  };
+})();
 const DEG = Math.PI / 180, Z3 = [0, 0, 0];
 const Models = {
   ready: {}, status: {}, info: {}, done: null,
-  kinds: ['knight', 'ninja', 'minion', 'satellite', 'copier', 'centipede'],   // (#141: the Centipede)
+  kinds: ['knight', 'ninja', 'minion', 'satellite', 'copier', 'centipede', 'razor'],   // (#141: the Centipede; #355: Razor)
   load() {
     if (this.done) return this.done;
     if (location.protocol === 'file:') { for (const k of this.kinds) this.status[k] = 'skipped'; return (this.done = Promise.resolve(this.status)); }
@@ -7216,6 +7292,7 @@ function modelRobot(k, paint) {
   if (k === 'ninja') md.blades = [kept.NJ_FinL, kept.NJ_FinR];
   if (k === 'satellite') md.wings = [joints.SAT_Panel_L, joints.SAT_Panel_R];   // (satellitePose tilts them on x, as it does the wings built in code)
   if (k === 'centipede') centRig(md, joints, [body.getObjectByName('CE_LaserLens_L@'), body.getObjectByName('CE_LaserLens_R@')]);   // #141
+  if (k === 'razor') razorRig(md, [kept.RZ_Saw_Head, kept.RZ_Saw_L, kept.RZ_Saw_R], [body.getObjectByName('RZ_Muzzle_L@'), body.getObjectByName('RZ_Muzzle_R@')]);   // #355
   return md;
 }
 // The model poses (MODEL_POSES: degrees, YZX, a joint missing is at rest). pmix: a + (b − a) × w, joint by joint (the Euler
@@ -7571,6 +7648,74 @@ function buildCentipede(paint) {
   centRig(md, J, lenses);
   return md;
 }
+// #355: Razor's rig, on its model or the one built in code: its three saw discs (saws: the head's spins on its z, the side
+// ones' on x), its two gun muzzles (where its rounds leave from), and its stomp's shockwave (a flat glowing ring on the
+// ground, hidden till it stomps: it isn't in the .glb), on its root so it rings out round where it stands
+function razorRig(md, saws, muzzles) {
+  md.saws = saws; md.muzzles = muzzles;
+  const geo = new THREE.RingGeometry(0.9, 1, 48, 1); geo.rotateX(-Math.PI / 2);
+  const rm = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 0.35, 0.2), toneMapped: false, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
+  md.ring = new THREE.Mesh(geo, rm); md.ring.visible = false; md.ring.position.y = 0.35; md.root.add(md.ring);
+  const g0 = md.glow.dispose.bind(md.glow); md.glow.dispose = () => { g0(); rm.dispose(); };   // (removeRobot frees the ring's material too)
+}
+// #355: Razor built in code, for when its model isn't in (offline, a 404, file://): the model's own joints, by name and in their
+// places (so the same poses drive it), each with a plain piece: a jagged dark nine-sided body with its crest of red spikes,
+// a steel saw disc on top with a glowing star hub and one on each side, two long arms up and out to red spiky guns, and four
+// long steel blade legs out to their points
+function buildRazor(paint) {
+  const mdl = modelRobot('razor', paint); if (mdl) return mdl;
+  const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
+  const { armour, glow } = robotMats(paint), metal = { metalness: 0.45, roughness: 0.45 }, steel = { metalness: 0.85, roughness: 0.25 };
+  const J = {}, sc = new THREE.Group(), fit = new THREE.Group(); fit.rotation.y = Math.PI; fit.scale.setScalar(RAZOR.scale); fit.add(sc); body.add(fit);
+  const node = (n, parent, p) => { const g = new THREE.Group(); g.name = n; g.rotation.order = 'YZX'; g.position.set(p[0], p[1], p[2]); parent.add(g); J[n] = g; return g; };
+  // a bar from a to b (in its parent's space), r thick, tapering to rt at b
+  const bar = (parent, a, b, r, rt, color, opts, seg = 6) => {
+    const A = new V3(...a), d = new V3(...b).sub(A), L = d.length(), m = cyl(rt, r, L, color, opts, seg);
+    m.position.copy(A).addScaledVector(d, 0.5); m.quaternion.setFromUnitVectors(UP, d.normalize()); parent.add(m); return m;
+  };
+  const sawDisc = (n, parent, p, axis, R) => {
+    const g = new THREE.Group(); g.name = n; g.position.set(...p); parent.add(g);
+    const d = new THREE.Mesh(new THREE.CylinderGeometry(R + 0.1, R + 0.1, 0.09, 14), mat(paint.ram, steel)); d.castShadow = true;
+    if (axis === 'z') d.rotation.x = Math.PI / 2; else d.rotation.z = Math.PI / 2;
+    g.add(d);
+    for (let k = 0; k < 7; k++) { const t = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 0.09), mat(paint.ram, steel)), a = k / 7 * Math.PI * 2;   // its raked teeth
+      if (axis === 'z') { t.position.set(Math.cos(a) * (R + 0.12), Math.sin(a) * (R + 0.12), 0); t.rotation.z = a + 0.6; } else { t.position.set(0, Math.sin(a) * (R + 0.12), Math.cos(a) * (R + 0.12)); t.rotation.x = -a - 0.6; }
+      g.add(t); }
+    return g;
+  };
+  const B = node('RZ_Body', sc, [0, 2.4, 0]);
+  const hull = ownMesh(new THREE.CylinderGeometry(0.76, 1.05, 1.3, 9), armour); hull.position.y = 0.05; B.add(hull);
+  const belt = cyl(0.95, 0.95, 0.25, paint.stripe, metal, 9); belt.position.y = -0.55; B.add(belt);
+  for (let k = 0; k < 9; k++) { const a = k / 9 * Math.PI * 2, c = Math.cos(a), s = Math.sin(a); bar(B, [c * 0.62, 0.6, s * 0.62], [c * 0.97, 1.05, s * 0.97], 0.16, 0.01, paint.stripe, metal, 4); }   // its jagged crest
+  bar(B, [0, 0.6, 0], [0, 0.85, 0], 0.22, 0.18, paint.dark, metal);
+  const saws = [sawDisc('RZ_Saw_Head', B, [0, 1.45, 0], 'z', 0.62), sawDisc('RZ_Saw_L', B, [1.22, 0.1, -0.05], 'x', 0.5), sawDisc('RZ_Saw_R', B, [-1.22, 0.1, -0.05], 'x', 0.5)];
+  const hub = ownMesh(new THREE.CylinderGeometry(0.24, 0.24, 0.08, 5), glow); hub.rotation.x = Math.PI / 2; hub.position.set(0, 1.45, 0.1); B.add(hub);
+  const muzzles = [];
+  for (const s of [1, -1]) {
+    const S = s > 0 ? 'L' : 'R';
+    const sh = node('RZ_Shoulder_' + S, B, [s * 0.8, 0.55, 0]);
+    bar(sh, [0, -0.15, 0], [s * 0.25, 0.2, 0], 0.3, 0.16, paint.stripe, metal, 5);
+    bar(sh, [0, 0, 0], [s * 0.95, 0.8, 0.05], 0.17, 0.13, paint.frame, metal);
+    const el = node('RZ_Elbow_' + S, sh, [s * 0.95, 0.8, 0.05]);
+    el.add(ball(0.17, paint.dark, metal));
+    bar(el, [0, 0, 0], [s * 0.6, 1.0, 0.1], 0.13, 0.11, paint.frame, metal);
+    const gun = bar(el, [s * 0.6, 1.0, 0.1], [s * 1.0, 1.66, 0.17], 0.24, 0.2, paint.stripe, metal, 8);
+    for (let k = 0; k < 6; k++) { const a = k / 6 * Math.PI * 2, sp = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.34, 4), mat(paint.ram, steel)); sp.position.set(Math.cos(a) * 0.26, (k % 2) * 0.2 - 0.1, Math.sin(a) * 0.26); sp.rotation.z = -Math.cos(a) * 1.3; sp.rotation.x = Math.sin(a) * 1.3; gun.add(sp); }   // its spikes
+    const mz = ownMesh(new THREE.SphereGeometry(0.1, 8, 6), glow); mz.position.set(s * 1.15, 1.92, 0.19); el.add(mz);
+    const at = new THREE.Object3D(); at.position.copy(mz.position); el.add(at); muzzles.push(at);
+  }
+  for (const [S, sx, sz] of [['FL', 1, 1], ['FR', -1, 1], ['BL', 1, -1], ['BR', -1, -1]]) {
+    const hip = node('RZ_Hip_' + S, B, [sx * 0.55, -0.55, sz * 0.45]);
+    bar(hip, [0, 0, 0], [sx * 0.8, 0.7, sz * 0.7], 0.17, 0.14, paint.frame, metal);
+    bar(hip, [sx * 0.8, 0.7, sz * 0.7], [sx * 1.0, 1.2, sz * 0.85], 0.15, 0.01, paint.stripe, metal, 4);
+    bar(hip, [sx * 0.8, 0.7, sz * 0.7], [sx * 1.3, -0.65, sz * 1.2], 0.22, 0.15, paint.ram, steel, 4);
+    bar(hip, [sx * 1.3, -0.65, sz * 1.2], [sx * 1.5, -1.85, sz * 1.4], 0.15, 0.01, paint.ram, steel, 4);
+  }
+  root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  const md = { root, body, legs: [], glow, armour, gl: { k: 'razor', joints: J, cur: {} }, model: null, ...robotHud(root, ...MODELS.razor.hud) };
+  razorRig(md, saws, muzzles);
+  return md;
+}
 // #123: the satellite (the boys' drawing, #117 page 1): a round body with its glitch-red eye and a dark band, two long
 // solar-panel wings out either side on struts (each panel in cells, as drawn), a dish underneath with the glowing emitter
 // its link beams leave from (ROBOT_TYPES.satellite.beamY), and an antenna. The wings tilt on their struts (wings)
@@ -7740,6 +7885,23 @@ const ROBOT_TYPES = {
     hot: (r) => r.ai.mode === 'windup' || !!r.mv,
     flash: (r) => (r.state === 'glitched' && r.ai.mode === 'windup' ? 0.35 + 0.3 * Math.sin(r.t * 24) : 0),
     sparkBox: [3, 6, 0.5, 4],
+  },
+  // #355: Razor, the third boss (RAZOR: its numbers; one of the boys' drawings). Tall on its four blade legs; SMASH up close,
+  // STOMP's shockwave far round it and SHOOT at range (razorAI; the stomp's ring runs in tick). Beaten like the Knight and the
+  // Centipede: its bigger board (bossPlan, cfg.board), its rare part (the 💿 saw blade) and its trophy, and it doesn't join the
+  // squad. flash: its armour pulses red through every wind-up, with the ❗ (hot)
+  razor: {
+    ic: 'razor', health: RAZOR.health, hitY: 2.6 * RAZOR.scale, hitR: 1.5 * RAZOR.scale, top: 5.8 * RAZOR.scale, beamY: 2.4 * RAZOR.scale,
+    spec: { topSpeed: RAZOR.topSpeed, backSpeed: 1.5, accel: 2.2, brake: 5, legTurn: RAZOR.legTurn, torsoTurn: 1.2, stride: 2.4 * RAZOR.scale, radius: RAZOR.radius },
+    paint: { armour: '#3a3f4c', frame: '#2a2e38', dark: '#0d0f14', ram: '#c9ced8', stripe: '#8c0a14', glow: '#ff2f5b' },
+    build: buildRazor, ai: razorAI, ally: allyAI, pose: razorPose, tick: razorTick,
+    parts: ['armour', 'motor', 'battery', 'wiring'], rare: RAZOR.part,
+    boss: true, noSquad: true, name: RAZOR.name, cfg: RAZOR,
+    notice: RAZOR.notice, downTime: RAZOR.downTime, weight: RAZOR.weight, shockK: RAZOR.shockK, pushK: RAZOR.pushK,
+    tell: 'raise',       // it stops and raises its blades, its guns or its arms (its armour pulsing red) before every move
+    hot: (r) => r.ai.mode === 'windup',
+    flash: (r) => (r.state === 'glitched' && r.ai.mode === 'windup' ? 0.35 + 0.3 * Math.sin(r.t * 24) : 0),
+    sparkBox: [4, 3, 2.4 * RAZOR.scale, 3],
   },
   // #123: the satellite (SATELLITE: its numbers). It floats high (flies: no ground robot's ram, stomp, kick or sword reaches it as a
   // squadmate; high: out of a punch's or kick's reach while it's up, and the cannon's lock-on aims up at it) and never attacks:
@@ -9311,6 +9473,168 @@ function centipedePose(r, md, dt, mode) {
   const up = Math.max(0, -r.lift);
   md.back.position.y = md.fill.position.y = md.barY + up; md.iconY = md.iconY0 + up;
   md.body.position.y = damp(md.body.position.y, down ? -0.25 * C.scale : 0, 6, dt);
+}
+
+// ---------------------------------------------------------------------------
+// #355 Razor (one of the boys' drawings: its three moves). Glitched, it stalks its target on its blade legs, turning slowly
+// (RAZOR.legTurn). It picks a move by how far off its target is: SMASH within its reach and arc, STOMP within stomp.max (its
+// shockwave rings out to stomp.reach), SHOOT from shoot.min off while it faces its target. Each starts with a wind-up
+// (razorWindup: it stops and won't turn, the ❗, its armour pulsing red and its saws spinning faster), then lands at the end
+// of it (the stomp's ring then runs on its own clock in razorTick). r.rz counts it all for the hooks: stomps, shots (rounds
+// fired), smashes, hits and misses by move (stomp: bodies its ring hit, and stomps that hit nothing), cleared (bodies a jump
+// carried over the ring), launched (players a smash threw up), dealt, last { what, hit }, log (the last 24 { what, t })
+// ---------------------------------------------------------------------------
+const razorNote0 = () => ({ stomps: 0, shots: 0, smashes: 0, hits: { stomp: 0, smash: 0 }, misses: { stomp: 0, smash: 0 }, cleared: 0, launched: 0, dealt: 0, last: null, log: [] });
+function razorNote(r, what) {
+  const N = r.rz ||= razorNote0();
+  if (what) { N.log.push({ what, t: r3(r.t) }); if (N.log.length > 24) N.log.shift(); }
+  return N;
+}
+const smashReach = (r, b) => r.spec.radius + bodyR(b) + RAZOR.smash.reach;
+function inSmash(r, b, k = 1) {
+  const dx = b.pos.x - r.pos.x, dz = b.pos.z - r.pos.z;
+  return Math.hypot(dx, dz) <= smashReach(r, b) && Math.abs(wrapAngle(Math.atan2(-dx, -dz) - r.legHeading)) <= RAZOR.smash.arc * k;
+}
+// the wind-up before move w ('stomp' | 'shoot' | 'smash') at tgt: it stops, and doesn't turn till the move lands
+function razorWindup(r, w, tgt) {
+  const ai = r.ai; ai.mode = 'windup'; ai.w = w; ai.t = RAZOR[w].windup; ai.foe = tgt || null;
+  r.input.throttle = r.input.turn = 0;
+  razorNote(r, 'ready ' + w);
+  const k = loud(r.pos); if (k > 0) Sfx.snort(k);
+}
+// STOMP lands: its front blades slam down and the shockwave starts ringing out (razorRing, each tick, as it grows)
+function razorStomp(r) {
+  const K = RAZOR.stomp, N = razorNote(r, 'stomp'); N.stomps++;
+  r.stompT = K.reach / K.speed; r.ring = { done: new Set(), hit: [] };
+  for (let a = 0; a < 8; a++) Impacts.puff(new V3(r.pos.x - Math.sin(a) * 4, groundH(r.pos.x, r.pos.z), r.pos.z - Math.cos(a) * 4), 2, 2);
+  const k = loud(r.pos); if (k > 0) { Sfx.whack(k); Sfx.noise(0.5, 0.25 * k, 500, 0, 0.6); }
+}
+// the shockwave, a tick on: its edge is stompT's way out (stomp.speed m/s); each running mech or ground squadmate it reaches
+// (to the body's edge) is hit once as it passes, unless its feet are over stomp.feet (a jump clears it). A body that comes in
+// behind the ring (more than stomp.band m inside its edge) is past it. When it's out at stomp.reach it's done
+function razorRing(r, dt) {
+  const K = RAZOR.stomp, Rg = r.ring; if (!Rg) return;
+  r.stompT = Math.max(0, r.stompT - dt);
+  const R = K.reach - r.stompT * K.speed, N = razorNote(r);
+  for (const b of [...Game.mechs, ...Game.squad]) {
+    if (Rg.done.has(b) || !kickable(b)) continue;
+    const dx = b.pos.x - r.pos.x, dz = b.pos.z - r.pos.z, d = Math.hypot(dx, dz), e = d - bodyR(b);
+    if (e > R) continue;
+    Rg.done.add(b);
+    if (e < R - K.band - K.speed * dt) continue;          // already inside the ring as it began to count it: it passed
+    if (Axes.feet(b) >= K.feet) { N.cleared++; razorNote(r, 'cleared'); continue; }
+    const dealt = hurtMech(b, K.dmg * linkHit(r), 'rstomp'), kb = (b.fx?.push ?? 1) * K.push, u = d || 1;   // (#123: × a satellite's link)
+    b.push.x += (d ? dx / u : -Math.sin(r.legHeading)) * kb; b.push.z += (d ? dz / u : -Math.cos(r.legHeading)) * kb;
+    Sparks.burst(b.pos.x, b.pos.y + 1, b.pos.z, 22, SPARK_HOT, 9);
+    N.dealt = r3(N.dealt + dealt); Rg.hit.push(b.type ? b.id : 'p' + b.human?.idx); N.hits.stomp++;
+  }
+  if (r.stompT <= 0) {
+    if (!Rg.hit.length) N.misses.stomp++;
+    N.last = { what: 'stomp', hit: Rg.hit }; r.ring = null;
+  }
+}
+// SHOOT lands: each gun fires a round (ROBOT_HITS.rshot, shoot.dmg) from its muzzle at its target's middle (or straight ahead,
+// level, with none). Returns the rounds fired
+function razorShoot(r) {
+  const K = RAZOR.shoot, N = razorNote(r, 'shoot'), md = r.model, f = r.ai.foe, h = r.legHeading;
+  const b = f && (Game.mechs.includes(f) || Game.squad.includes(f)) && kickable(f) ? f : nearestFoe(r, true);
+  md.root.updateMatrixWorld(true);
+  let n = 0;
+  for (let i = 0; i < 2; i++) {
+    const s = i ? -1 : 1, mz = md.muzzles?.[i];
+    const from = mz ? mz.getWorldPosition(new V3()) : new V3(r.pos.x - Math.cos(h) * s * 3, r.pos.y + 8, r.pos.z + Math.sin(h) * s * 3);
+    const to = b ? aimPoint(b) : new V3(from.x - Math.sin(h) * 50, from.y, from.z - Math.cos(h) * 50);
+    Bullets.fire(from, to.sub(from).normalize(), r, 'rshot', K.dmg);
+    Sparks.burst(from.x, from.y, from.z, 10, SPARK_HOT, 6); n++;
+  }
+  N.shots += n; N.last = { what: 'shoot', hit: [] };
+  r.shootT = K.recoil;
+  const k = loud(r.pos); if (k > 0) { Sfx.snipe(k); Sfx.snipe(k); }
+  return n;
+}
+// a player's mech thrown up into the air by a SMASH: RAZOR.smash.launch m up (higher still if it was already rising), on
+// the same hop a jump uses, so it lands as a jump does (#355: hurtMech, on the page whose mech it is)
+function razorLaunch(m) {
+  const H = RAZOR.smash.launch, g = UPGRADE.gravity;
+  if (m.hop) { if (m.hop.y < H) m.hop.v = Math.max(m.hop.v, Math.sqrt(2 * g * (H - m.hop.y))); }
+  else m.hop = { y: 0, v: Math.sqrt(2 * g * H), peak: 0 };
+  m.hop.launched = true; m.launched = (m.launched || 0) + 1;
+  Sparks.burst(m.pos.x, m.pos.y + 1, m.pos.z, 18, SPARK_HOT, 7);
+}
+// SMASH lands: every running mech or ground squadmate in its reach and arc takes smash.dmg and is pushed back; a player's mech
+// is thrown up into the air too (razorLaunch, from hurtMech). Returns how many it hit
+function razorSmash(r) {
+  const K = RAZOR.smash, N = razorNote(r, 'smash'), hit = [];
+  N.smashes++; r.smashT = K.swing;
+  for (const b of [...Game.mechs, ...Game.squad]) {
+    if (!kickable(b) || !inSmash(r, b)) continue;
+    const up = !b.type ? b.launched || 0 : 0;
+    const dealt = hurtMech(b, K.dmg * linkHit(r), 'rsmash'), dx = b.pos.x - r.pos.x, dz = b.pos.z - r.pos.z, d = Math.hypot(dx, dz) || 1, kb = (b.fx?.push ?? 1) * K.push;   // (#123: × a satellite's link)
+    b.push.x += dx / d * kb; b.push.z += dz / d * kb;
+    if (!b.type && (b.launched || 0) > up) N.launched++;
+    Sparks.burst(b.pos.x - dx / d * bodyR(b), r.pos.y + 2, b.pos.z - dz / d * bodyR(b), 26, SPARK_HOT, 10);
+    N.dealt = r3(N.dealt + dealt); hit.push(b.type ? b.id : 'p' + b.human?.idx);
+  }
+  if (hit.length) N.hits.smash += hit.length; else N.misses.smash++;
+  N.last = { what: 'smash', hit };
+  const k = loud(r.pos); if (k > 0) { Sfx.swing(); Sfx.whack(k); }
+  return hit.length;
+}
+function razorAI(r, dt) {
+  const ai = r.ai, inp = r.input, K = RAZOR;
+  inp.boost = false; inp.aimYaw = r.legHeading;
+  ai.t = (ai.t ?? 0) - dt; ai.stompT = (ai.stompT ?? 2) - dt; ai.shootT = (ai.shootT ?? 1.5) - dt; ai.smashT = (ai.smashT ?? 0) - dt;
+  if (ai.mode === 'windup') {
+    inp.throttle = inp.turn = 0;                         // committed: it doesn't turn as it winds up, so stepping aside dodges
+    if (ai.t > 0) return;
+    if (ai.w === 'stomp') { razorStomp(r); ai.stompT = K.stomp.cool; ai.t = 0.8; }
+    else if (ai.w === 'shoot') { razorShoot(r); ai.shootT = K.shoot.cool; ai.t = 0.6; }
+    else { razorSmash(r); ai.smashT = K.smash.cool; ai.t = 0.7; }
+    ai.mode = 'recover';
+    return;
+  }
+  if (ai.mode === 'recover') { inp.throttle = inp.turn = 0; if (ai.t > 0) return; ai.mode = 'stalk'; }
+  const tgt = nearestFoe(r, true);
+  if (!engaged(r, tgt)) { roam(r, dt, 0.5); return; }
+  ai.mode = 'stalk';
+  const dx = tgt.pos.x - r.pos.x, dz = tgt.pos.z - r.pos.z, dist = Math.hypot(dx, dz), off = Math.abs(wrapAngle(Math.atan2(-dx, -dz) - r.legHeading));
+  steer(r, tgt.pos.x, tgt.pos.z, 1);
+  if (dist < smashReach(r, tgt) - 0.6) inp.throttle = 0;   // close enough: it only turns (slowly) to face its target
+  if (ai.smashT <= 0 && inSmash(r, tgt, 0.7)) razorWindup(r, 'smash', tgt);
+  else if (ai.stompT <= 0 && !r.ring && dist <= K.stomp.max) razorWindup(r, 'stomp', tgt);
+  else if (ai.shootT <= 0 && dist >= K.shoot.min && off <= K.shoot.aim) razorWindup(r, 'shoot', tgt);
+}
+// each tick after it walks: it stays on the ground; its stomp's ring rings out; the shot's recoil and the smash's swing clocks
+function razorTick(r, dt) {
+  r.lift = Math.max(0, r.lift - 14 * dt);
+  if (r.ring) { if (r.state === 'glitched') razorRing(r, dt); else { r.ring = null; r.stompT = 0; } }
+  r.shootT = Math.max(0, (r.shootT || 0) - dt); r.smashT = Math.max(0, (r.smashT || 0) - dt);
+}
+// its look, on its model or the one built in code (the same joints): its walk (diagonal pairs of blade legs stepping, its
+// arms swaying); each wind-up its move's ready pose (STOMP: its front blades raised, leaning back; SHOOT: both guns swung down
+// to aim ahead; SMASH: both arms up over its head), reached by 80% of it; then the move's hit pose (STOMP: the blades slammed
+// down; SHOOT: the guns kicking back; SMASH: the arms smashed down in front); down, its legs splay and it sinks, its arms
+// drooping. Its saws always spin (faster through a wind-up, slowing to a stop when it's down); the stomp's ring on the ground
+function razorPose(r, md, dt, mode) {
+  const down = mode === 'down' || mode === 'repair', P = MODEL_POSES.razor, ai = r.ai, K = RAZOR;
+  let tgt, k = 10;
+  if (down) { tgt = P.down; k = 6; }
+  else if (mode === 'windup' && K[ai.w]) { tgt = pmix(P.stance, P.ready[ai.w], Math.min(1, clamp(1 - ai.t / K[ai.w].windup, 0, 1) / 0.8)); k = 14; }
+  else if (r.smashT > 0) { tgt = pmix(P.ready.smash, P.hit.smash, Math.min(1, clamp(1 - r.smashT / K.smash.swing, 0, 1) * 1.6)); k = 40; }
+  else if (r.shootT > 0) { tgt = pmix(P.hit.shoot, P.ready.shoot, clamp(1 - r.shootT / K.shoot.recoil, 0, 1)); k = 40; }
+  else if (r.stompT > K.stomp.reach / K.stomp.speed - 0.4) { tgt = P.hit.stomp; k = 40; }
+  else tgt = modelGait(r, P);
+  modelPose(md, tgt, k, dt);
+  const spin = down ? 0 : mode === 'windup' ? 26 : 12;
+  md.sawSpin = damp(md.sawSpin ?? 12, spin, down ? 1.2 : 4, dt);
+  if (md.saws) { const a = md.sawSpin * dt; if (md.saws[0]) md.saws[0].rotation.z += a; if (md.saws[1]) md.saws[1].rotation.x += a; if (md.saws[2]) md.saws[2].rotation.x -= a; }
+  if (md.ring) {
+    const on = r.stompT > 0 && !down, R = on ? Math.max(0.5, K.reach - r.stompT * K.speed) : 1;
+    md.ring.visible = on;
+    if (on) { md.ring.scale.set(R, 1, R); md.ring.material.opacity = 0.85 * clamp(r.stompT / 0.5, 0.2, 1); md.ring.rotation.y = -r.legHeading; }
+  }
+  md.body.position.y = damp(md.body.position.y, down ? -0.45 * K.scale : 0, 6, dt);
+  md.body.rotation.x = damp(md.body.rotation.x, down ? 0.12 : 0, 6, dt);
 }
 
 // #122 The Knight's axes in flight. Each goes straight along the ground from where it was thrown (KNIGHT.axe.speed m/s,
@@ -15656,6 +15980,12 @@ function partPiece(id) {
     for (let k = 0; k < 9; k++) { const t = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.2, 4), mat(steel, metal)); t.rotation.z = Math.PI; t.position.set(-1.1 + k * 0.22, -0.36, 0); s.add(t); }
     const grip = rbox(0.6, 0.75, 0.22, 0.12, P.hex, { metalness: 0.2, roughness: 0.5 }); grip.position.x = 1.05; s.add(grip);
     const hole = rbox(0.24, 0.36, 0.26, 0.08, '#1a1f2c', metal); hole.position.set(1.1, 0.05, 0); s.add(hole);
+  } else if (id === 'blade') {
+    // #355: one of Razor's saw blades, on the slant: a steel disc with its raked teeth round the rim and a red star hub
+    const s = new THREE.Group(); g.add(s); s.rotation.set(Math.PI / 2 - 0.5, 0, 0.3);
+    s.add(cyl(0.9, 0.9, 0.08, steel, metal, 28));
+    for (let k = 0; k < 12; k++) { const a = k / 12 * Math.PI * 2, t = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.3, 4), mat(steel, metal)); t.position.set(Math.cos(a) * 0.98, 0, Math.sin(a) * 0.98); t.rotation.set(0, -a, -Math.PI / 2 + 0.5); s.add(t); }
+    const hub = cyl(0.3, 0.3, 0.14, P.hex, metal, 5); s.add(hub);
   }
   return g;
 }
@@ -16203,7 +16533,7 @@ const Two = {
   // a robot's pose: numbers, then what its own animation needs
   pose(r) {
     const ai = r.ai || {}, x = {};
-    if (r.air) x.a = r2(r.air.u || 0); for (const k of ['kickT', 'swipeT', 'throwT', 'axeOut', 'printT', 'sputter']) if (r[k] > 0) x[k] = r2(r[k]);
+    if (r.air) x.a = r2(r.air.u || 0); for (const k of ['kickT', 'swipeT', 'throwT', 'axeOut', 'printT', 'sputter', 'stompT', 'shootT', 'smashT']) if (r[k] > 0) x[k] = r2(r[k]);
     if (r.under) x.u = 1; if (r.ringWait) x.g = 1; if (r.shock > 0) x.s = r2(r.shock); if (r.charge) x.c = 1;
     if (ai.w && typeof ai.w === 'string') x.w = ai.w;
     if (ai.aimT > 0 && ai.aimAt?.pos) { const c = aimPoint(ai.aimAt); x.at = [r2(ai.aimT), r2(c.x), r2(c.y), r2(c.z)]; }
@@ -16468,14 +16798,14 @@ const Two = {
     r.state = a[9] === 1 ? 'down' : ally ? 'ally' : 'glitched';
     r.downT = twN(a[13], 0, 0, 1e4);
     let mode = typeof a[11] === 'string' && /^[a-zA-Z]{1,10}$/.test(a[11]) ? a[11] : 'stalk';
-    const cfg = r.type === 'knight' ? KNIGHT : r.type === 'centipede' ? CENTIPEDE : null;
+    const cfg = r.type === 'knight' ? KNIGHT : r.type === 'centipede' ? CENTIPEDE : r.type === 'razor' ? RAZOR : null;
     if (cfg) {
-      const ok = typeof X.w === 'string' && /^(sword|axe|laser|crunch|dig)$/.test(X.w) && Object.hasOwn(cfg, X.w) && cfg[X.w].windup > 0;
+      const ok = typeof X.w === 'string' && /^(sword|axe|laser|crunch|dig|stomp|shoot|smash)$/.test(X.w) && Object.hasOwn(cfg, X.w) && cfg[X.w].windup > 0;
       if (ok) r.ai.w = X.w; else if (mode === 'windup') mode = 'stalk';
     }
     r.ai.mode = mode; r.ai.t = twN(a[12], 0, 0, 1000);
     r.air = X.a != null ? { u: twN(X.a, 0, 0, 1) } : null;
-    for (const k of ['kickT', 'swipeT', 'throwT', 'axeOut', 'printT', 'sputter']) r[k] = twN(X[k], 0, 0, 60);
+    for (const k of ['kickT', 'swipeT', 'throwT', 'axeOut', 'printT', 'sputter', 'stompT', 'shootT', 'smashT']) r[k] = twN(X[k], 0, 0, 60);
     r.under = X.u === 1; r.ringWait = X.g === 1; r.shock = twN(X.s, 0, 0, 1e4); r.charge = null;
     if (X.n === 0 || X.n === 1) { if (r.type === 'knight') (r.kn ||= { swipes: 0 }).swipes = X.n; else if (r.type === 'ninja') (r.nj ||= { tries: 0 }).tries = X.n; }
     if (Array.isArray(X.at)) { const p = new V3(twN(X.at[1]), twN(X.at[2]), twN(X.at[3])); r.ai.aimT = twN(X.at[0], 0, 0, 60); r.ai.aimAt = { pos: p.setY(p.y - aimPoint({ pos: new V3() }).y) }; } else { r.ai.aimT = 0; r.ai.aimAt = null; }
@@ -16761,10 +17091,11 @@ const Waves = {
   fixed(n, m = this.mode()) { return !!MODES[modeOf(m)].waves[n]; },
   // #122 (Q9 A): is wave n a boss wave? Every BOSS_WAVE.every waves (5, 10, 15 …). Its boss: the Knight (the first boss; later
   // bosses can take later boss waves here)
-  // #141 (Q1 A): the Knight and the Centipede in turn: the Knight on the odd boss waves (5, 15, 25 …), the Centipede on the even
-  // ones (10, 20, 30 …), in every mode (a mode's written-out 'boss' is this too: Easy's wave 5 is the Knight)
+  // #141 (Q1 A): the Knight and the Centipede in turn. #355 (Daniel's decision B): three in turn, the Knight on 5, 20, 35 …,
+  // the Centipede on 10, 25, 40 …, Razor on 15, 30, 45 …, in every mode (a mode's written-out 'boss' is this too: Easy's wave
+  // 5 is the Knight)
   boss(n) { const E = BOSS_WAVE.every; return Number.isInteger(n) && n >= E && n % E === 0; },
-  bossOf(n) { return this.boss(n) ? ((n / BOSS_WAVE.every) % 2 ? 'knight' : 'centipede') : null; },
+  bossOf(n) { return this.boss(n) ? ['knight', 'centipede', 'razor'][(n / BOSS_WAVE.every - 1) % 3] : null; },   // #355: three in turn
   // #141: the first boss wave boss `type` comes on (null: none up to wave 99)
   firstOf(type) { for (let n = BOSS_WAVE.every; n <= 99; n += BOSS_WAVE.every) if (this.bossOf(n) === type) return n; return null; },
   // #123 (Q11): does wave n bring a satellite? Every wave from SATELLITE.from (5), boss waves too while BOSS_WAVE.satellite is on.
@@ -17021,6 +17352,15 @@ function robotState(r) {
       mv: r.mv ? { w: r.mv.w, t: r3(r.mv.t), pt: r3(r.mv.pt), ph: r.mv.ph, spot: r.mv.spot ? { x: r3(r.mv.spot.x), z: r3(r.mv.spot.z) } : null, went: r3(r.mv.went), trail: r.mv.trail } : null,
       under: !!r.under, balls: hitBalls(r).map((b) => b.map(r3)), beams: !!r.model.beams?.[0]?.visible, beamLen: r.model.beams?.[0]?.visible ? r3(r.model.beams[0].scale.z) : null,
       crunchIn: p0 ? inCrunch(r, p0) : null, model: r.model.model || null, joints: Object.keys(r.model.gl?.joints || {}).length, bodyShown: !!r.model.body.visible, boss: bossUp() === r } : null,
+    // #355: Razor: its counts (razorNote: stomps, shots, smashes, hits and misses by move, cleared, launched, dealt, last, log),
+    // w = the move it's winding up, windup = s left of it, stompT = s left of its stomp's ring (ring = how far out it is now),
+    // shootT / smashT = its recoil and swing clocks, smashIn = player 1 in SMASH's reach and arc, saws = its saws' spin (rad,
+    // the head saw's), sawCount, muzzles = its guns' muzzles found, model = the model it wears (null: built in code), joints,
+    // boss = the boss bar shows it
+    razor: r.type === 'razor' ? { ...JSON.parse(JSON.stringify(r.rz || razorNote0())), w: r.ai.mode === 'windup' ? r.ai.w : null, windup: r.ai.mode === 'windup' ? r3(r.ai.t) : null,
+      stompT: r3(r.stompT || 0), ring: r.stompT > 0 ? r3(RAZOR.stomp.reach - r.stompT * RAZOR.stomp.speed) : null, ringShown: !!r.model.ring?.visible, shootT: r3(r.shootT || 0), smashT: r3(r.smashT || 0),
+      smashIn: p0 ? inSmash(r, p0) : null, saws: r3(r.model.saws?.[0]?.rotation.z ?? 0), sawCount: (r.model.saws || []).filter(Boolean).length, muzzles: (r.model.muzzles || []).filter(Boolean).length,
+      model: r.model.model || null, joints: Object.keys(r.model.gl?.joints || {}).length, boss: bossUp() === r } : null,
     clone: r.clone ? { ...JSON.parse(JSON.stringify(r.clone)), paint: paintLook(r.model), eyes: [...new Set(r.model.eyes.map((L) => '#' + L.mat.emissive.getHexString()))],
       pilot: !!r.model.pilot, printed: r3(r.model.root.scale.y), pieces: upgradeLook(r.model)?.kinds ?? null, lastRail: r.lastRail ?? null, burst: r.ai.burst || 0, swing: r.swing?.w ?? null, charging: !!r.charge,
       spec: { topSpeed: r3(r.spec.topSpeed), legTurn: r3(r.spec.legTurn), radius: r.spec.radius } } : null,
@@ -17039,6 +17379,7 @@ window.__rb = {
   NINJA, WAVE,   // (#120)
   COPIER, Copier, Waves, Bullets,   // (#121)
   CENTIPEDE, hitBalls, bossPlan,   // (#141)
+  RAZOR, razorLaunch,   // (#355)
   BOSS_WAVE, KNIGHT, Axes, Bosses, START_WAVE,   // (#122: BOSS_WAVE is read when each wave comes out, so a switch set here counts from the next)
   SATELLITE, Satellites,   // (#123)
   MODELS, MODEL_POSES, Models,   // (#124)
@@ -17074,6 +17415,19 @@ window.__rb = {
     const m = /^windup-(laser|crunch|dig)$/.exec(w || '');
     if (m) { r.mv = null; r.under = false; centWindup(r, m[1], nearestFoe(r, true)); }
     else if (['laser', 'crunch', 'dig'].includes(w)) { r.ai.foe = nearestFoe(r, true); centStart(r, w); if (w === 'dig' && at) r.mv.spot = { x: at.x, z: at.z }; }
+    else return null;
+    return robotState(r);
+  },
+  // #355: Razor `id` lands move w now, as its brain would at the end of a wind-up ('stomp' | 'shoot' | 'smash'), or
+  // 'windup-stomp' | 'windup-shoot' | 'windup-smash' starts the wind-up instead (the move follows when it ends). Its target:
+  // the nearest (nearestFoe). Returns its state
+  razorAttack(id, w) {
+    const r = Game.robots.find((q) => q.id === id && q.type === 'razor'); if (!r || r.state !== 'glitched') return null;
+    const m = /^windup-(stomp|shoot|smash)$/.exec(w || ''), tgt = nearestFoe(r, true);
+    if (m) razorWindup(r, m[1], tgt);
+    else if (w === 'stomp') razorStomp(r);
+    else if (w === 'shoot') { r.ai.foe = tgt; razorShoot(r); }
+    else if (w === 'smash') razorSmash(r);
     else return null;
     return robotState(r);
   },

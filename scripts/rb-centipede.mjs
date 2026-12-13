@@ -5,10 +5,10 @@
 // its own headless Chrome (muted, not detached, killed with its profile deleted on every way out); the server is closed on
 // every way out too.
 //   logic    - at 1280 x 800, through window.__rb (manual ticks, so nothing depends on the machine's speed):
-//              * waves (Q1 A): in Easy, Normal and Hard the boss waves to 40 and each one's boss (Waves.bossOf): the Knight on 5,
-//                15, 25, 35 and the Centipede on 10, 20, 30, 40; wave 10 and wave 20 spawned fresh bring the Centipede (and no
-//                Knight), wave 15 the Knight; Easy's wave 5 is still the Knight alone; Hard's Centipede has 1.25 x Normal's
-//                health; ?wave=10 (a real start) brings it;
+//              * waves (Q1 A; #355: three bosses in turn): in Easy, Normal and Hard the boss waves to 40 and each one's boss
+//                (Waves.bossOf): the Knight on 5, 20, 35, the Centipede on 10, 25, 40 and Razor on 15, 30; wave 10 and wave 25
+//                spawned fresh bring the Centipede (and no Knight or Razor), waves 5 and 20 the Knight, wave 15 Razor; Easy's
+//                wave 5 is still the Knight alone; Hard's Centipede has 1.25 x Normal's health; ?wave=10 (a real start) brings it;
 //              * each move, measured on player 1's mech (its health before and after): LASER hits (14) at 16 m in front and
 //                misses at 23 m in front and 6 m to the side, landing at 0.15 s; CRUNCH hits (20) up close in front and misses
 //                out of its reach and behind it; DIG pops up under a standing mech (22), and misses one that moved away after
@@ -269,14 +269,14 @@ async function runLogic(C) {
   let r = await C.ev(String.raw`(() => { ${H} const o = {};
     for (const m of ['easy', 'normal', 'hard']) o[m] = { waves: R.bossWaves(40, m), of: R.bossWaves(40, m).map((n) => R.Waves.bossOf(n)) };
     return o; })()`);
-  for (const m of ['easy', 'normal', 'hard']) ok(`${m}: boss waves 5..40 alternate, Knight on 5, 15, 25, 35 and Centipede on 10, 20, 30, 40`, r[m].waves.join() === '5,10,15,20,25,30,35,40' && r[m].of.join() === 'knight,centipede,knight,centipede,knight,centipede,knight,centipede', r[m]);
+  for (const m of ['easy', 'normal', 'hard']) ok(`${m}: boss waves 5..40 in turn (#355), Knight on 5, 20, 35, Centipede on 10, 25, 40, Razor on 15, 30`, r[m].waves.join() === '5,10,15,20,25,30,35,40' && r[m].of.join() === 'knight,centipede,razor,knight,centipede,razor,knight,centipede', r[m]);
   const sp = {};
   for (const m of ['easy', 'normal', 'hard']) {
     await C.open(1280, 800, false);
     sp[m] = await C.ev(String.raw`(() => { ${H} R.manual(true); R.player('guest'); R.mode('${m}'); R.start(0); const w = {};
-      for (const n of [5, 10, 15, 20]) { empty(); const f = R.Waves.spawn(n); w[n] = { cent: f.filter((q) => q.type === 'centipede').map((q) => q.maxHealth), knight: f.filter((q) => q.type === 'knight').length, n: f.length }; }
+      for (const n of [5, 10, 15, 20, 25]) { empty(); const f = R.Waves.spawn(n); w[n] = { cent: f.filter((q) => q.type === 'centipede').map((q) => q.maxHealth), knight: f.filter((q) => q.type === 'knight').length, razor: f.filter((q) => q.type === 'razor').length, n: f.length }; }
       return w; })()`);
-    ok(`${m}: waves 10 and 20 bring one Centipede and no Knight; 5 and 15 the Knight and no Centipede`, [10, 20].every((n) => sp[m][n].cent.length === 1 && sp[m][n].knight === 0) && [5, 15].every((n) => sp[m][n].knight === 1 && sp[m][n].cent.length === 0), sp[m]);
+    ok(`${m}: waves 10 and 25 bring one Centipede and no other boss; 5 and 20 the Knight alone; 15 Razor alone (#355)`, [10, 25].every((n) => sp[m][n].cent.length === 1 && sp[m][n].knight === 0 && sp[m][n].razor === 0) && [5, 20].every((n) => sp[m][n].knight === 1 && sp[m][n].cent.length === 0 && sp[m][n].razor === 0) && sp[m][15].razor === 1 && sp[m][15].knight === 0 && sp[m][15].cent.length === 0, sp[m]);
   }
   ok(`Easy's wave 5 is still the Knight alone (${sp.easy[5].n} robot)`, sp.easy[5].n === 1 && sp.easy[5].knight === 1, sp.easy[5]);
   ok(`Hard's wave-10 Centipede has 1.25 x Normal's health (${sp.normal[10].cent[0]} -> ${sp.hard[10].cent[0]})`, Math.abs(sp.hard[10].cent[0] - sp.normal[10].cent[0] * 1.25) <= 1, { normal: sp.normal[10], hard: sp.hard[10] });
