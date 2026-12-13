@@ -310,9 +310,9 @@ function fnShadow(fn) {
 }
 // #378: the scope its parameter list runs in (see paramScope): the parameters, never fresh, and a function expression's own name.
 // A parameter that shares the function's name is a parameter, so not fresh. The body's names are listed too, but never fresh:
-// a default can't see the body's binding, yet dropping it would let a fresh binding further out (an enclosing const self = {},
-// or the function's own name) show through, so main's guard would catch a set this one misses. With them, this has the same
-// names as fnShadow(fn), each fresh only where fnShadow's is too, so isGlobalObj is true wherever it was with fnShadow.
+// a default can't see the body's binding, but this way a fresh binding further out (an enclosing const self = {}, or the
+// function's own name) never shows through, so this reading counts at least the sets main's fnShadow did. That is extra
+// strictness only: what keeps the guard never looser than main is the second reading, exactly as main's (MODES, below).
 function paramShadow(fn) {
   const pairs = fn.params.flatMap((p) => bound(p)).map((n) => [n, false]);
   if (fn.type === 'FunctionExpression' && fn.id) pairs.push([fn.id.name, true]);
