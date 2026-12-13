@@ -18,11 +18,22 @@
 //            and clear of the other HUD boxes, the reticle among them, with the ★ box on and then off
 // #373: the page sets no viewport-fit=cover, so the safe-area insets are 0 on a real phone and the touch row under 600 wide
 // is never narrowed by a notch: checked first, as a static check (turning it on means checking that row with emulated insets)
+// #373: the floor. A window on its side (wider than tall), keys or touch, is judged from 400 wide by 300 tall: the smallest
+// window the layout fits. Under 400 wide, with the keys, the boss bar meets the reticle and the wave chip, and the chips meet
+// the weapon slots, the speed bars and the compass. Under 300 tall, with the keys, the ★ box meets the speed bars and the wave
+// chip meets 🔩 🔍 🎒 (560x280); with touch the boss bar meets the reticle (on main as well). A size on its side under the
+// floor is still run (the boss's bar up and on screen, or none; every chip and energy bar shown and on screen; no page
+// errors) but its overlaps are not judged: its labels say so. Sizes on both sides of the floor are in the list (399x300 and
+// 400x300, 400x299 and 400x300), and a size upright is never under it. The floor is for #373's narrow windows, under 600
+// wide: a window 600 wide or more and under about 350 tall (640x300 to 1000x340) is not judged here and is not in the list;
+// with the keys its wave chip meets the chips' row or the boss bar, and at 300 tall the ★ box meets the pilot, on main as well
 //
 // Usage:
 //   node scripts/rb-boss-bar-layout.mjs [path.html] [--only waves,world,two] [--shots DIR] [--json]
 // Sizes: 360x740, 740x360, 390x844, 844x390, 568x320, 533x320, 540x360, 540x400, 580x420, 480x320, 768x1024,
-// 1024x768, 800x1280, 1280x800 (or SIZES=WxH,WxH; WxHt for touch only). The world's last boss is judged again with the ★ box off.
+// 1024x768, 800x1280, 1280x800, and #373's small windows on their side: 568x300, 540x300, 499x300, 480x305, 480x300,
+// 460x300, 459x320, 430x300, 400x300, and under the floor 399x300 and 400x299 (or SIZES=WxH,WxH; WxHt for touch only).
+// The world's last boss is judged again with the ★ box off.
 // Chrome: CHROME=/path, else Playwright's chrome-headless-shell, else Google Chrome / Chromium. Node 22+.
 // Exit 0 only if every check passes with no page errors; 1 on a failed check; 2 if a run could not finish.
 import { spawn } from 'node:child_process';
@@ -34,9 +45,15 @@ import { fileURLToPath } from 'node:url';
 
 // (a size ending in t is judged with touch only. #373: 480x320 is judged with the keys too: a laptop window
 // under 500 wide on its side, where the boss bar once crossed the reticle and the chips landed on the compass and weapons;
-// there the reticle, the wave chip, the compass, the speed bars and the weapon slots are judged against each other as well)
-const SIZES = (process.env.SIZES || '360x740,740x360,390x844,844x390,568x320,533x320,540x360,540x400,580x420,480x320,768x1024,1024x768,800x1280,1280x800').split(',')
+// there the reticle, the wave chip, the compass, the speed bars and the weapon slots are judged against each other as well.
+// The revision: 300 to 305 tall with the ★ box on (the chips' row reached the reticle, 460 to 599 wide), and 400 to 459 wide;
+// with the keys under 600 wide the pilot, health, ★ box and 🔩 🔍 🎒 join that set (at 300 tall the ★ box reached the pilot
+// and the wave chip reached 🔍 and 🎒, 400 to 599 wide, main included))
+const SIZES = (process.env.SIZES || '360x740,740x360,390x844,844x390,568x320,533x320,540x360,540x400,580x420,480x320,768x1024,1024x768,800x1280,1280x800,568x300,540x300,499x300,480x305,480x300,460x300,459x320,430x300,400x300,399x300,400x299').split(',')
   .map((s) => [...s.replace(/t$/, '').split('x').map(Number), s.endsWith('t')]);
+// #373: a window on its side is judged from this size (see the header); a size on its side under it has its overlaps unjudged
+const FLOOR = { w: 400, h: 300 };
+const underFloor = (w, h) => w > h && (w < FLOOR.w || h < FLOOR.h);
 const BOSSES = [['knight', 5], ['centipede', 10], ['razor', 15]];
 const args = process.argv.slice(2);
 let target = null, json = false, only = null, shots = null;
@@ -275,8 +292,9 @@ const H = String.raw`
     const others = [...document.querySelectorAll('#hud .health, #hud .wave.on, #hud .weapons .wpn, #hud .speed, #hud .compass, #hud .mastery, #hud .counts > *, #hud .reticle, .tp-root .tp-ring, .tp-root .tp-btn, .tp-root .tp-stick, #battleTag')]
       .filter((e) => vis(e) && !bb.contains(e)).map((e) => ({ n: (e.id || e.className).slice(0, 24), b: box(e) }));
     const name = (o) => o.n + JSON.stringify(o.b);
-    // #373: the reticle, the wave chip, the compass, the speed bars and each weapon slot, against each other
-    const fixed = [...document.querySelectorAll('#hud .reticle, #hud .wave.on, #hud .compass, #hud .speed, #hud .weapons .wpn')].filter(vis).map((e) => ({ n: (e.id || e.className).slice(0, 24), b: box(e) }));
+    // #373: the reticle, the wave chip, the compass, the speed bars, each weapon slot, the pilot, health, the ★ box and
+    // 🔩 🔍 🎒, against each other
+    const fixed = [...document.querySelectorAll('#hud .reticle, #hud .wave.on, #hud .compass, #hud .speed, #hud .weapons .wpn, #hud .who, #hud .health, #hud .mastery, #hud .counts > *')].filter(vis).map((e) => ({ n: (e.id || e.className).slice(0, 24), b: box(e) }));
     const clash = []; for (let i = 0; i < fixed.length; i++) for (let j = i + 1; j < fixed.length; j++) if (ov(fixed[i].b, fixed[j].b) > 0) clash.push(name(fixed[i]) + ' x ' + name(fixed[j]));
     const mates = [...document.querySelectorAll('#squad .mate')].map((m) => { const u = uni(m), mb = box(m), hp = m.querySelector('.mhp');
       return { shown: vis(m), hp: vis(hp), hpBox: hp && box(hp), box: u, inV: inV(u) && (!hp || inV(box(hp))), overBar: ov(u, B) + (hp ? ov(box(hp), B) : 0), hits: others.filter((o) => ov(o.b, mb) > 0).map(name) }; });
@@ -286,14 +304,24 @@ const H = String.raw`
 
 // the checks at one size: the boss up, its bar shown on screen and clear of the HUD; every squadmate's chip and energy bar
 // shown, on screen, clear of the boss bar and the HUD
-function judge(ok, label, m, want) {
+function judge(ok, label, m, want, under) {
+  if (under) {
+    ok(`${label}: under the floor, overlaps not judged: the ${want}'s bar is up, on screen`, m.up === want && m.bar && m.inV, { up: m.up, bar: m.bar, B: m.B, inV: m.inV });
+    ok(`${label}: under the floor, overlaps not judged: all ${m.squad} squadmates' chips and energy bars show, on screen`, m.squad === 3 && m.mates.length === 3 && m.mates.every((q) => q.shown && q.hp && q.inV), { squad: m.squad, mates: m.mates.map((q) => ({ shown: q.shown, hp: q.hp, inV: q.inV, box: q.box })) });
+    return;
+  }
   ok(`${label}: the ${want}'s bar is up, on screen, clear of the other HUD boxes`, m.up === want && m.bar && m.inV && !m.hits.length, { up: m.up, bar: m.bar, B: m.B, inV: m.inV, hits: m.hits });
   ok(`${label}: all ${m.squad} squadmates' chips and energy bars show, on screen`, m.squad === 3 && m.mates.length === 3 && m.mates.every((q) => q.shown && q.hp && q.inV), { squad: m.squad, mates: m.mates.map((q) => ({ shown: q.shown, hp: q.hp, inV: q.inV, box: q.box })) });
   ok(`${label}: no squadmate's chip or energy bar overlaps the boss bar`, m.mates.length === 3 && m.mates.every((q) => q.shown && q.overBar === 0), { B: m.B, mates: m.mates.map((q) => ({ box: q.box, hp: q.hpBox, over: q.overBar })) });
   ok(`${label}: the squad chips clear the other HUD boxes`, m.mates.every((q) => !q.hits.length), m.mates.map((q) => ({ box: q.box, hits: q.hits })));
 }
 // #373: with no boss up: no bar; every chip and energy bar shown, on screen and clear of the other HUD boxes (the reticle too)
-function judgeCalm(ok, label, m) {
+function judgeCalm(ok, label, m, under) {
+  if (under) {
+    ok(`${label}: under the floor, overlaps not judged: no boss is up and no boss bar shows`, m.up === null && !m.bar, { up: m.up, bar: m.bar });
+    ok(`${label}: under the floor, overlaps not judged: all ${m.squad} squadmates' chips and energy bars show, on screen`, m.squad === 3 && m.mates.length === 3 && m.mates.every((q) => q.shown && q.hp && q.inV), { squad: m.squad, mates: m.mates.map((q) => ({ shown: q.shown, hp: q.hp, inV: q.inV, box: q.box })) });
+    return;
+  }
   ok(`${label}: no boss is up and no boss bar shows`, m.up === null && !m.bar, { up: m.up, bar: m.bar });
   ok(`${label}: all ${m.squad} squadmates' chips and energy bars show, on screen`, m.squad === 3 && m.mates.length === 3 && m.mates.every((q) => q.shown && q.hp && q.inV), { squad: m.squad, mates: m.mates.map((q) => ({ shown: q.shown, hp: q.hp, inV: q.inV, box: q.box })) });
   ok(`${label}: the squad chips clear the other HUD boxes`, m.mates.every((q) => !q.hits.length), m.mates.map((q) => ({ box: q.box, hits: q.hits })));
@@ -303,10 +331,11 @@ async function sizes(ok, pages, want, tag) {
   for (const [w, h, touchOnly] of SIZES) for (const touch of touchOnly ? [true] : [false, true]) {
     for (const [, C] of pages) await C.size(w, h, touch);
     for (const [who, C] of pages) {
-      const m = await C.js('return measure();'), label = `${tag}${who ? ' ' + who : ''} ${w}x${h} ${touch ? 'touch' : 'keys'}`;
-      if (want === null) judgeCalm(ok, label, m); else judge(ok, label, m, want);
-      // #373: a keys window under 500 wide: the reticle, wave chip, compass, speed bars and weapon slots clear each other too
-      if (!touch && w < 500) ok(`${label}: the reticle, wave chip, compass, speed bars and weapon slots clear each other`, !m.clash.length, m.clash);
+      const m = await C.js('return measure();'), label = `${tag}${who ? ' ' + who : ''} ${w}x${h} ${touch ? 'touch' : 'keys'}`, under = underFloor(w, h);
+      if (want === null) judgeCalm(ok, label, m, under); else judge(ok, label, m, want, under);
+      // #373: a keys window under 600 wide, at or over the floor: the reticle, wave chip, compass, speed bars, weapon slots,
+      // pilot, health, ★ box and 🔩 🔍 🎒 clear each other too
+      if (!touch && w < 600 && !under) ok(`${label}: the reticle, wave chip, compass, speed bars, weapon slots, pilot, health, ★ box and 🔩 🔍 🎒 clear each other`, !m.clash.length, m.clash);
       if (shots) await C.shot(`${tag.replace(/ /g, "-")}${who ? '-' + who : ''}-${w}x${h}-${touch ? 't' : 'k'}`);
     }
   }
