@@ -278,7 +278,7 @@ function lexPairs(stmts) {
 }
 // a function's scope. Its parameters (and a parameter's default or destructured names) are never fresh (option J, above).
 function fnShadow(fn) {
-  const pairs = bound(fn.params).map((n) => [n, false]);
+  const pairs = fn.params.flatMap((p) => bound(p)).map((n) => [n, false]);
   if (fn.type === 'FunctionExpression' && fn.id) pairs.push([fn.id.name, true]);
   if (fn.body.type === 'BlockStatement') pairs.push(...varPairs(fn.body.body), ...lexPairs(fn.body.body));
   return shadowScope(pairs, fn);
