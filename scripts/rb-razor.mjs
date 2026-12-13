@@ -33,10 +33,15 @@
 //              median of the 3); passes if Razor's wave is within PERF_MARGIN of main's.
 //   WxH      - the boss bar at that size, with the touch controller hidden and shown: it shows for Razor, named, at full, its
 //              fill tracking its health (100 -> 50 -> down), on screen and clear of every other HUD box and the controller.
+//              #364: in Razor's own style (saws), as drawn: its saw and blade-point ends shown and the sword's ends and
+//              crossguard hidden, its saw turning, its fill glitch red and not the Knight's gold; down, its saw stops.
+//   world    - #364: at 1280 x 800, a world run (the endless world, R.world(true)): a Razor within the bar's reach of player 1
+//              puts up the same bar in Razor's style (as WxH, at full); then, that Razor gone, a Knight's bar is the sword
+//              again (Razor's ends hidden). Razor doesn't come out in the world by itself yet (#363): this covers the code path.
 //
 // Usage:
-//   node scripts/rb-razor.mjs                    # every run: logic, model, fallback, perf, then each size
-//   node scripts/rb-razor.mjs --run logic        # one run (repeatable): logic | model | fallback | perf | WxH
+//   node scripts/rb-razor.mjs                    # every run: logic, model, fallback, perf, world, then each size
+//   node scripts/rb-razor.mjs --run logic        # one run (repeatable): logic | model | fallback | perf | world | WxH
 //   node scripts/rb-razor.mjs --main path.html   # main's page for the perf run (default: git show 5d0804b)
 //   node scripts/rb-razor.mjs --shots DIR        # also save screenshots (the model, its stomp, the bar per size)
 //   node scripts/rb-razor.mjs path.html --json
@@ -63,7 +68,7 @@ for (let i = 0; i < args.length; i++) {
   else if (args[i] === '-h' || args[i] === '--help') { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\nimport ')[0]); process.exit(0); }
   else target = args[i];
 }
-const runs = picked.length ? picked : ['logic', 'model', 'fallback', 'perf', ...SIZES];
+const runs = picked.length ? picked : ['logic', 'model', 'fallback', 'perf', 'world', ...SIZES];
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const page = path.resolve(target ?? path.join(repo, 'robot-battle.html'));
 if (shots) fs.mkdirSync(shots, { recursive: true });
@@ -410,7 +415,34 @@ const BAR = String.raw`(() => { const R = window.__rb; R.render(); const b = R.s
   const box = (r) => ({ l: Math.round(r.left), t: Math.round(r.top), r: Math.round(r.right), b: Math.round(r.bottom) });
   const others = [...document.querySelectorAll('#hud .health, #hud .wave, #hud .weapons .wpn, #hud .speed, #hud .compass, #hud .mastery, #hud .counts > *, #hud .mate, #hud .reticle, .tp-root .tp-ring')].filter((e) => !el.contains(e) && vis(e));
   const hits = others.filter((e) => { const q = e.getBoundingClientRect(); return q.left < r0.right - 1 && r0.left < q.right - 1 && q.top < r0.bottom - 1 && r0.top < q.bottom - 1; }).map((e) => (e.id || e.className) + ' ' + JSON.stringify(box(e.getBoundingClientRect())));
-  return { bar: b.bar, up: b.up, box: box(r0), on: r0.left >= -0.5 && r0.top >= -0.5 && r0.right <= W + 0.5 && r0.bottom <= H + 0.5, hits, tp: document.documentElement.classList.contains('tp-mode'), rings: document.querySelectorAll('.tp-root .tp-ring').length, docX: document.documentElement.scrollWidth - W }; })()`;
+  const cs = (q) => { const e = el.querySelector(q); return e ? getComputedStyle(e) : null; }, shown = (q) => [...el.querySelectorAll(q)].map((e) => getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width > 1);
+  const look = { rend: shown('.rend'), bend: shown('.bend'), bmid: shown('.bmid'), cend: shown('.cend'), fill: cs('#bossFill').backgroundImage, spin: cs('.rend .rspin')?.animationName ?? null, spinState: cs('.rend .rspin')?.animationPlayState ?? null };
+  return { bar: b.bar, look, up: b.up, box: box(r0), on: r0.left >= -0.5 && r0.top >= -0.5 && r0.right <= W + 0.5 && r0.bottom <= H + 0.5, hits, tp: document.documentElement.classList.contains('tp-mode'), rings: document.querySelectorAll('.tp-root .tp-ring').length, docX: document.documentElement.scrollWidth - W }; })()`;
+// #364: Razor's own look, from what the page draws (not only its class): its two ends (the saw and the blade point) shown, the
+// sword's two ends and crossguard and the Centipede's ends hidden, its saw turning, its fill glitch red (#ff2f5b) and not gold
+const RED = 'rgb(255, 47, 91)', GOLD = 'rgb(255, 210, 31)';
+const razorLook = (L) => L.rend.length === 2 && L.rend.every(Boolean) && L.bend.length === 2 && !L.bend.some(Boolean) && !L.bmid.some(Boolean) && !L.cend.some(Boolean)
+  && L.fill.includes(RED) && !L.fill.includes(GOLD) && L.spin === 'razorSaw';
+const swordLook = (L) => L.bend.length === 2 && L.bend.every(Boolean) && L.bmid.every(Boolean) && !L.rend.some(Boolean) && L.fill.includes(GOLD) && !L.fill.includes(RED);
+async function runWorld(C) {
+  const out = [], ok = (name, pass, got) => { out.push({ name: 'world: ' + name, pass: !!pass, got: pass ? undefined : got }); return !!pass; };
+  await C.open(1280, 800, false);
+  const r = await C.ev(String.raw`(() => { ${H} R.player('tester'); R.world(true); R.start(0); R.manual(true); R.step(2);
+    const p = P0().pos, s = R.spawn('razor', p.x, p.z - 30), z = G.robots.find((q) => q.id === s.id); freeze(z); R.step(2); R.render();
+    return { world: !!G.world, id: s.id, dist: Math.hypot(z.pos.x - p.x, z.pos.z - p.z), reach: R.WORLD.harder.bar }; })()`);
+  await sleep(350);
+  const b = await C.ev(BAR);
+  ok(`a world run (${r.world}); a Razor ${r.dist.toFixed(0)} m from player 1 (the bar reaches ${r.reach} m) puts up its bar in Razor's style (${b.bar.style}, "${b.bar.name}") at full`, r.world && b.bar.shown && b.bar.style === 'saws' && b.bar.name === 'Razor' && b.bar.fill === 100 && b.up?.type === 'razor', { r, bar: b.bar, up: b.up });
+  ok(`... drawn as Razor's: its saw and blade-point ends, no sword, its saw turning, its fill glitch red`, razorLook(b.look), b.look);
+  if (shots) await C.shot('bar-world-razor');
+  const k = await C.ev(String.raw`(() => { ${H} const z = G.robots.find((q) => q.id === ${r.id}), p0 = { x: P0().pos.x, z: P0().pos.z };
+    R.damage(z.id, 1e6, 'gun'); R.teleport(0, z.pos.x + 2.5, z.pos.z); R.choose(z.id, 'parts', undefined, [z.parts[0]]); R.teleport(0, p0.x, p0.z);   // (taken apart: gone)
+    const p = P0().pos, s = R.spawn('knight', p.x, p.z - 30); freeze(G.robots.find((q) => q.id === s.id)); R.step(2); R.render(); return { gone: !G.robots.includes(z) }; })()`);
+  await sleep(350);
+  const n = await C.ev(BAR);
+  ok(`... and with that Razor gone, a Knight's bar is the sword again (${n.bar.style}, "${n.bar.name}"), Razor's ends hidden`, k.gone && n.bar.shown && n.bar.style === 'sword' && n.up?.type === 'knight' && swordLook(n.look), { k, bar: n.bar, look: n.look });
+  return out;
+}
 async function runSize(C, size) {
   const [w, h] = size.split('x').map(Number), out = [], ok = (name, pass, got) => { out.push({ name: size + ': ' + name, pass: !!pass, got: pass ? undefined : got }); return !!pass; };
   for (const touch of [false, true]) {
@@ -424,12 +456,15 @@ async function runSize(C, size) {
     const b = await C.ev(BAR);
     if (touch) ok(`${how}: touch mode is on with the controller's rings`, b.tp && b.rings > 0, b);
     ok(`${how}: the bar shows for Razor ("${b.bar.name}") at full`, b.bar.shown && b.bar.name === 'Razor' && b.bar.fill === 100 && b.up?.type === 'razor', b);
+    ok(`${how}: #364: the bar is in Razor's own style (${b.bar.style}): its saw and blade-point ends, no sword, its saw turning, its fill glitch red`, b.bar.style === 'saws' && razorLook(b.look), { style: b.bar.style, look: b.look });
+    if (shots) await C.shot(`bar-${size}-${touch ? 'touch' : 'keys'}-full`);
     ok(`${how}: the bar on screen ${JSON.stringify(b.box)} and clear of every other HUD box${touch ? ' and the controller' : ''}`, b.on && b.hits.length === 0 && b.docX <= 0, b);
     await C.ev(`(() => { const R = window.__rb, r = R.Game.robots.find((q) => q.type === 'razor'); R.damage(r.id, r.maxHealth / 2, 'gun'); return true; })()`); await sleep(300);
     const half = await C.ev(BAR);
     await C.ev(`(() => { const R = window.__rb, r = R.Game.robots.find((q) => q.type === 'razor'); R.damage(r.id, 1e6, 'gun'); return true; })()`); await sleep(300);
     const down = await C.ev(BAR);
     ok(`${how}: its fill tracks its health (50% -> ${half.bar.fill}; down: ${down.bar.down}, still on screen and clear)`, Math.abs(half.bar.fill - 50) < 0.6 && down.bar.down && down.bar.shown && down.on && down.hits.length === 0, { half: half.bar, down: down.bar, hits: down.hits });
+    ok(`${how}: #364: down, still Razor's style (${down.bar.style}) with its saw stopped (${down.look.spinState})`, down.bar.style === 'saws' && down.look.rend.every(Boolean) && down.look.spinState === 'paused', { style: down.bar.style, look: down.look });
     if (shots) await C.shot(`bar-${size}-${touch ? 'touch' : 'keys'}`);
   }
   return out;
@@ -442,7 +477,7 @@ async function main() {
     const S = launch(); const t0 = Date.now();
     try {
       const C = await connect(S);
-      const res = run === 'logic' ? await runLogic(C) : run === 'model' ? await runModel(C) : run === 'fallback' ? await runFallback(C) : run === 'perf' ? await runPerf(C) : await runSize(C, run);
+      const res = run === 'logic' ? await runLogic(C) : run === 'model' ? await runModel(C) : run === 'fallback' ? await runFallback(C) : run === 'perf' ? await runPerf(C) : run === 'world' ? await runWorld(C) : await runSize(C, run);
       const errs = C.errs.filter((e) => !(run === 'fallback' && /models\/robot-battle\/.*\.glb|ERR_BLOCKED_BY_CLIENT/.test(e)));
       res.push({ name: run + ': no page errors', pass: errs.length === 0, got: errs.length ? errs.slice(0, 10) : undefined });
       all.push(...res);
