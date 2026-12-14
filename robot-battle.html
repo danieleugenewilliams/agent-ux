@@ -47,6 +47,27 @@
   requestAnimationFrame(tick);
 })();
 </script>
+<script type="module">
+// #342 (Decision A): the bootstrap. It loads three.js and the six addons the game uses and puts each one on globalThis, under
+// the name the game reads it by, so the classic scripts in robot-battle/ (engine.js on) and the game module can all use them.
+// Module scripts and deferred classic scripts run in document order, so this runs before every split file and the game. Its
+// own import names differ from those globals, so no module declares THREE or an addon's name: scripts/rb-move-guard.mjs's
+// load check follows each global to here. Every line of this script is one of scripts/rb-split.json's added lines.
+import * as threeModule from 'three';
+import { EffectComposer as EffectComposerAddon } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass as RenderPassAddon } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass as UnrealBloomPassAddon } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass as OutputPassAddon } from 'three/addons/postprocessing/OutputPass.js';
+import { RoundedBoxGeometry as RoundedBoxGeometryAddon } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { RoomEnvironment as RoomEnvironmentAddon } from 'three/addons/environments/RoomEnvironment.js';
+globalThis.THREE = threeModule;
+globalThis.EffectComposer = EffectComposerAddon;
+globalThis.RenderPass = RenderPassAddon;
+globalThis.UnrealBloomPass = UnrealBloomPassAddon;
+globalThis.OutputPass = OutputPassAddon;
+globalThis.RoundedBoxGeometry = RoundedBoxGeometryAddon;
+globalThis.RoomEnvironment = RoomEnvironmentAddon;
+</script>
 </head>
 <body>
 <canvas id="c"></canvas>
@@ -321,222 +342,20 @@ can keep a touch layout for its HUD and menus.
 <script defer src="robot-battle/icons.js?v=1"></script>
 <script defer src="robot-battle/saves.js?v=1"></script>
 <script defer src="robot-battle/math.js?v=1"></script>
+<script defer src="robot-battle/engine.js?v=1"></script>
 
 <script type="module">
-import * as THREE from 'three';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 // #342: a temporary bridge, checked by scripts/rb-move-guard.mjs. A classic script in robot-battle/ can't see this module's names,
 // so each one a split file still uses is published on globalThis as a getter: read when it's used, so it is always the module's
 // current value. scripts/rb-split.json's bridged list names them; it shrinks as each name leaves the module and is empty by slice 10.
 Object.defineProperty(globalThis, 'BODY', { get: () => BODY, configurable: true });
 Object.defineProperty(globalThis, 'BODY_SECTIONS', { get: () => BODY_SECTIONS, configurable: true });
 Object.defineProperty(globalThis, 'Body', { get: () => Body, configurable: true });
-Object.defineProperty(globalThis, 'Game', { get: () => Game, configurable: true });
 Object.defineProperty(globalThis, 'ROBOT_TYPES', { get: () => ROBOT_TYPES, configurable: true });
 Object.defineProperty(globalThis, 'Squad', { get: () => Squad, configurable: true });
 Object.defineProperty(globalThis, 'Title', { get: () => Title, configurable: true });
 Object.defineProperty(globalThis, 'applyUpgrades', { get: () => applyUpgrades, configurable: true });
 Object.defineProperty(globalThis, 'pickChild', { get: () => pickChild, configurable: true });
-
-const V3 = THREE.Vector3;
-// ===========================================================================
-// Renderer + bloom (Neon Dash's UnrealBloomPass setup)
-// ===========================================================================
-const canvas = $('c');
-const DPR = Math.min(window.devicePixelRatio || 1, 2);
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(DPR);
-renderer.setSize(innerWidth, innerHeight, false);
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.0;
-
-const scene = new THREE.Scene();
-scene.fog = new THREE.Fog('#bfe3ff', 60, 210);
-const composerRT = new THREE.WebGLRenderTarget(innerWidth * DPR, innerHeight * DPR, { type: THREE.HalfFloatType, samples: 4 });
-const composer = new EffectComposer(renderer, composerRT);
-const renderPass = new RenderPass(scene, new THREE.PerspectiveCamera());
-composer.addPass(renderPass);
-// High threshold: only the emissive glow parts bloom, and they hold steady.
-const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.7, 0.5, 0.86);
-composer.addPass(bloom);
-composer.addPass(new OutputPass());
-function onResize() { renderer.setSize(innerWidth, innerHeight, false); composer.setSize(innerWidth, innerHeight); }
-addEventListener('resize', onResize);
-
-const matCache = new Map();
-function mat(color, opts = {}) {
-  const key = color + JSON.stringify(opts);
-  if (!matCache.has(key)) matCache.set(key, new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.2, ...opts }));
-  return matCache.get(key);
-}
-const glowMat = (color, k = 2.6) => mat(color, { emissive: color, emissiveIntensity: k, roughness: 0.3 });
-
-// ===========================================================================
-// Audio (all synthesised, Family Knockout's Sfx shape)
-// ===========================================================================
-const Sfx = {
-  ctx: null, master: null, hum: null,
-  muted: !!store.get('muted', false),   // #103: the touch pause menu's Sound row (remembered on this device)
-  setMuted(on) { this.muted = !!on; store.set('muted', this.muted); if (this.master) this.master.gain.value = this.muted ? 0 : 0.6; return this.muted; },
-  unlock() {
-    if (!this.ctx) {
-      const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
-      this.ctx = new AC();
-      this.master = this.ctx.createGain(); this.master.gain.value = this.muted ? 0 : 0.6; this.master.connect(this.ctx.destination);
-      const len = this.ctx.sampleRate; const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate); const d = buf.getChannelData(0);
-      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-      this.noiseBuf = buf;
-      this.startHum();
-    }
-    if (this.ctx.state === 'suspended') this.ctx.resume();
-  },
-  tone(f, dur, type = 'sine', vol = 0.25, f2 = null, delay = 0) {
-    if (!this.ctx) return; const t = this.ctx.currentTime + delay;
-    const o = this.ctx.createOscillator(); const g = this.ctx.createGain();
-    o.type = type; o.frequency.setValueAtTime(f, t); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + dur);
-    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(g); g.connect(this.master); o.start(t); o.stop(t + dur + 0.05);
-  },
-  noise(dur, vol = 0.2, freq = 1500, delay = 0, q = 1, type = 'bandpass') {
-    if (!this.ctx) return; const t = this.ctx.currentTime + delay;
-    const s = this.ctx.createBufferSource(); s.buffer = this.noiseBuf;
-    const f = this.ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
-    const g = this.ctx.createGain(); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    s.connect(f); f.connect(g); g.connect(this.master); s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.05);
-  },
-  // A heavy footfall: a sub thump, a dirt crunch and a hydraulic hiss. #70: calls counts every call (the hooks' sounds())
-  calls: { thud: 0 },
-  thud(k = 1) {
-    this.calls.thud++;
-    this.tone(72, 0.38, 'sine', 0.55 * k, 34);
-    this.tone(48, 0.5, 'triangle', 0.3 * k, 28);
-    this.noise(0.25, 0.25 * k, 260, 0, 0.7, 'lowpass');
-    this.noise(0.18, 0.05 * k, 4200, 0.06, 2, 'highpass');
-  },
-  servo() { this.tone(180, 0.12, 'sawtooth', 0.025, 240); },
-  // #167 slice 5: a foot gripping the rock on a climb: a gritty scrape and a claw's clank; a summit reached: a rising horn
-  clamber() { this.noise(0.16, 0.14, 1800, 0, 1.4); this.tone(420, 0.08, 'square', 0.04, 300, 0.03); this.noise(0.1, 0.08, 700, 0.08, 1, 'lowpass'); },
-  checkpoint() { [659, 880, 1319].forEach((f, i) => this.tone(f, 0.18, 'triangle', 0.12, null, i * 0.09)); this.noise(0.2, 0.05, 7000, 0.25, 2, 'highpass'); },   // #255
-  summit() { [392, 523, 659, 784].forEach((f, i) => this.tone(f, 0.3, 'sawtooth', 0.06, null, i * 0.12)); this.tone(1047, 1, 'triangle', 0.12, null, 0.5); this.noise(0.3, 0.06, 7500, 0.5, 2, 'highpass'); },
-  click() { this.tone(660, 0.06, 'triangle', 0.15, 990); },
-  // Combat. `k` is a 0..1 loudness for sounds out in the meadow.
-  // The cannon: a sharp crack, a chesty boom under it, and a short ringing tail
-  shot() {
-    const p = 0.92 + Math.random() * 0.16;
-    this.noise(0.05, 0.42, 3200 * p, 0, 0.5, 'highpass');
-    this.noise(0.22, 0.4, 900 * p, 0, 0.7, 'lowpass');
-    this.tone(150 * p, 0.2, 'sine', 0.5, 42);
-    this.tone(70, 0.28, 'triangle', 0.28, 34);
-    this.noise(0.35, 0.06, 1400 * p, 0.04, 2.5);
-  },
-  // A round striking armour: a hard tick and two clashing metal partials
-  ping(k = 1) {
-    const p = 0.9 + Math.random() * 0.25;
-    this.noise(0.03, 0.22 * k, 6000, 0, 1, 'highpass');
-    this.tone(1720 * p, 0.16, 'triangle', 0.11 * k, 1600 * p);
-    this.tone(2630 * p, 0.11, 'sine', 0.06 * k, 2500 * p);
-    this.tone(410 * p, 0.12, 'square', 0.03 * k, 300 * p);
-  },
-  // A round going into the dirt, or knocking a chip off a rock or a tree
-  dirt(k = 1) { this.noise(0.12, 0.16 * k, 500, 0, 0.7, 'lowpass'); this.noise(0.05, 0.05 * k, 2400, 0, 1); },
-  chip(k = 1) { this.noise(0.06, 0.16 * k, 1800, 0, 1.5); this.tone(260 + Math.random() * 120, 0.07, 'triangle', 0.08 * k, 180); },
-  swing() { this.noise(0.18, 0.1, 900, 0, 0.6); },
-  clang(k = 1) { this.tone(520, 0.25, 'triangle', 0.2 * k, 470); this.tone(1310, 0.18, 'triangle', 0.08 * k, 1180); this.noise(0.12, 0.18 * k, 3200, 0, 1.5); },
-  whack(k = 1) { this.tone(95, 0.3, 'sine', 0.5 * k, 45); this.clang(0.8 * k); },
-  ram() { this.tone(60, 0.6, 'sawtooth', 0.4, 30); this.noise(0.5, 0.45, 500, 0, 0.6, 'lowpass'); this.clang(1); this.tone(220, 0.3, 'square', 0.08, 90, 0.05); },
-  snort(k = 1) { this.noise(0.35, 0.18 * k, 700, 0, 0.8); this.tone(140, 0.4, 'sawtooth', 0.06 * k, 300); },
-  zap(k = 1) { this.noise(0.06, 0.12 * k, 5200, 0, 3, 'highpass'); this.tone(1800 + Math.random() * 1600, 0.04, 'square', 0.03 * k); },
-  powerDown(k = 1) { this.tone(420, 1.1, 'sawtooth', 0.12 * k, 40); this.tone(840, 0.6, 'sine', 0.06 * k, 80); this.noise(0.3, 0.2 * k, 2400); },
-  reboot(k = 1) { this.tone(80, 0.9, 'sawtooth', 0.1 * k, 620); this.tone(1200, 0.08, 'square', 0.06 * k, null, 0.9); this.tone(1600, 0.08, 'square', 0.06 * k, null, 1.0); },
-  // Repairs: a plug clicks home, a wrong wire buzzes, a fixed robot sings, salvage clanks
-  plug() { this.tone(520, 0.08, 'square', 0.1, 780); this.tone(1040, 0.12, 'triangle', 0.12, null, 0.05); },
-  buzz() { this.tone(110, 0.3, 'sawtooth', 0.16, 85); this.noise(0.2, 0.14, 1800, 0, 2); },
-  fixed() { [523, 659, 784, 1047].forEach((f, i) => this.tone(f, 0.25, 'triangle', 0.16, null, i * 0.1)); },
-  // Getting hearts back: each source has its own sound
-  mendParts() { [0, 0.07, 0.14].forEach((d) => this.noise(0.04, 0.2, 2600, d, 2)); this.tone(392, 0.14, 'square', 0.07, 523, 0.2); this.tone(784, 0.3, 'triangle', 0.16, 1047, 0.28); },
-  mendAlly() { this.tone(660, 0.22, 'sine', 0.07, 990); this.tone(1320, 0.16, 'sine', 0.035, 1760, 0.08); },
-  kit() { [659, 880, 1109, 1319, 1760].forEach((f, i) => this.tone(f, 0.18, 'sine', 0.15, null, i * 0.055)); this.noise(0.25, 0.06, 7000, 0.2, 2, 'highpass'); },
-  // The new robots: a Sniper's rising aim whine and its crack, a drone's zap, a Bouncer's boing
-  // (higher with every bounce in a chain), and a squadmate drone's "found one" chirp
-  aimWhine(k = 1) { this.tone(500, 1.0, 'sine', 0.05 * k, 1700); },
-  snipe(k = 1) { this.noise(0.04, 0.35 * k, 5200, 0, 0.6, 'highpass'); this.tone(1500, 0.16, 'square', 0.1 * k, 320); this.tone(95, 0.25, 'sine', 0.3 * k, 40); },
-  droneZap(k = 1) { this.noise(0.15, 0.2 * k, 4000, 0, 4); this.tone(2400, 0.12, 'square', 0.05 * k, 900); },
-  // The electromagnetic pulse: a rising buzz with crackles on it; a hit fizzes; a shutdown
-  // warbles down. The rail gun: a whine that climbs while it charges, then a huge crack and ring.
-  emPulse() {
-    this.tone(180, 0.28, 'sawtooth', 0.12, 720); this.tone(1400, 0.2, 'square', 0.04, 260);
-    [0, 0.035, 0.08, 0.13, 0.19].forEach((d) => this.noise(0.025, 0.2, 5500, d, 3, 'highpass'));
-  },
-  emHit(k = 1) { this.noise(0.18, 0.18 * k, 4200, 0, 5); this.tone(950, 0.12, 'square', 0.05 * k, 1900); this.tone(2600, 0.06, 'sine', 0.05 * k, null, 0.05); },
-  emDown(k = 1) { this.tone(1100, 0.9, 'sawtooth', 0.1 * k, 50); this.tone(1650, 0.4, 'square', 0.04 * k, 300); [0, 0.1, 0.22, 0.36].forEach((d) => this.noise(0.04, 0.22 * k, 5000, d, 3)); },
-  railCharge() { this.tone(180, WEAPON.rail.charge, 'sine', 0.12, 2400); this.tone(90, WEAPON.rail.charge, 'square', 0.03, 1200); },
-  rail() {
-    this.noise(0.07, 0.55, 3800, 0, 0.5, 'highpass'); this.tone(2600, 0.55, 'sine', 0.18, 180);
-    this.tone(70, 0.7, 'sine', 0.55, 28); this.noise(0.6, 0.3, 700, 0.02, 0.6, 'lowpass'); this.tone(1320, 0.9, 'triangle', 0.05, 1250, 0.05);
-  },
-  newWeapon() { [523, 784, 1047, 1568].forEach((f, i) => this.tone(f, 0.22, 'square', 0.07, null, i * 0.08)); this.tone(2093, 0.5, 'triangle', 0.12, null, 0.32); },
-  // a scrubbed burnt wire: a scratchy rasp
-  scrub() { this.noise(0.12, 0.2, 2800, 0, 1.2); this.noise(0.08, 0.12, 1200, 0.06, 1); },
-  // a squadmate heads home: a goodbye chirp that rises away
-  home() { [784, 659, 523].forEach((f, i) => this.tone(f, 0.16, 'triangle', 0.14, null, i * 0.11)); this.tone(400, 0.7, 'sine', 0.08, 1800, 0.35); },
-  boing(k = 1, n = 0) { const f = 170 * Math.pow(1.19, Math.min(n, 6)); this.tone(f, 0.35, 'sine', 0.3 * k, f * 2.6); this.tone(f * 0.5, 0.2, 'triangle', 0.15 * k, f * 1.2); },
-  scout() { this.tone(880, 0.1, 'sine', 0.12); this.tone(1320, 0.16, 'sine', 0.12, null, 0.12); },
-  // Smashing the meadow: a tree's trunk cracks (it thuds when it lands), a rock crumbles, a fence splinters.
-  // Finding a hidden part: a bright little rising sparkle.
-  crack(k = 1) { this.noise(0.08, 0.4 * k, 2600, 0, 0.8, 'highpass'); this.noise(0.5, 0.25 * k, 600, 0.03, 0.7, 'lowpass'); this.tone(130, 0.4, 'sawtooth', 0.08 * k, 60, 0.02); [0.12, 0.2, 0.31].forEach((d) => this.noise(0.04, 0.15 * k, 1800, d, 1.5)); },
-  crumble(k = 1) { this.tone(65, 0.45, 'sine', 0.45 * k, 30); [0, 0.05, 0.11, 0.18, 0.26, 0.35].forEach((d) => this.noise(0.09, 0.22 * k, 900 + Math.random() * 900, d, 1)); },
-  splinter(k = 1) { this.noise(0.05, 0.3 * k, 3000, 0, 1); [0.04, 0.09, 0.15].forEach((d) => this.noise(0.05, 0.18 * k, 1400 + Math.random() * 800, d, 2)); this.tone(240, 0.12, 'triangle', 0.08 * k, 140); },
-  find() { [784, 988, 1175, 1568].forEach((f, i) => this.tone(f, 0.16, 'triangle', 0.13, null, i * 0.06)); this.noise(0.2, 0.06, 7500, 0.18, 2, 'highpass'); },
-  // The meadow cleared: a rising fanfare and a sparkle; a new wave: a low horn from the edge of the meadow
-  bell() { [0, 0.3, 0.6].forEach((d) => { this.tone(1480, 0.5, 'sine', 0.14, null, d); this.tone(2960, 0.3, 'sine', 0.05, null, d); }); },   // #167 slice 3: the ring's bell
-  cleared() { [523, 659, 784, 1047].forEach((f, i) => this.tone(f, 0.22, 'square', 0.07, null, i * 0.11)); [1047, 1319, 1568].forEach((f) => this.tone(f, 0.9, 'triangle', 0.1, null, 0.46)); this.noise(0.6, 0.08, 7500, 0.46, 2, 'highpass'); },
-  // a whole table Mastered: a bigger, brighter fanfare than the clear screen's, with a sparkle run
-  table() { [392, 523, 659, 784, 1047].forEach((f, i) => this.tone(f, 0.2, 'triangle', 0.15, null, i * 0.09)); [1047, 1319, 1568, 2093].forEach((f) => this.tone(f, 1.2, 'sine', 0.08, null, 0.5)); [0.5, 0.62, 0.74, 0.86].forEach((d) => this.noise(0.08, 0.07, 8000, d, 2, 'highpass')); },
-  waveIn() { this.tone(110, 0.9, 'sawtooth', 0.12, 165); this.tone(165, 0.9, 'sawtooth', 0.08, 220, 0.5); this.noise(0.8, 0.12, 400, 0, 0.7, 'lowpass'); },
-  salvage() { this.clang(1); this.clang(0.7); this.tone(260, 0.12, 'square', 0.06, 180, 0.12); this.tone(340, 0.12, 'square', 0.06, 220, 0.26); this.noise(0.3, 0.2, 900, 0.1, 0.8); },
-  // A low engine hum that rises with speed
-  startHum() {
-    const o = this.ctx.createOscillator(), g = this.ctx.createGain(), f = this.ctx.createBiquadFilter();
-    o.type = 'sawtooth'; o.frequency.value = 42; f.type = 'lowpass'; f.frequency.value = 180; g.gain.value = 0.04;
-    o.connect(f); f.connect(g); g.connect(this.master); o.start();
-    this.hum = { o, g, f };
-  },
-  setHum(k) { if (!this.hum) return; const t = this.ctx.currentTime; this.hum.o.frequency.setTargetAtTime(42 + k * 26, t, 0.2); this.hum.g.gain.setTargetAtTime(0.035 + k * 0.04, t, 0.2); this.hum.f.frequency.setTargetAtTime(160 + k * 220, t, 0.2); },
-  // #70 (#67 item 15): 🚜 Tracks' rolling tread, a loop: a low gravel rumble and the links' clatter, beating faster, pitched
-  // higher and louder with speed (k 0..1); k 0 fades it out. Made the first time it's needed. roll = the k it was last set to
-  roll: 0, rollNodes: null,
-  setRoll(k) {
-    k = clamp(k || 0, 0, 1);
-    if (!this.ctx || (!this.rollNodes && k <= 0)) { this.roll = this.ctx ? k : 0; return; }
-    const c = this.ctx, t = c.currentTime;
-    if (!this.rollNodes) {
-      const src = c.createBufferSource(); src.buffer = this.noiseBuf; src.loop = true;
-      const low = c.createBiquadFilter(); low.type = 'lowpass'; low.frequency.value = 220; low.Q.value = 0.8;
-      const hi = c.createBiquadFilter(); hi.type = 'bandpass'; hi.frequency.value = 1500; hi.Q.value = 1.2;
-      const clat = c.createGain(); clat.gain.value = 0.5;                           // the links: clatter beating with an LFO
-      const lfo = c.createOscillator(), depth = c.createGain(); lfo.type = 'square'; lfo.frequency.value = 6; depth.gain.value = 0.5;
-      const g = c.createGain(); g.gain.value = 0;
-      src.connect(low); low.connect(g); src.connect(hi); hi.connect(clat); clat.connect(g); lfo.connect(depth); depth.connect(clat.gain);
-      g.connect(this.master); src.start(); lfo.start();
-      this.rollNodes = { src, low, hi, lfo, g };
-    }
-    const N = this.rollNodes;
-    N.g.gain.setTargetAtTime(k > 0 ? 0.12 + 0.28 * k : 0, t, k > 0 ? 0.08 : 0.06);
-    N.low.frequency.setTargetAtTime(180 + 420 * k, t, 0.1);
-    N.hi.frequency.setTargetAtTime(1100 + 1500 * k, t, 0.1);
-    N.lfo.frequency.setTargetAtTime(5 + 17 * k, t, 0.1);
-    N.src.playbackRate.setTargetAtTime(0.7 + 0.6 * k, t, 0.1);
-    this.roll = k;
-  },
-};
 
 // ===========================================================================
 // Input (Family Knockout's SCHEMES / readPad / pointer lock)
@@ -3409,22 +3228,6 @@ class CamRig {
   }
 }
 
-// ===========================================================================
-// Game
-// ===========================================================================
-// bag = parts collected, by kind ({ armour: 2, ram: 1 }); parts = their total (the HUD's 🔩)
-// swarms = each drone swarm by id: { id, n, wp (where it's roaming to), seen (tick it last saw a player), kit (dropped yet) }
-// unlocked = the weapons a player can pick (every WEAPON without `locked`, plus any a part has unlocked)
-// lastRail = the last rail-gun shot: { hits: robot ids it passed through, len, end }
-// pilot = player 0's pilot (a PILOTS entry), null until one is picked on the title screen
-// child = who's playing (a CHILDREN entry), null until picked; their record is Facts.rec
-// wave = the wave in the meadow (0 until the first one comes out); cleared = no glitched or powered-down
-// robot is left in it (#59: a powered-down squadmate doesn't count: its rescue clock runs on); waveStats = this wave's robots fixed and taken apart, and where its counts began
-const Game = { state: 'loading', humans: [], mechs: [], robots: [], squad: [], bag: {}, swarms: {}, unlocked: new Set(WEAPONS.filter((w) => !WEAPON[w].locked)), lastRail: null, get parts() { return Object.values(this.bag).reduce((a, n) => a + n, 0); }, nextId: 1, manual: false, paused: false, acc: 0, ticks: 0, hurtFlash: 0, pilot: null, child: null, mode: null, world: false,   // (#132: mode: the run's mode, latched by startGame; null before a run)
-  wave: 0, cleared: false, waveStats: { fixed: 0, taken: 0, found0: 0, downs0: 0, robots: 0, fast: 0 },
-  // P3-1: every fix this session (board open to reboot, with its slot counts), and the last one
-  fixes: [], lastFix: null,
-  lost: [] };   // #59: squadmates destroyed this session (destroyMate)
 // The start screen is the title (pick a pilot) until a pilot is picked, then the pause screen (▶)
 function setPause(on) {
   Game.paused = on;

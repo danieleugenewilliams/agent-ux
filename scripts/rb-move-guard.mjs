@@ -8,14 +8,16 @@
 //   move     - byte-identical: each split file is exactly the origin page's lines it lists (a .js file after its first line,
 //              which must be 'use strict';), and the page is exactly the origin page minus those lines and the dropped ones,
 //              plus the split files' tags (in the manifest's order, each with its ?v) and the added lines. Any edit beyond a
-//              move fails. (Skipped before the split.)
+//              move fails. (Skipped before the split.) #360: the added lines are matched in the manifest's order, each at the
+//              first page line after the one before it, so a line the page already holds (a bare </script>) is taken from
+//              where the page adds it; they must stand in the page in that order.
 //   tags     - where each split file's tag sits (#350): every file in the manifest has exactly one tag in the page, the tags
 //              stand in the manifest's order, and each .js file loads as a plain classic script (defer or blocking, not async,
 //              not a module) whose tag comes before the game module's (the first module script that isn't the bootstrap, whose
-//              lines are all the manifest's added lines), so it runs before the game does. With only the bootstrap left, no file
-//              has a game module to come before. Every local script and stylesheet the page loads is a file in git that Pages
-//              publishes (no path part starting with _ or .), so none is a 404 there (#368; scripts/rb-split-404.mjs pins what
-//              the page does if one is).
+//              lines are all page lines the move check took as added lines, #360), so it runs before the game does. With only
+//              the bootstrap left, no file has a game module to come before. Every local script and stylesheet the page loads
+//              is a file in git that Pages publishes (no path part starting with _ or .), so none is a 404 there (#368;
+//              scripts/rb-split-404.mjs pins what the page does if one is).
 //   version  - against --base (default origin/main): a split file that changed carries a higher ?v than the base's manifest
 //              gave it, so a device with the old file cached (Pages caches for about 10 minutes) asks for the new one.
 //   load     - the order things run in at load. The page's scripts in the order the browser runs them (inline classic scripts
@@ -494,6 +496,9 @@ function loadNeeds(u, s, asMain) {
 }
 
 // ---- move
+// (#360: the page lines, 1-based, the move check took as added lines; the tags check reads them to find the bootstrap. Empty
+// before the split, or if the origin can't be read, so no module is the bootstrap then.)
+const addedAt = new Set();
 {
   const ok = section('move');
   if (M.origin == null) ok('before the split: nothing has moved, so nothing to compare (passes)', true);
@@ -512,17 +517,24 @@ function loadNeeds(u, s, asMain) {
         const want = f.from.map(([a, b]) => L.slice(a - 1, b).join('\n')).join('\n') + '\n';
         ok(`${f.path}: byte-identical to the origin's lines ${f.from.map(([a, b]) => a + '-' + b).join(', ')}`, text === want, firstDiff(text, want));
       }
-      // the page: drop each split file's tag (in order, with its ?v) and each added line, then it must be the origin minus the moved lines
-      const H = html.split('\n'), keep = [], tags = [], added = [...M.added];
+      // the page: drop each split file's tag (in order, with its ?v) and each added line, then it must be the origin minus the moved lines.
+      // #360: the added lines are taken in the manifest's order, each at the first page line after the last one taken (a pointer
+      // into the list, not the first match anywhere), so a line the origin also holds, such as a bare </script>, is taken where
+      // the page adds it. A page passes only if it is the origin minus the moved lines, plus the tags and the added lines merged
+      // in, in the manifest's order: what main's first-match reading checked, plus the order. The byte-identical check below is
+      // unchanged, so a line taken from the wrong place still fails it. The only pages that pass here and failed on main are
+      // correct ones main misread by taking an added line from the wrong place (#360's case).
+      const H = html.split('\n'), keep = [], tags = [];
+      let next = 0;
       const tagRe = /^\s*(?:<script defer src="(robot-battle\/[\w-]+\.js)\?v=(\d+)"><\/script>|<link rel="stylesheet" href="(robot-battle\/[\w-]+\.css)\?v=(\d+)">)\s*$/;
-      for (const line of H) {
+      for (const [i, line] of H.entries()) {
         const t = tagRe.exec(line);
         if (t) { tags.push({ path: t[1] || t[3], v: Number(t[2] || t[4]) }); continue; }
-        const k = added.indexOf(line); if (k >= 0) { added.splice(k, 1); continue; }
+        if (next < M.added.length && line === M.added[next]) { next++; addedAt.add(i + 1); continue; }
         keep.push(line);
       }
       ok(`the page's split-file tags are the manifest's files, in its order, each with its ?v (${tags.length} tags)`, tags.map((t) => t.path + '?v=' + t.v).join() === M.files.map((f) => f.path + '?v=' + f.v).join(), tags);
-      ok('every added line is in the page', added.length === 0, added.slice(0, 3));
+      ok(`every added line is in the page, in the manifest's order (${M.added.length} lines)`, next === M.added.length, next < M.added.length ? { first: next + 1, line: M.added[next].slice(0, 160), unmatched: M.added.length - next } : undefined);
       const want = L.filter((_, i) => !take[i + 1]).join('\n'), got = keep.join('\n');
       ok('the page is byte-identical to the origin page minus the moved and dropped lines (tags and added lines aside)', got === want, firstDiff(got, want));
     }
@@ -548,9 +560,14 @@ function loadNeeds(u, s, asMain) {
   }
   // the game module is the first module script that isn't the bootstrap. The bootstrap (#342 Decision A: it puts THREE and the
   // addons on globalThis, ahead of the split tags) is the page's own addition, so every line of it, tag to tag, is one of the
-  // manifest's added lines; the game module holds origin lines (or is a src= file), so it never is.
-  const added = new Set(M.added), pageLines = html.split('\n');
-  const isBootstrap = (t) => !t.path && pageLines.slice(t.line - 1, t.end).every((l) => !l.trim() || added.has(l));
+  // manifest's added lines; the game module holds origin lines (or is a src= file), so it never is. #360: an added line is one
+  // the move check took as added, by its place in the page (addedAt), not any line whose text is in the added list: the game
+  // module's own first line, <script type="module">, is also the bootstrap's, and an origin module made only of lines that
+  // happen to match added ones is still the game module. A src= module is never the bootstrap (the bootstrap stays inline;
+  // a later slice that moves it into a file must tell it apart here). This only ever finds fewer bootstraps than the
+  // text-only reading did, so the game module is the same one or an earlier one: never looser.
+  const pageLines = html.split('\n');
+  const isBootstrap = (t) => !t.path && pageLines.slice(t.line - 1, t.end).every((l, k) => !l.trim() || addedAt.has(t.line + k));
   const all = pageTags(html), modules = all.filter((t) => t.module), gameModule = modules.find((t) => !isBootstrap(t));
   const found = M.files.map((f) => ({ f, tags: all.filter((t) => t.path === f.path && (f.path.endsWith('.js') ? t.script : t.stylesheet)) }));
   const count = found.filter((x) => x.tags.length !== 1).map((x) => `${x.f.path}: ${x.tags.length} tags${x.tags.length ? ' (lines ' + x.tags.map((t) => t.line).join(', ') + ')' : ''}`);
