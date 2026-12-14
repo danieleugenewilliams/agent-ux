@@ -27,10 +27,14 @@
 //              declares passes only if the module bridges it (below). A global a script sets as it loads (window.X =,
 //              globalThis.X =, self.X =, or Object/Reflect.defineProperty on one of them, with a literal name) declares X too
 //              (#368), and so does one set inside a function a top-level statement calls at load, followed down its calls the
-//              way the needs are (#371). A window, globalThis or self that the code binds itself to a provably new value (a
-//              local const self = {}) is not the global object, and only then: never with a with or an eval in reach, and
-//              never for a parameter, which always counts as the global object, as before #371 (Daniel's option J; see
-//              globalsOf). No global name is declared in two scripts: classic scripts' top-level names and those globals (a
+//              way the needs are (#371; never through a setter an assignment runs or a callback another function calls,
+//              such as forEach's, which stay out of scope, #378). A function's parameter list (its default values) is read
+//              without its body's names in scope, as it runs (#378), and every load, bridge, clash and tests check is also
+//              made exactly as main made it, with the body's names in scope (see MODES): a check fails if either reading
+//              fails it, so the guard is never looser than main on any input (Decision C). A window, globalThis or self that the code binds itself
+//              to a provably new value (a local const self = {}) is not the global object, and only then: never with a with
+//              or an eval in reach, and never for a parameter, which always counts as the global object, as before #371
+//              (Daniel's option J; see globalsOf). No global name is declared in two scripts: classic scripts' top-level names and those globals (a
 //              second const, let or class throws and its whole script fails; a second var, function or window.X quietly
 //              replaces the first), which the move check can't see once a split file is edited for real under a re-cut
 //              origin. A global a
@@ -146,13 +150,23 @@ function fnScope(fn) {
   if (fn.body.type === 'BlockStatement') { varsIn(fn.body.body).forEach((n) => s.add(n)); lexIn(fn.body.body).forEach((n) => s.add(n)); }
   return s;
 }
+// #378: the scope a function's parameter list runs in: its parameters and (a function expression) its own name, not its body's
+// names. A default value or a destructured key's expression can't see the body's var, let, const, function or class (with an
+// expression in the list, the body's names live in a scope of their own), so a free name there stays free.
+function paramScope(fn) {
+  const s = new Set(); for (const p of fn.params) bound(p).forEach((n) => s.add(n));
+  if (fn.type === 'FunctionExpression' && fn.id) s.add(fn.id.name);
+  return s;
+}
 // walk(node, scopes, opts, out): opts.deep: go into every nested function (else only into ones called on the spot); opts.self:
-// the top-level object `this` is inside a method being followed. out: { refs: Set, calls: Set, mcalls: [[obj, prop]], news: Set }
+// the top-level object `this` is inside a method being followed; opts.asMain: read parameter lists with the body's names in
+// scope, as main did before #378 (the second of the two readings every check is made under: see MODES). out: { refs: Set,
+// calls: Set, mcalls: [[obj, prop]], news: Set }
 function walk(node, scopes, opts, out) {
   if (!node || typeof node !== 'object') return;
   if (Array.isArray(node)) { for (const n of node) walk(n, scopes, opts, out); return; }
   const free = (name) => !scopes.some((s) => s.has(name));
-  const fnBody = (fn, self = opts.self) => { const sc = [...scopes, fnScope(fn)]; for (const p of fn.params) walkPattern(p, sc, opts, out); walk(fn.body, sc, { ...opts, self: fn.type === 'ArrowFunctionExpression' ? opts.self : self }, out); };
+  const fnBody = (fn, self = opts.self) => { const sc = [...scopes, fnScope(fn)], psc = opts.asMain ? sc : [...scopes, paramScope(fn)]; for (const p of fn.params) walkPattern(p, psc, opts, out); walk(fn.body, sc, { ...opts, self: fn.type === 'ArrowFunctionExpression' ? opts.self : self }, out); };
   switch (node.type) {
     case 'Identifier': if (free(node.name)) out.refs.add(node.name); return;
     case 'MemberExpression': walk(node.object, scopes, opts, out); if (node.computed) walk(node.property, scopes, opts, out); return;
@@ -219,7 +233,14 @@ for (const [i, u] of units.entries()) {
 // at load, the way the load check follows them. Such a global is the calling script's, set at the calling statement's line.
 // (Object.assign(window, ...), names built at run time, an alias of the global object (const w = window; w.X = 1) and calls
 // through anything else, such as a callback, an alias or a function declared inside another (a local f() called in an IIFE),
-// are not seen; nothing in the game does any of them.) Each: { name, kind: 'global', how, node, unit, line, stmt, bridge }, where
+// are not seen; nothing in the game does any of them. #378 keeps two of these out of scope by name, each pinned as a known
+// miss in scripts/rb-move-guard-selftest.json: a setter run by an assignment (const o = { set p(v) { window.X = 1; } };
+// o.p = 0;) and a callback another function runs at load ([0].forEach(() => { window.X = 1; })). Following callbacks in
+// general would also follow an addEventListener('load', ...) handler, which #370 keeps allowed.)
+// #378: a function's parameters are read in their own scope (paramShadow, paramScope): a default value can't see the body's
+// var, let, const, function or class, so (function (a = self.X = 1) { var self = {}; })() sets the global X. With asMain
+// (see MODES) they are read as main read them instead (fnShadow, fnScope, and asMain on every walk), so u.globalsMain is
+// exactly main's u.globals, entry for entry. Each: { name, kind: 'global', how, node, unit, line, stmt, bridge }, where
 // bridge marks a module's Object.defineProperty(globalThis, ...) line at its top level (the bridge check reads those; a
 // Reflect line is never a bridge, so it counts as a global the module sets).
 //
@@ -252,8 +273,12 @@ function reassigned(node, out = new Set()) {
 }
 // a scope's bindings of window, globalThis and self: Map name -> fresh (true: provably a new value; false: anything else).
 // decls: [name, fresh] pairs; owner: the node whose code could reassign them.
+// (#378: reassigned(owner) is worked out once per owner node and kept. A module's whole top level is the owner for each of its
+// statements, and every check now runs under both MODES, so working it out each time took over a minute on the real page.)
+const reassignedSeen = new WeakMap();
 function shadowScope(decls, owner) {
-  const m = new Map(), re = reassigned(owner);
+  if (!reassignedSeen.has(owner)) reassignedSeen.set(owner, reassigned(owner));
+  const m = new Map(), re = reassignedSeen.get(owner);
   for (const [n, fresh] of decls) if (GLOBAL_OBJ.test(n)) m.set(n, (m.has(n) ? m.get(n) : true) && fresh && !re.has(n));
   return m;
 }
@@ -283,6 +308,27 @@ function fnShadow(fn) {
   if (fn.body.type === 'BlockStatement') pairs.push(...varPairs(fn.body.body), ...lexPairs(fn.body.body));
   return shadowScope(pairs, fn);
 }
+// #378: the scope its parameter list runs in (see paramScope): the parameters, never fresh, and a function expression's own name.
+// A parameter that shares the function's name is a parameter, so not fresh. The body's names are listed too, but never fresh:
+// a default can't see the body's binding, but this way a fresh binding further out (an enclosing const self = {}, or the
+// function's own name) never shows through, so this reading counts at least the sets main's fnShadow did. That is extra
+// strictness only: what keeps the guard never looser than main is the second reading, exactly as main's (MODES, below).
+function paramShadow(fn) {
+  const pairs = fn.params.flatMap((p) => bound(p)).map((n) => [n, false]);
+  if (fn.type === 'FunctionExpression' && fn.id) pairs.push([fn.id.name, true]);
+  if (fn.body.type === 'BlockStatement') pairs.push(...[...varPairs(fn.body.body), ...lexPairs(fn.body.body)].map(([n]) => [n, false]));
+  return shadowScope(pairs, fn);
+}
+// #378, Decision C: the guard must never be looser than main on any input. Reading a parameter list in its own scope (above) is
+// how the engine runs it, but it changes more than it adds: it finds more refs, calls and sets, and a check can fail on fewer of
+// those (every bridged name is used), or the first set of a name can now come from an earlier statement and stand in for a later
+// declaration (the at-load check). So every check below is made twice, under each of MODES, and fails if either fails: once as
+// the engine reads parameter lists (asMain false) and once exactly as main read them (asMain true: the body's names in scope,
+// fnScope and fnShadow, everywhere main used them). With asMain true each check is main's check, so it fails wherever main's
+// fails, whatever the other reading finds.
+const MODES = [false, true];
+const pScope = (fn, asMain) => (asMain ? fnScope(fn) : paramScope(fn));
+const pShadow = (fn, asMain) => (asMain ? fnShadow(fn) : paramShadow(fn));
 // is this identifier the global object here: window, globalThis or self, with no scope walked binding it to a fresh value
 // (the innermost binding decides; a binding that isn't provably fresh still counts as the global object)
 const isGlobalObj = (id, scopes) => {
@@ -290,7 +336,7 @@ const isGlobalObj = (id, scopes) => {
   for (let i = scopes.length - 1; i >= 0; i--) if (scopes[i].has(id.name)) return !scopes[i].get(id.name);
   return true;
 };
-function globalsOf(u) {
+function globalsOf(u, asMain) {
   const out = new Map();
   const key = (k) => (k?.type === 'Literal' && typeof k.value === 'string' ? k.value : null);
   // the module's own top level is a scope of its own; a classic script's is the shared global one, never counted (above)
@@ -312,7 +358,7 @@ function globalsOf(u) {
     if (n.type === 'CallExpression' || n.type === 'NewExpression') {
       const c = n.callee;
       const f = isFn(c) ? c : c.type === 'MemberExpression' && isFn(c.object) && !c.computed && /^(call|apply)$/.test(c.property.name) ? c.object : null;
-      if (f) { const fsc = [...sc, fnShadow(f)]; w(f.params, fsc); w(f.body, fsc); }
+      if (f) { w(f.params, [...sc, pShadow(f, asMain)]); w(f.body, [...sc, fnShadow(f)]); }
     }
     let inner = sc;
     if (n.type === 'BlockStatement' || n.type === 'StaticBlock') inner = [...sc, shadowScope(lexPairs(n.body), n)];
@@ -332,8 +378,8 @@ function globalsOf(u) {
     // #371: the functions this statement calls at load, and every one they call in turn (as the load check follows them)
     if (s.type === 'FunctionDeclaration' || s.type === 'ImportDeclaration') continue;
     const first = newOut();
-    if (s.type === 'ClassDeclaration') walk({ type: 'ClassExpression', id: null, superClass: s.superClass, body: s.body }, [new Set()], {}, first);
-    else walk(s, [new Set()], {}, first);
+    if (s.type === 'ClassDeclaration') walk({ type: 'ClassExpression', id: null, superClass: s.superClass, body: s.body }, [new Set()], { asMain }, first);
+    else walk(s, [new Set()], { asMain }, first);
     const seen = new Set(), queue = [];
     const follow = (o) => {
       for (const n of o.calls) { const d = lookup(n), f = fnOf(d); if (f && !seen.has(f)) { seen.add(f); queue.push([f, null, d.unit, `${n}()`]); } }
@@ -345,27 +391,28 @@ function globalsOf(u) {
     follow(first);
     while (queue.length) {
       const [fn, self, home, via] = queue.shift(), o = newOut();
-      const fsc = [...topOf(home), fnShadow(fn)]; sets(fn.params, fsc, s, via); sets(fn.body, fsc, s, via);
-      const sc = [new Set(), fnScope(fn)]; for (const p of fn.params) walkPattern(p, sc, {}, o); walk(fn.body, sc, { self }, o);
+      sets(fn.params, [...topOf(home), pShadow(fn, asMain)], s, via); sets(fn.body, [...topOf(home), fnShadow(fn)], s, via);
+      for (const p of fn.params) walkPattern(p, [new Set(), pScope(fn, asMain)], { asMain }, o); walk(fn.body, [new Set(), fnScope(fn)], { self, asMain }, o);
       follow(o);
     }
   }
   return out;
 }
 // (#371: every unit's names are read first, so a global set inside a function another script declares is seen)
-for (const u of units) if (u.ast) u.globals = globalsOf(u);
+for (const u of units) if (u.ast) { u.globals = globalsOf(u, false); u.globalsMain = globalsOf(u, true); }
+const globalsIn = (u, asMain) => (asMain ? u.globalsMain : u.globals);
 // a classic script's top-level name (let, const, class, function, var); a global a classic script sets (#368); a module's own
 // top-level name; a global a module sets (not a bridge line), which every script sees once the module has run
 const classicDecl = (name) => { for (const u of units) if (u.decls && !u.module && u.decls.has(name)) return u.decls.get(name); return null; };
-const classicGlobal = (name) => { for (const u of units) if (u.globals && !u.module && u.globals.has(name)) return u.globals.get(name); return null; };
+const classicGlobal = (name, asMain = false) => { for (const u of units) { const g = globalsIn(u, asMain); if (g && !u.module && g.has(name)) return g.get(name); } return null; };
 const moduleDecl = (name) => { for (const u of units) if (u.decls && u.module && u.decls.has(name)) return u.decls.get(name); return null; };
-const moduleGlobal = (name) => { for (const u of units) if (u.globals && u.module && u.globals.get(name) && !u.globals.get(name).bridge) return u.globals.get(name); return null; };
+const moduleGlobal = (name, asMain = false) => { for (const u of units) { const g = globalsIn(u, asMain); if (g && u.module && g.get(name) && !g.get(name).bridge) return g.get(name); } return null; };
 // where a name used in unit u resolves: its own module's names, then the shared global scope of classic scripts. #368: only
 // where that finds nothing, and no module declares the name, a global a classic script or a module sets. So a global never
 // stands in for a module's name (a use of it from a classic script still fails), and every name resolved before still
 // resolves to the same declaration.
-const resolve = (u, name) => (u.module && u.decls?.has(name) ? u.decls.get(name) : classicDecl(name))
-  ?? (moduleDecl(name) ? null : classicGlobal(name) ?? moduleGlobal(name));
+const resolve = (u, name, asMain = false) => (u.module && u.decls?.has(name) ? u.decls.get(name) : classicDecl(name))
+  ?? (moduleDecl(name) ? null : classicGlobal(name, asMain) ?? moduleGlobal(name, asMain));
 // #342 bridge: the module lines that publish a name on globalThis (any Object.defineProperty(globalThis, ...) at a module's
 // top level), each with whether it has the one allowed shape: ('X', { get: () => X, configurable: true }), nothing else
 const bridges = [];
@@ -397,34 +444,34 @@ const published = new Set(bridges.filter((b) => b.shape && b.early && b.unit.dec
 const gameNames = new Set(units.flatMap((u) => (u.decls ? [...u.decls.values()].filter((d) => d.kind !== 'import').map((d) => d.name) : [])));
 // (#368: the globals the scripts set, window.TouchPad and window.__rb among them. clash counts them as game names: a test string
 // declaring one at its top level would shadow it. tests doesn't: window.__rb is the hook every test is meant to use.)
-const globalNames = new Set(units.flatMap((u) => (u.globals ? [...u.globals.values()].filter((d) => !d.bridge).map((d) => d.name) : [])));
+const globalNames = new Set(MODES.flatMap((m) => units.flatMap((u) => (globalsIn(u, m) ? [...globalsIn(u, m).values()].filter((d) => !d.bridge).map((d) => d.name) : []))));
 
 // what a top-level statement of unit u needs at load: the names its running parts use, and everything the functions and
 // methods it calls on the spot use in turn
-function loadNeeds(u, s) {
+function loadNeeds(u, s, asMain) {
   const top = [u.module ? new Set() : new Set()];
   const out = newOut();
   if (s.type === 'FunctionDeclaration' || s.type === 'ImportDeclaration') return null;
-  if (s.type === 'ClassDeclaration') walk({ type: 'ClassExpression', id: null, superClass: s.superClass, body: s.body }, top, {}, out);
-  else walk(s, top, {}, out);
+  if (s.type === 'ClassDeclaration') walk({ type: 'ClassExpression', id: null, superClass: s.superClass, body: s.body }, top, { asMain }, out);
+  else walk(s, top, { asMain }, out);
   const seen = new Set(), queue = [];
   const fnOf = (d) => (!d ? null : d.kind === 'function' ? d.node : (d.kind === 'const' || d.kind === 'let') && isFn(d.node.init) ? d.node.init : null);
   const objOf = (d) => (d && (d.kind === 'const' || d.kind === 'let') && d.node.init?.type === 'ObjectExpression' ? d.node.init : null);
   const follow = (o) => {
-    for (const n of o.calls) { const d = resolve(u, n), f = fnOf(d); if (f && !seen.has(f)) { seen.add(f); queue.push([f, null, d.unit]); } }
-    for (const [obj, prop] of o.mcalls) { const d = resolve(u, obj), O = objOf(d); if (!O) continue;
+    for (const n of o.calls) { const d = resolve(u, n, asMain), f = fnOf(d); if (f && !seen.has(f)) { seen.add(f); queue.push([f, null, d.unit]); } }
+    for (const [obj, prop] of o.mcalls) { const d = resolve(u, obj, asMain), O = objOf(d); if (!O) continue;
       const p = O.properties.find((q) => q.type === 'Property' && !q.computed && (q.key.name ?? q.key.value) === prop && isFn(q.value)); if (p && !seen.has(p.value)) { seen.add(p.value); queue.push([p.value, obj, d.unit]); } }
-    for (const n of o.news) { const d = resolve(u, n); if (d?.kind !== 'class') continue; const ctor = d.node.body.body.find((m) => m.kind === 'constructor');
+    for (const n of o.news) { const d = resolve(u, n, asMain); if (d?.kind !== 'class') continue; const ctor = d.node.body.body.find((m) => m.kind === 'constructor');
       if (ctor && !seen.has(ctor.value)) { seen.add(ctor.value); queue.push([ctor.value, null, d.unit]); } }
   };
   follow(out);
   const needs = new Set(out.refs);
   while (queue.length) {
     const [fn, self] = queue.shift(), o = newOut();
-    const sc = [new Set(), fnScope(fn)]; for (const p of fn.params) walkPattern(p, sc, {}, o); walk(fn.body, sc, { self }, o);
+    for (const p of fn.params) walkPattern(p, [new Set(), pScope(fn, asMain)], { asMain }, o); walk(fn.body, [new Set(), fnScope(fn)], { self, asMain }, o);
     o.refs.forEach((n) => needs.add(n)); follow(o);
   }
-  return [...needs].filter((n) => gameNames.has(n) || moduleDecl(n) || classicDecl(n) || classicGlobal(n) || moduleGlobal(n)).sort();
+  return [...needs].filter((n) => gameNames.has(n) || moduleDecl(n) || classicDecl(n) || classicGlobal(n, asMain) || moduleGlobal(n, asMain)).sort();
 }
 
 // ---- manifest
@@ -551,46 +598,53 @@ function loadNeeds(u, s) {
 {
   const ok = section('load');
   ok(`every script the page runs parses (${units.length}: ${units.map((u) => u.label.replace(path.basename(pagePath) + ' ', '')).join(', ')})`, parseErr.length === 0, parseErr);
+  // (#378: under each of MODES, its own needs resolved against its own globals; --list and the count show the first)
   const rows = [], bad = [];
-  for (const u of units) {
+  for (const m of MODES) for (const u of units) {
     if (!u.ast) continue;
     for (const s of u.ast.body) {
-      const needs = loadNeeds(u, s); if (!needs || !needs.length) continue;
+      const needs = loadNeeds(u, s, m); if (!needs || !needs.length) continue;
       const line = u.line0 + s.loc.start.line - 1;
-      rows.push({ unit: u.label, line, kind: s.type === 'VariableDeclaration' ? s.kind + ' ' + s.declarations.map((d) => bound(d.id).join(',')).join(',') : s.type, needs });
+      if (m === MODES[0]) rows.push({ unit: u.label, line, kind: s.type === 'VariableDeclaration' ? s.kind + ' ' + s.declarations.map((d) => bound(d.id).join(',')).join(',') : s.type, needs });
       for (const n of needs) {
-        const d = resolve(u, n);
+        const d = resolve(u, n, m);
         if (!d) { if (moduleDecl(n)) bad.push(`${u.label}:${line}: needs ${n} at load, which only a module declares (a classic script can't see it)`); continue; }
         if (d.unit.i > u.i) bad.push(`${u.label}:${line}: needs ${n} at load, declared in ${d.unit.label}, which runs later`);
         else if (d.unit === u && d.kind !== 'function' && d.kind !== 'var' && d.kind !== 'import' && d.stmt.start > s.start) bad.push(`${u.label}:${line}: needs ${n} at load, declared further down (line ${d.line})`);
       }
     }
   }
-  ok(`each of the ${rows.length} top-level statements that run at load needs only names declared before it runs`, bad.length === 0, bad.slice(0, 20));
+  ok(`each of the ${rows.length} top-level statements that run at load needs only names declared before it runs`, bad.length === 0, [...new Set(bad)].slice(0, 20));
   // a classic script's code at any depth (not only at load) can't reach a module's names
   const cross = [];
-  for (const u of units) {
+  for (const m of MODES) for (const u of units) {
     if (!u.ast || u.module) continue;
-    const o = newOut(); walk(u.ast, [], { deep: true }, o);
+    const o = newOut(); walk(u.ast, [], { deep: true, asMain: m }, o);
     for (const n of o.refs) if (!classicDecl(n) && moduleDecl(n) && !published.has(n)) cross.push(`${u.label}: uses ${n}, which only a module declares (and it isn't bridged)`);
   }
   // #368: one declaration per global name. Classic scripts share one global scope: a const, let or class declared again in a
   // later script (or a var or function there clashing with one) throws, and the whole later script fails; a var or function
   // declared twice, or a global set again by window.X =, quietly replaces the first. A global a module sets (window.X =, not a
   // bridge line) is in that scope too. The move check can't see this once a split file is edited for real (a re-cut origin).
-  const owners = new Map();
-  for (const u of units) {
-    if (!u.ast) continue;
-    const mine = new Map();
-    if (!u.module) for (const d of u.decls.values()) mine.set(d.name, d);
-    for (const d of u.globals.values()) if (!d.bridge && !mine.has(d.name)) mine.set(d.name, d);
-    for (const d of mine.values()) { if (!owners.has(d.name)) owners.set(d.name, []); owners.get(d.name).push(d); }
+  // (#378: under each of MODES; a name that fails under the first is reported as the first has it)
+  let owners = null; const twiceBy = new Map();
+  for (const m of MODES) {
+    const own = new Map();
+    for (const u of units) {
+      if (!u.ast) continue;
+      const mine = new Map();
+      if (!u.module) for (const d of u.decls.values()) mine.set(d.name, d);
+      for (const d of globalsIn(u, m).values()) if (!d.bridge && !mine.has(d.name)) mine.set(d.name, d);
+      for (const d of mine.values()) { if (!own.has(d.name)) own.set(d.name, []); own.get(d.name).push(d); }
+    }
+    // a module's own top-level name and a global a classic script sets under it are two values under one name (#368)
+    for (const u of units) if (u.ast && u.module) for (const d of u.decls.values()) if (d.kind !== 'import' && own.get(d.name)?.some((o) => o.kind === 'global' && !o.unit.module)) own.get(d.name).push(d);
+    for (const ds of own.values()) if (ds.length > 1 && !twiceBy.has(ds[0].name)) twiceBy.set(ds[0].name, `${ds[0].name}: ${ds.map((d) => `${d.unit.label}:${d.line} (${d.kind === 'global' ? d.how : d.kind})`).join(', ')}`);
+    owners ??= own;
   }
-  // a module's own top-level name and a global a classic script sets under it are two values under one name (#368)
-  for (const u of units) if (u.ast && u.module) for (const d of u.decls.values()) if (d.kind !== 'import' && owners.get(d.name)?.some((o) => o.kind === 'global' && !o.unit.module)) owners.get(d.name).push(d);
-  const twice = [...owners.values()].filter((ds) => ds.length > 1).map((ds) => `${ds[0].name}: ${ds.map((d) => `${d.unit.label}:${d.line} (${d.kind === 'global' ? d.how : d.kind})`).join(', ')}`);
+  const twice = [...twiceBy.values()];
   ok(`no global name is declared in two scripts (${owners.size} global names: each classic script's top-level names and every window.X or defineProperty global, and a module's names against the classic ones, ${units.filter((u) => u.ast && !u.module).length} classic scripts)`, twice.length === 0, twice.slice(0, 20));
-  ok(`no classic script uses a name only a module declares, unless the module bridges it (${units.filter((u) => !u.module).length} classic, ${units.filter((u) => u.module).length} module, ${published.size} bridged)`, cross.length === 0, cross.slice(0, 40));
+  ok(`no classic script uses a name only a module declares, unless the module bridges it (${units.filter((u) => !u.module).length} classic, ${units.filter((u) => u.module).length} module, ${published.size} bridged)`, cross.length === 0, [...new Set(cross)].slice(0, 40));
   if (list && !json) { console.log('load-time statements (unit:line kind: what each needs at load)'); for (const r of rows) console.log(`  ${r.unit}:${r.line} ${r.kind.slice(0, 60)}: ${r.needs.join(' ')}`); }
   results.at(-1).rows = rows.length;
 }
@@ -610,17 +664,20 @@ function loadNeeds(u, s) {
   const unlisted = pub.filter((n) => !bridgedList.includes(n)), unpublished = bridgedList.filter((n) => !pub.includes(n));
   ok(`the module publishes exactly the manifest's bridged list, each name once (${pub.length} published, ${bridgedList.length} listed)`, unlisted.length === 0 && unpublished.length === 0 && twice.length === 0, { unlisted, unpublished, twice });
   const classic = units.filter((u) => u.ast && !u.module), split = classic.filter((u) => u.src && /^robot-battle\//.test(u.label));
-  const declared = bridgedList.filter((n) => classicDecl(n) ?? classicGlobal(n)).map((n) => `${n} (${(classicDecl(n) ?? classicGlobal(n)).unit.label})`);
+  const declAny = (n) => classicDecl(n) ?? MODES.map((m) => classicGlobal(n, m)).find(Boolean) ?? null;
+  const declared = bridgedList.filter((n) => declAny(n)).map((n) => `${n} (${declAny(n).unit.label})`);
   ok('no classic script declares a bridged name (once one does, it has left the module and its bridge line goes)', declared.length === 0, declared);
-  const used = new Set(), sets = [];
+  // (#378: a name is used only if it is used under each of MODES. Reading a parameter list in its own scope finds more uses,
+  // which alone could pass a bridged name main calls stale.)
+  const usedBy = MODES.map(() => new Set()), sets = [];
   for (const u of split) {
-    const o = newOut(); walk(u.ast, [], { deep: true }, o); o.refs.forEach((n) => used.add(n));
+    MODES.forEach((m, i) => { const o = newOut(); walk(u.ast, [], { deep: true, asMain: m }, o); o.refs.forEach((n) => usedBy[i].add(n)); });
     (function w(n) { if (!n || typeof n !== 'object') return; if (Array.isArray(n)) return n.forEach(w);
       const t = n.type === 'AssignmentExpression' ? n.left : n.type === 'UpdateExpression' ? n.argument : null;
       if (t?.type === 'Identifier' && bridgedList.includes(t.name)) sets.push(`${u.label}: assigns ${t.name}`);
       for (const k in n) if (k !== 'loc' && n[k] && typeof n[k] === 'object') w(n[k]); })(u.ast);
   }
-  const stale = bridgedList.filter((n) => !used.has(n));
+  const stale = bridgedList.filter((n) => usedBy.some((used) => !used.has(n)));
   ok(`every bridged name is used by a split file, so the list only shrinks (${split.length} split scripts)`, stale.length === 0, stale);
   ok('no split file assigns to a bridged name (a getter has no setter)', sets.length === 0, sets);
 }
@@ -667,8 +724,7 @@ function loadNeeds(u, s) {
         const ds = s.type === 'VariableDeclaration' ? s.declarations.flatMap((d) => bound(d.id)) : (s.type === 'FunctionDeclaration' || s.type === 'ClassDeclaration') && s.id ? [s.id.name] : [];
         for (const n of ds) if (gameNames.has(n) || globalNames.has(n)) clashes.push(`${f}:${node.loc.start.line}: declares ${n} at its top level`);
       }
-      const o = newOut(); walk(prog, [], { deep: true }, o);
-      for (const n of o.refs) if (gameNames.has(n)) names.add(n);
+      for (const m of MODES) { const o = newOut(); walk(prog, [], { deep: true, asMain: m }, o); for (const n of o.refs) if (gameNames.has(n)) names.add(n); }
     }
     if (names.size) uses[f] = [...names].sort();
   }
