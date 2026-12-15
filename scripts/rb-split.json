@@ -1,5 +1,5 @@
 {
-  "about": "#342: the Robot Battle split, read by scripts/rb-move-guard.mjs. origin is the commit the slices cut from: slice 1 set it to main's ce1b769, #355 (Razor) re-cut it to 73d791a, which is ce1b769 with only robot-battle.html changed (Razor's hunks in their pre-split form), merged into history with -s ours, and #365 (the boss bar beside the squad chips) re-cut it to ba979cc, 73d791a with #365's CSS and comment edits unsplit, merged the same way (and its revision to b4d9274, the same with the revision's CSS), and #364 (Razor's boss bar) re-cut it to 05a5ecb, b4d9274 with #364's style.css block and page hunks unsplit, merged the same way, and #363 (Razor in the world's boss list) re-cut it to 741bc87, 05a5ecb with the two edited lines unsplit (no line added, so no range moved), merged the same way, and #373 (the HUD under 500 wide and with no boss up) re-cut it to 44348bb, 741bc87 with #373's style.css edits unsplit (19 lines added, so every range after style.css moved 19), merged the same way (and its revision to 2ac88ca, 741bc87 with the revision's style.css unsplit as well: 29 more lines, so every range after style.css moved 29 more). A game edit to the page re-cuts the same way: a commit off the old origin with the edit unsplit, and every range after an inserted line shifted. files lists each split file in load order (the order of its tag in the page), with from: the origin page's line ranges it holds (1-based, inclusive), and v: the ?v=N its tag carries, bumped whenever the file changes. dropped: origin line ranges that leave the page without going into a file (a <style> tag around moved CSS). added: lines the page gains other than the split files' tags (the bootstrap module, then the bridge lines), each exactly as it stands, listed in the order they stand in the page (#360: the move check matches them in that order). bridged (#342 option 2): the names the game module still declares that a split file uses, which the module publishes on globalThis through its bridge lines (in added); rb-move-guard checks the module publishes exactly these, each is used by a split file, and none is declared by a classic script, so the list only shrinks, and is empty by slice 10. testGlobals: game names the rb-* checks' evaluated strings use without declaring them, as they stood before the split (none of them reaches a game name today: the game is one module, so these are the tests' own names that share a game name: world-climb's local touch counter and world-two's keys() helper); any name not listed fails.",
+  "about": "#342: the Robot Battle split, read by scripts/rb-move-guard.mjs. origin is the commit the slices cut from: slice 1 set it to main's ce1b769, #355 (Razor) re-cut it to 73d791a, which is ce1b769 with only robot-battle.html changed (Razor's hunks in their pre-split form), merged into history with -s ours, and #365 (the boss bar beside the squad chips) re-cut it to ba979cc, 73d791a with #365's CSS and comment edits unsplit, merged the same way (and its revision to b4d9274, the same with the revision's CSS), and #364 (Razor's boss bar) re-cut it to 05a5ecb, b4d9274 with #364's style.css block and page hunks unsplit, merged the same way, and #363 (Razor in the world's boss list) re-cut it to 741bc87, 05a5ecb with the two edited lines unsplit (no line added, so no range moved), merged the same way, and #373 (the HUD under 500 wide and with no boss up) re-cut it to 44348bb, 741bc87 with #373's style.css edits unsplit (19 lines added, so every range after style.css moved 19), merged the same way (and its revision to 2ac88ca, 741bc87 with the revision's style.css unsplit as well: 29 more lines, so every range after style.css moved 29 more). A game edit to the page re-cuts the same way: a commit off the old origin with the edit unsplit, and every range after an inserted line shifted. files lists each split file in load order (the order of its tag in the page), with from: the origin page's line ranges it holds (1-based, inclusive), and v: the ?v=N its tag carries, bumped whenever the file changes. dropped: origin line ranges that leave the page without going into a file (a <style> tag around moved CSS). added: lines the page gains other than the split files' tags (the bootstrap module, then the bridge lines), each exactly as it stands, listed in the order they stand in the page (#360: the move check matches them in that order). bridged (#342 option 2): the names the game module still declares that a split file uses, which the module publishes on globalThis through its bridge lines (in added); rb-move-guard checks the module publishes exactly these, each is used by a split file, and none is declared by a classic script, so the list only shrinks. Slice 5 (Daniel's option (c)) moved everything left in the game module into robot-battle/game.js, a classic file like the rest, so there is no game module and no bridge: bridged is empty and added holds only the bootstrap. testGlobals: game names the rb-* checks' evaluated strings use without declaring them, as they stood before the split (none of them reaches a game name today: the game is one module, so these are the tests' own names that share a game name: world-climb's local touch counter and world-two's keys() helper); any name not listed fails.",
   "origin": "2ac88ca4c2c29c851e01e7d7b1f2c768adeaac78",
   "page": "robot-battle.html",
   "files": [
@@ -9,9 +9,10 @@
     { "path": "robot-battle/icons.js", "from": [[3150,3520]], "v": 1 },
     { "path": "robot-battle/saves.js", "from": [[3521,3557],[4468,4935]], "v": 1 },
     { "path": "robot-battle/math.js", "from": [[3558,4467]], "v": 1 },
-    { "path": "robot-battle/engine.js", "from": [[3142,3142],[4936,5129],[8001,8016]], "v": 1 }
+    { "path": "robot-battle/engine.js", "from": [[3142,3142],[4936,5129],[8001,8016]], "v": 1 },
+    { "path": "robot-battle/game.js", "from": [[5130,8000],[8017,20611]], "v": 1 }
   ],
-  "dropped": [[11,11],[1732,1732],[2040,2040],[2204,2204],[2207,2213]],
+  "dropped": [[11,11],[1732,1732],[2040,2040],[2204,2204],[2206,2214],[20612,20612]],
   "added": [
     "<script type=\"module\">",
     "// #342 (Decision A): the bootstrap. It loads three.js and the six addons the game uses and puts each one on globalThis, under",
@@ -33,29 +34,9 @@
     "globalThis.OutputPass = OutputPassAddon;",
     "globalThis.RoundedBoxGeometry = RoundedBoxGeometryAddon;",
     "globalThis.RoomEnvironment = RoomEnvironmentAddon;",
-    "</script>",
-    "// #342: a temporary bridge, checked by scripts/rb-move-guard.mjs. A classic script in robot-battle/ can't see this module's names,",
-    "// so each one a split file still uses is published on globalThis as a getter: read when it's used, so it is always the module's",
-    "// current value. scripts/rb-split.json's bridged list names them; it shrinks as each name leaves the module and is empty by slice 10.",
-    "Object.defineProperty(globalThis, 'BODY', { get: () => BODY, configurable: true });",
-    "Object.defineProperty(globalThis, 'BODY_SECTIONS', { get: () => BODY_SECTIONS, configurable: true });",
-    "Object.defineProperty(globalThis, 'Body', { get: () => Body, configurable: true });",
-    "Object.defineProperty(globalThis, 'ROBOT_TYPES', { get: () => ROBOT_TYPES, configurable: true });",
-    "Object.defineProperty(globalThis, 'Squad', { get: () => Squad, configurable: true });",
-    "Object.defineProperty(globalThis, 'Title', { get: () => Title, configurable: true });",
-    "Object.defineProperty(globalThis, 'applyUpgrades', { get: () => applyUpgrades, configurable: true });",
-    "Object.defineProperty(globalThis, 'pickChild', { get: () => pickChild, configurable: true });"
+    "</script>"
   ],
-  "bridged": [
-    "BODY",
-    "BODY_SECTIONS",
-    "Body",
-    "ROBOT_TYPES",
-    "Squad",
-    "Title",
-    "applyUpgrades",
-    "pickChild"
-  ],
+  "bridged": [],
   "testGlobals": {
     "rb-world-climb.mjs": [
       "touch"
