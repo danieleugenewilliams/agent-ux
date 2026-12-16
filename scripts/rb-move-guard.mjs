@@ -11,6 +11,8 @@
 //              move fails. (Skipped before the split.) #360: the added lines are matched in the manifest's order, each at the
 //              first page line after the one before it, so a line the page already holds (a bare </script>) is taken from
 //              where the page adds it; they must stand in the page in that order.
+//              #383: no added line is an origin line (only the bootstrap's bare <script type="module"> and </script> may be),
+//              so a game statement can't move, or be copied, through dropped plus added.
 //   tags     - where each split file's tag sits (#350): every file in the manifest has exactly one tag in the page, the tags
 //              stand in the manifest's order, and each .js file loads as a plain classic script (defer or blocking, not async,
 //              not a module) whose tag comes before the game module's (the first module script that isn't the bootstrap, whose
@@ -555,6 +557,15 @@ const addedAt = new Set();
       ok(`every added line is in the page, in the manifest's order (${M.added.length} lines)`, next === M.added.length, next < M.added.length ? { first: next + 1, line: M.added[next].slice(0, 160), unmatched: M.added.length - next } : undefined);
       const want = L.filter((_, i) => !take[i + 1]).join('\n'), got = keep.join('\n');
       ok('the page is byte-identical to the origin page minus the moved and dropped lines (tags and added lines aside)', got === want, firstDiff(got, want));
+      // #383: an added line is the page's own addition, never an origin line. Without this a manifest could drop a game
+      // statement (or leave it in place) and list the same text in added, inside the bootstrap or among the bridge lines, and
+      // the check above would pass: the statement would have moved without a split file's byte-identical check seeing it. Only
+      // the bootstrap's two tag lines, exactly <script type="module"> and </script>, may equal an origin line. Every origin
+      // line counts, not only the dropped ones (a kept line listed again in added is a copy of a game statement), and the
+      // match is exact: an origin line padded with spaces, or a bare tag with spaces, still fails.
+      const originLines = new Set(L), tagLines = new Set(['<script type="module">', '</script>']);
+      const copied = M.added.map((a, i) => ({ i, a })).filter(({ a }) => !tagLines.has(a) && originLines.has(a)).map(({ i, a }) => `added[${i}]: ${a.slice(0, 160)}`);
+      ok(`no added line is an origin line, a bare <script type="module"> or </script> aside (${M.added.length} lines)`, copied.length === 0, copied.slice(0, 5));
     }
   }
 }
