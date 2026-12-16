@@ -11,6 +11,10 @@
 // #381: a page-of-scripts case can also load split files (a script with src instead of code, its text in files) and give the
 // manifest a bridged list; each such case gets a folder of its own. Its bridge check that every bridged name is used by a split
 // file is read as used.
+// #383: a cut-page case can read copied, the move check that no added line is an origin line (bare <script type="module">
+// and </script> aside), and moveAll, every check in the move section at once: it passes when all of them pass, and fails
+// when one does (a failure's report is the failing checks, names and got). Cases that must pass read moveAll, so a guard
+// without the copied check (main's) still reads them.
 // Usage:  node scripts/rb-move-guard-selftest.mjs [--guard path/to/rb-move-guard.mjs] [--json]
 // Exit 0 only if every case is as expected; 1 if any isn't; 2 if it could not run.
 import { spawnSync } from 'node:child_process';
@@ -31,7 +35,7 @@ const { cases } = JSON.parse(fs.readFileSync(path.join(here, 'rb-move-guard-self
 const CHECKS = { dup: ['load', 'no global name is declared in two scripts'], atload: ['load', 'each of the '],
   move: ['move', 'the page is byte-identical'], added: ['move', 'every added line is in the page'],
   beforeGame: ['tags', "each split .js file's tag comes before the game module", 'no game module in the page'],
-  used: ['bridge', 'every bridged name is used by a split file'] };
+  used: ['bridge', 'every bridged name is used by a split file'], copied: ['move', 'no added line is an origin line'], moveAll: ['move'] };
 const sh = (cwd, ...a) => { const r = spawnSync('git', ['-C', cwd, '-c', 'user.name=selftest', '-c', 'user.email=selftest@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...a], { encoding: 'utf8' });
   if (r.status !== 0) { console.error(`git ${a.join(' ')}: ${r.stderr}`); process.exit(2); } return r.stdout.trim(); };
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-guard-selftest-'));
@@ -62,7 +66,9 @@ try {
     const bad = [];
     if (!parsed) bad.push(`the page's scripts don't parse: ${JSON.stringify(load[0]?.got)}`);
     for (const e of c.expect) {
-      const [where, ...names] = CHECKS[e.check], ck = sec(where).find((x) => names.some((n) => x.name.startsWith(n)));
+      const [where, ...names] = CHECKS[e.check], all = sec(where), failing = all.filter((x) => !x.pass);
+      const ck = names.length ? all.find((x) => names.some((n) => x.name.startsWith(n)))
+        : all.length ? { pass: failing.length === 0, got: failing.map((x) => ({ name: x.name, got: x.got })) } : undefined;
       if (!ck) { bad.push(`no ${e.check} check in the guard's output`); continue; }
       if (ck.pass !== e.pass) bad.push(`${e.check}: ${ck.pass ? 'PASS' : 'FAIL ' + JSON.stringify(ck.got)}, want ${e.pass ? 'PASS' : 'FAIL'}`);
       else if (!e.pass && e.names && !JSON.stringify(ck.got).includes(e.names)) bad.push(`${e.check}: fails, but doesn't name ${e.names}: ${JSON.stringify(ck.got)}`);
