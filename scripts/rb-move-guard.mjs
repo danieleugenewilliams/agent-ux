@@ -23,7 +23,7 @@
 //   load     - the order things run in at load. The page's scripts in the order the browser runs them (inline classic scripts
 //              while the page is read, then deferred scripts and modules in document order). Each top-level statement that runs
 //              at load, and every top-level name it needs then (following direct calls into top-level functions and methods of
-//              top-level objects): a name declared in a script that runs later fails, as does a classic script using a name
+//              top-level objects, and #381 a class's static methods under the engine reading only, see methodOf): a name declared in a script that runs later fails, as does a classic script using a name
 //              only a module declares (a module's names are its own; classic scripts share one global scope). --list prints
 //              every load-time statement and what it needs. A name a classic script uses (not at load) that only a module
 //              declares passes only if the module bridges it (below). A global a script sets as it loads (window.X =,
@@ -33,8 +33,10 @@
 //              such as forEach's, which stay out of scope, #378). A function's parameter list (its default values) is read
 //              without its body's names in scope, as it runs (#378), and every load, bridge, clash and tests check is also
 //              made exactly as main made it, with the body's names in scope (see MODES): a check fails if either reading
-//              fails it, so the guard is never looser than main on any input (Decision C). A window, globalThis or self that the code binds itself
-//              to a provably new value (a local const self = {}) is not the global object, and only then: never with a with
+//              fails it, so the guard is never looser than main on any input (Decision C). #381: what the
+//              guard reports rather than fails on is read one way: --list, the rows count and the dup check's count of global
+//              names come from the engine reading (the first of MODES), and the tests section's uses is the union of both.
+//              A window, globalThis or self that the code binds itself to a provably new value (a local const self = {}) is not the global object, and only then: never with a with
 //              or an eval in reach, and never for a parameter, which always counts as the global object, as before #371
 //              (Daniel's option J; see globalsOf). No global name is declared in two scripts: classic scripts' top-level names and those globals (a
 //              second const, let or class throws and its whole script fails; a second var, function or window.X quietly
@@ -231,7 +233,8 @@ for (const [i, u] of units.entries()) {
 // globalThis.X = or self.X = (also inside an if, a block or a function called on the spot), and Object.defineProperty or
 // Reflect.defineProperty on window, globalThis or self with a literal name. #371: also inside a function that runs at load
 // because a top-level statement calls it (a top-level function, or a const or let function, in this script or another classic
-// script, or for a module its own; a method of a top-level object; a class's constructor), and so on down every call it makes
+// script, or for a module its own; a method of a top-level object; a class's constructor; #381: a class's static method, under
+// the engine reading only, see methodOf), and so on down every call it makes
 // at load, the way the load check follows them. Such a global is the calling script's, set at the calling statement's line.
 // (Object.assign(window, ...), names built at run time, an alias of the global object (const w = window; w.X = 1) and calls
 // through anything else, such as a callback, an alias or a function declared inside another (a local f() called in an IIFE),
@@ -338,6 +341,17 @@ const isGlobalObj = (id, scopes) => {
   for (let i = scopes.length - 1; i >= 0; i--) if (scopes[i].has(id.name)) return !scopes[i].get(id.name);
   return true;
 };
+// a method called as obj.m() (or this.m() inside one of obj's methods) on a top-level name: obj's m, where obj is a const or let
+// object literal; #381: under the engine reading only (asMain false, see MODES), also a class's static method m, where obj is a
+// class declaration or a const or let class expression. Main never followed a static method, and the asMain reading has to stay
+// exactly main's: a set followed into one under both readings could come first and stand in for a later declaration of the
+// name (the at-load check, as #380's L1 did), so the guard would pass what main fails.
+function methodOf(d, prop, asMain) {
+  const O = d && (d.kind === 'const' || d.kind === 'let') && d.node.init?.type === 'ObjectExpression' ? d.node.init : null;
+  if (O) return O.properties.find((q) => q.type === 'Property' && !q.computed && (q.key.name ?? q.key.value) === prop && isFn(q.value))?.value ?? null;
+  const C = asMain || !d ? null : d.kind === 'class' ? d.node : (d.kind === 'const' || d.kind === 'let') && d.node.init?.type === 'ClassExpression' ? d.node.init : null;
+  return C?.body.body.find((m) => m.type === 'MethodDefinition' && m.static && m.kind === 'method' && !m.computed && m.key.type !== 'PrivateIdentifier' && (m.key.name ?? m.key.value) === prop)?.value ?? null;
+}
 function globalsOf(u, asMain) {
   const out = new Map();
   const key = (k) => (k?.type === 'Literal' && typeof k.value === 'string' ? k.value : null);
@@ -374,7 +388,6 @@ function globalsOf(u, asMain) {
   // where a name called at load from unit u leads: u's own top-level name, then (from any script) a classic script's
   const lookup = (name) => (u.decls.has(name) ? u.decls.get(name) : units.find((x) => x.decls && !x.module && x.decls.has(name))?.decls.get(name) ?? null);
   const fnOf = (d) => (!d ? null : d.kind === 'function' ? d.node : (d.kind === 'const' || d.kind === 'let') && isFn(d.node.init) ? d.node.init : null);
-  const objOf = (d) => (d && (d.kind === 'const' || d.kind === 'let') && d.node.init?.type === 'ObjectExpression' ? d.node.init : null);
   for (const s of u.ast.body) {
     sets(s, topOf(u), s, null);
     // #371: the functions this statement calls at load, and every one they call in turn (as the load check follows them)
@@ -385,8 +398,7 @@ function globalsOf(u, asMain) {
     const seen = new Set(), queue = [];
     const follow = (o) => {
       for (const n of o.calls) { const d = lookup(n), f = fnOf(d); if (f && !seen.has(f)) { seen.add(f); queue.push([f, null, d.unit, `${n}()`]); } }
-      for (const [obj, prop] of o.mcalls) { const d = lookup(obj), O = objOf(d); if (!O) continue;
-        const p = O.properties.find((q) => q.type === 'Property' && !q.computed && (q.key.name ?? q.key.value) === prop && isFn(q.value)); if (p && !seen.has(p.value)) { seen.add(p.value); queue.push([p.value, obj, d.unit, `${obj}.${prop}()`]); } }
+      for (const [obj, prop] of o.mcalls) { const d = lookup(obj), f = methodOf(d, prop, asMain); if (f && !seen.has(f)) { seen.add(f); queue.push([f, obj, d.unit, `${obj}.${prop}()`]); } }
       for (const n of o.news) { const d = lookup(n); if (d?.kind !== 'class') continue; const ctor = d.node.body.body.find((m) => m.kind === 'constructor');
         if (ctor && !seen.has(ctor.value)) { seen.add(ctor.value); queue.push([ctor.value, null, d.unit, `new ${n}()`]); } }
     };
@@ -458,11 +470,9 @@ function loadNeeds(u, s, asMain) {
   else walk(s, top, { asMain }, out);
   const seen = new Set(), queue = [];
   const fnOf = (d) => (!d ? null : d.kind === 'function' ? d.node : (d.kind === 'const' || d.kind === 'let') && isFn(d.node.init) ? d.node.init : null);
-  const objOf = (d) => (d && (d.kind === 'const' || d.kind === 'let') && d.node.init?.type === 'ObjectExpression' ? d.node.init : null);
   const follow = (o) => {
     for (const n of o.calls) { const d = resolve(u, n, asMain), f = fnOf(d); if (f && !seen.has(f)) { seen.add(f); queue.push([f, null, d.unit]); } }
-    for (const [obj, prop] of o.mcalls) { const d = resolve(u, obj, asMain), O = objOf(d); if (!O) continue;
-      const p = O.properties.find((q) => q.type === 'Property' && !q.computed && (q.key.name ?? q.key.value) === prop && isFn(q.value)); if (p && !seen.has(p.value)) { seen.add(p.value); queue.push([p.value, obj, d.unit]); } }
+    for (const [obj, prop] of o.mcalls) { const d = resolve(u, obj, asMain), f = methodOf(d, prop, asMain); if (f && !seen.has(f)) { seen.add(f); queue.push([f, obj, d.unit]); } }
     for (const n of o.news) { const d = resolve(u, n, asMain); if (d?.kind !== 'class') continue; const ctor = d.node.body.body.find((m) => m.kind === 'constructor');
       if (ctor && !seen.has(ctor.value)) { seen.add(ctor.value); queue.push([ctor.value, null, d.unit]); } }
   };
