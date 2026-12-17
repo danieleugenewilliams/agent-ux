@@ -8,6 +8,13 @@
 // page, its split files and a manifest naming that commit are written there and the guard runs on them. Its move and tags
 // checks are read: move (the page is byte-identical), added (every added line is in the page) and beforeGame (each split .js
 // tag comes before the game module; with no game module the guard names that check differently, and either name counts).
+// #381: a page-of-scripts case can also load split files (a script with src instead of code, its text in files) and give the
+// manifest a bridged list; each such case gets a folder of its own. Its bridge check that every bridged name is used by a split
+// file is read as used.
+// #383: a cut-page case can read copied, the move check that no added line is an origin line (bare <script type="module">
+// and </script> aside), and moveAll, every check in the move section at once: it passes when all of them pass, and fails
+// when one does (a failure's report is the failing checks, names and got). Cases that must pass read moveAll, so a guard
+// without the copied check (main's) still reads them.
 // Usage:  node scripts/rb-move-guard-selftest.mjs [--guard path/to/rb-move-guard.mjs] [--json]
 // Exit 0 only if every case is as expected; 1 if any isn't; 2 if it could not run.
 import { spawnSync } from 'node:child_process';
@@ -27,7 +34,8 @@ for (let i = 0; i < args.length; i++) {
 const { cases } = JSON.parse(fs.readFileSync(path.join(here, 'rb-move-guard-selftest.json'), 'utf8'));
 const CHECKS = { dup: ['load', 'no global name is declared in two scripts'], atload: ['load', 'each of the '],
   move: ['move', 'the page is byte-identical'], added: ['move', 'every added line is in the page'],
-  beforeGame: ['tags', "each split .js file's tag comes before the game module", 'no game module in the page'] };
+  beforeGame: ['tags', "each split .js file's tag comes before the game module", 'no game module in the page'],
+  used: ['bridge', 'every bridged name is used by a split file'], copied: ['move', 'no added line is an origin line'], moveAll: ['move'] };
 const sh = (cwd, ...a) => { const r = spawnSync('git', ['-C', cwd, '-c', 'user.name=selftest', '-c', 'user.email=selftest@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...a], { encoding: 'utf8' });
   if (r.status !== 0) { console.error(`git ${a.join(' ')}: ${r.stderr}`); process.exit(2); } return r.stdout.trim(); };
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-guard-selftest-'));
@@ -45,9 +53,11 @@ try {
       for (const [f, text] of Object.entries(c.files || {})) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), text); sh(dir, 'add', f); }
       fs.writeFileSync(manifest, JSON.stringify({ origin, page: 'page.html', testGlobals: {}, ...c.manifest }));
     } else {
-      const tags = c.scripts.map((s) => `<script${s.module ? ' type="module"' : ''}>\n${s.code}\n</script>`).join('\n');
+      if (c.files) { const dir = path.join(tmp, `case${i}`); page = path.join(dir, 'page.html'); manifest = path.join(dir, 'manifest.json');
+        for (const [f, text] of Object.entries(c.files)) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), text); } }
+      const tags = c.scripts.map((s) => (s.src ? `<script defer src="${s.src}"></script>` : `<script${s.module ? ' type="module"' : ''}>\n${s.code}\n</script>`)).join('\n');
       fs.writeFileSync(page, `<!doctype html>\n<html><head><meta charset="utf-8"></head><body>\n${tags}\n</body></html>\n`);
-      fs.writeFileSync(manifest, JSON.stringify({ origin: null, page: path.basename(page), files: [], dropped: [], added: [], testGlobals: {} }));
+      fs.writeFileSync(manifest, JSON.stringify({ origin: null, page: path.basename(page), files: [], dropped: [], added: [], testGlobals: {}, ...(c.bridged ? { bridged: c.bridged } : {}) }));
     }
     const r = spawnSync(process.execPath, [runGuard, '--page', page, '--manifest', manifest, '--json'], { encoding: 'utf8', maxBuffer: 64e6 });
     let res; try { res = JSON.parse(r.stdout); } catch { console.error(`case ${i} (${c.name}): the guard gave no JSON (exit ${r.status}): ${(r.stderr || r.stdout).slice(0, 800)}`); process.exit(2); }
@@ -56,7 +66,9 @@ try {
     const bad = [];
     if (!parsed) bad.push(`the page's scripts don't parse: ${JSON.stringify(load[0]?.got)}`);
     for (const e of c.expect) {
-      const [where, ...names] = CHECKS[e.check], ck = sec(where).find((x) => names.some((n) => x.name.startsWith(n)));
+      const [where, ...names] = CHECKS[e.check], all = sec(where), failing = all.filter((x) => !x.pass);
+      const ck = names.length ? all.find((x) => names.some((n) => x.name.startsWith(n)))
+        : all.length ? { pass: failing.length === 0, got: failing.map((x) => ({ name: x.name, got: x.got })) } : undefined;
       if (!ck) { bad.push(`no ${e.check} check in the guard's output`); continue; }
       if (ck.pass !== e.pass) bad.push(`${e.check}: ${ck.pass ? 'PASS' : 'FAIL ' + JSON.stringify(ck.got)}, want ${e.pass ? 'PASS' : 'FAIL'}`);
       else if (!e.pass && e.names && !JSON.stringify(ck.got).includes(e.names)) bad.push(`${e.check}: fails, but doesn't name ${e.names}: ${JSON.stringify(ck.got)}`);

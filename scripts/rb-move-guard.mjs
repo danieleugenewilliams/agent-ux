@@ -11,6 +11,8 @@
 //              move fails. (Skipped before the split.) #360: the added lines are matched in the manifest's order, each at the
 //              first page line after the one before it, so a line the page already holds (a bare </script>) is taken from
 //              where the page adds it; they must stand in the page in that order.
+//              #383: no added line is an origin line (only the bootstrap's bare <script type="module"> and </script> may be),
+//              so a game statement can't move, or be copied, through dropped plus added.
 //   tags     - where each split file's tag sits (#350): every file in the manifest has exactly one tag in the page, the tags
 //              stand in the manifest's order, and each .js file loads as a plain classic script (defer or blocking, not async,
 //              not a module) whose tag comes before the game module's (the first module script that isn't the bootstrap, whose
@@ -23,7 +25,7 @@
 //   load     - the order things run in at load. The page's scripts in the order the browser runs them (inline classic scripts
 //              while the page is read, then deferred scripts and modules in document order). Each top-level statement that runs
 //              at load, and every top-level name it needs then (following direct calls into top-level functions and methods of
-//              top-level objects): a name declared in a script that runs later fails, as does a classic script using a name
+//              top-level objects, and #381 a class's static methods in a third reading only, see MODES): a name declared in a script that runs later fails, as does a classic script using a name
 //              only a module declares (a module's names are its own; classic scripts share one global scope). --list prints
 //              every load-time statement and what it needs. A name a classic script uses (not at load) that only a module
 //              declares passes only if the module bridges it (below). A global a script sets as it loads (window.X =,
@@ -32,9 +34,13 @@
 //              way the needs are (#371; never through a setter an assignment runs or a callback another function calls,
 //              such as forEach's, which stay out of scope, #378). A function's parameter list (its default values) is read
 //              without its body's names in scope, as it runs (#378), and every load, bridge, clash and tests check is also
-//              made exactly as main made it, with the body's names in scope (see MODES): a check fails if either reading
-//              fails it, so the guard is never looser than main on any input (Decision C). A window, globalThis or self that the code binds itself
-//              to a provably new value (a local const self = {}) is not the global object, and only then: never with a with
+//              made exactly as main made it, with the body's names in scope (see MODES). #381: a third reading is the engine
+//              reading that also follows a class's static methods (obj.m()), which main never did. A check fails if any
+//              reading fails it, and the first two are main's two readings unchanged, so the guard is never looser than main on
+//              any input (Decision C): the third can only add failures. What the guard reports rather than fails on is read
+//              one way: --list, the rows count and the dup check's count of global names come from the engine reading (the
+//              first of MODES), and the tests section's uses is the union of all three.
+//              A window, globalThis or self that the code binds itself to a provably new value (a local const self = {}) is not the global object, and only then: never with a with
 //              or an eval in reach, and never for a parameter, which always counts as the global object, as before #371
 //              (Daniel's option J; see globalsOf). No global name is declared in two scripts: classic scripts' top-level names and those globals (a
 //              second const, let or class throws and its whole script fails; a second var, function or window.X quietly
@@ -162,7 +168,7 @@ function paramScope(fn) {
 }
 // walk(node, scopes, opts, out): opts.deep: go into every nested function (else only into ones called on the spot); opts.self:
 // the top-level object `this` is inside a method being followed; opts.asMain: read parameter lists with the body's names in
-// scope, as main did before #378 (the second of the two readings every check is made under: see MODES). out: { refs: Set,
+// scope, as main did before #378 (the second of the readings every check is made under: see MODES; #381's third, 0, is falsy and reads them as the engine does). out: { refs: Set,
 // calls: Set, mcalls: [[obj, prop]], news: Set }
 function walk(node, scopes, opts, out) {
   if (!node || typeof node !== 'object') return;
@@ -231,7 +237,8 @@ for (const [i, u] of units.entries()) {
 // globalThis.X = or self.X = (also inside an if, a block or a function called on the spot), and Object.defineProperty or
 // Reflect.defineProperty on window, globalThis or self with a literal name. #371: also inside a function that runs at load
 // because a top-level statement calls it (a top-level function, or a const or let function, in this script or another classic
-// script, or for a module its own; a method of a top-level object; a class's constructor), and so on down every call it makes
+// script, or for a module its own; a method of a top-level object; a class's constructor; #381: a class's static method, in
+// the third reading only, see MODES and methodOf), and so on down every call it makes
 // at load, the way the load check follows them. Such a global is the calling script's, set at the calling statement's line.
 // (Object.assign(window, ...), names built at run time, an alias of the global object (const w = window; w.X = 1) and calls
 // through anything else, such as a callback, an alias or a function declared inside another (a local f() called in an IIFE),
@@ -276,7 +283,7 @@ function reassigned(node, out = new Set()) {
 // a scope's bindings of window, globalThis and self: Map name -> fresh (true: provably a new value; false: anything else).
 // decls: [name, fresh] pairs; owner: the node whose code could reassign them.
 // (#378: reassigned(owner) is worked out once per owner node and kept. A module's whole top level is the owner for each of its
-// statements, and every check now runs under both MODES, so working it out each time took over a minute on the real page.)
+// statements, and every check now runs under each of MODES, so working it out each time took over a minute on the real page.)
 const reassignedSeen = new WeakMap();
 function shadowScope(decls, owner) {
   if (!reassignedSeen.has(owner)) reassignedSeen.set(owner, reassigned(owner));
@@ -324,11 +331,17 @@ function paramShadow(fn) {
 // #378, Decision C: the guard must never be looser than main on any input. Reading a parameter list in its own scope (above) is
 // how the engine runs it, but it changes more than it adds: it finds more refs, calls and sets, and a check can fail on fewer of
 // those (every bridged name is used), or the first set of a name can now come from an earlier statement and stand in for a later
-// declaration (the at-load check). So every check below is made twice, under each of MODES, and fails if either fails: once as
+// declaration (the at-load check). So every check below is made under each of MODES, and fails if any fails: once as
 // the engine reads parameter lists (asMain false) and once exactly as main read them (asMain true: the body's names in scope,
 // fnScope and fnShadow, everywhere main used them). With asMain true each check is main's check, so it fails wherever main's
-// fails, whatever the other reading finds.
-const MODES = [false, true];
+// fails, whatever the other readings find.
+// #381: a third reading, 0: the engine reading (0 is falsy, so it reads parameter lists as asMain false does) that also follows
+// obj.m() into a class's static method m (methodOf), with its own globals (u.globalsS). The first two stay exactly as they were,
+// and every check fails if any of the three fails it, so the third can only add failures. Following static methods in the
+// engine reading itself would loosen it: a set followed into one can come first and stand in for a later declaration (the
+// at-load check), and an at-load need that only the engine reading has (a default the body's var hides) then has nothing left
+// to catch it.
+const MODES = [false, true, 0];
 const pScope = (fn, asMain) => (asMain ? fnScope(fn) : paramScope(fn));
 const pShadow = (fn, asMain) => (asMain ? fnShadow(fn) : paramShadow(fn));
 // is this identifier the global object here: window, globalThis or self, with no scope walked binding it to a fresh value
@@ -338,6 +351,17 @@ const isGlobalObj = (id, scopes) => {
   for (let i = scopes.length - 1; i >= 0; i--) if (scopes[i].has(id.name)) return !scopes[i].get(id.name);
   return true;
 };
+// a method called as obj.m() (or this.m() inside one of obj's methods) on a top-level name: obj's m, where obj is a const or let
+// object literal; #381: in the third reading only (asMain 0, see MODES), also a class's static method m, where obj is a class
+// declaration or a const or let class expression. Main never followed a static method, and main's two readings stay exactly as
+// they were: a set followed into one in either of them could come first and stand in for a later declaration of the name (the
+// at-load check, as #380's L1 did), so that reading would pass what main fails and nothing else would catch it.
+function methodOf(d, prop, asMain) {
+  const O = d && (d.kind === 'const' || d.kind === 'let') && d.node.init?.type === 'ObjectExpression' ? d.node.init : null;
+  if (O) return O.properties.find((q) => q.type === 'Property' && !q.computed && (q.key.name ?? q.key.value) === prop && isFn(q.value))?.value ?? null;
+  const C = asMain !== 0 || !d ? null : d.kind === 'class' ? d.node : (d.kind === 'const' || d.kind === 'let') && d.node.init?.type === 'ClassExpression' ? d.node.init : null;
+  return C?.body.body.find((m) => m.type === 'MethodDefinition' && m.static && m.kind === 'method' && !m.computed && m.key.type !== 'PrivateIdentifier' && (m.key.name ?? m.key.value) === prop)?.value ?? null;
+}
 function globalsOf(u, asMain) {
   const out = new Map();
   const key = (k) => (k?.type === 'Literal' && typeof k.value === 'string' ? k.value : null);
@@ -374,7 +398,6 @@ function globalsOf(u, asMain) {
   // where a name called at load from unit u leads: u's own top-level name, then (from any script) a classic script's
   const lookup = (name) => (u.decls.has(name) ? u.decls.get(name) : units.find((x) => x.decls && !x.module && x.decls.has(name))?.decls.get(name) ?? null);
   const fnOf = (d) => (!d ? null : d.kind === 'function' ? d.node : (d.kind === 'const' || d.kind === 'let') && isFn(d.node.init) ? d.node.init : null);
-  const objOf = (d) => (d && (d.kind === 'const' || d.kind === 'let') && d.node.init?.type === 'ObjectExpression' ? d.node.init : null);
   for (const s of u.ast.body) {
     sets(s, topOf(u), s, null);
     // #371: the functions this statement calls at load, and every one they call in turn (as the load check follows them)
@@ -385,8 +408,7 @@ function globalsOf(u, asMain) {
     const seen = new Set(), queue = [];
     const follow = (o) => {
       for (const n of o.calls) { const d = lookup(n), f = fnOf(d); if (f && !seen.has(f)) { seen.add(f); queue.push([f, null, d.unit, `${n}()`]); } }
-      for (const [obj, prop] of o.mcalls) { const d = lookup(obj), O = objOf(d); if (!O) continue;
-        const p = O.properties.find((q) => q.type === 'Property' && !q.computed && (q.key.name ?? q.key.value) === prop && isFn(q.value)); if (p && !seen.has(p.value)) { seen.add(p.value); queue.push([p.value, obj, d.unit, `${obj}.${prop}()`]); } }
+      for (const [obj, prop] of o.mcalls) { const d = lookup(obj), f = methodOf(d, prop, asMain); if (f && !seen.has(f)) { seen.add(f); queue.push([f, obj, d.unit, `${obj}.${prop}()`]); } }
       for (const n of o.news) { const d = lookup(n); if (d?.kind !== 'class') continue; const ctor = d.node.body.body.find((m) => m.kind === 'constructor');
         if (ctor && !seen.has(ctor.value)) { seen.add(ctor.value); queue.push([ctor.value, null, d.unit, `new ${n}()`]); } }
     };
@@ -401,8 +423,8 @@ function globalsOf(u, asMain) {
   return out;
 }
 // (#371: every unit's names are read first, so a global set inside a function another script declares is seen)
-for (const u of units) if (u.ast) { u.globals = globalsOf(u, false); u.globalsMain = globalsOf(u, true); }
-const globalsIn = (u, asMain) => (asMain ? u.globalsMain : u.globals);
+for (const u of units) if (u.ast) { u.globals = globalsOf(u, false); u.globalsMain = globalsOf(u, true); u.globalsS = globalsOf(u, 0); }
+const globalsIn = (u, asMain) => (asMain === 0 ? u.globalsS : asMain ? u.globalsMain : u.globals);
 // a classic script's top-level name (let, const, class, function, var); a global a classic script sets (#368); a module's own
 // top-level name; a global a module sets (not a bridge line), which every script sees once the module has run
 const classicDecl = (name) => { for (const u of units) if (u.decls && !u.module && u.decls.has(name)) return u.decls.get(name); return null; };
@@ -458,11 +480,9 @@ function loadNeeds(u, s, asMain) {
   else walk(s, top, { asMain }, out);
   const seen = new Set(), queue = [];
   const fnOf = (d) => (!d ? null : d.kind === 'function' ? d.node : (d.kind === 'const' || d.kind === 'let') && isFn(d.node.init) ? d.node.init : null);
-  const objOf = (d) => (d && (d.kind === 'const' || d.kind === 'let') && d.node.init?.type === 'ObjectExpression' ? d.node.init : null);
   const follow = (o) => {
     for (const n of o.calls) { const d = resolve(u, n, asMain), f = fnOf(d); if (f && !seen.has(f)) { seen.add(f); queue.push([f, null, d.unit]); } }
-    for (const [obj, prop] of o.mcalls) { const d = resolve(u, obj, asMain), O = objOf(d); if (!O) continue;
-      const p = O.properties.find((q) => q.type === 'Property' && !q.computed && (q.key.name ?? q.key.value) === prop && isFn(q.value)); if (p && !seen.has(p.value)) { seen.add(p.value); queue.push([p.value, obj, d.unit]); } }
+    for (const [obj, prop] of o.mcalls) { const d = resolve(u, obj, asMain), f = methodOf(d, prop, asMain); if (f && !seen.has(f)) { seen.add(f); queue.push([f, obj, d.unit]); } }
     for (const n of o.news) { const d = resolve(u, n, asMain); if (d?.kind !== 'class') continue; const ctor = d.node.body.body.find((m) => m.kind === 'constructor');
       if (ctor && !seen.has(ctor.value)) { seen.add(ctor.value); queue.push([ctor.value, null, d.unit]); } }
   };
@@ -537,6 +557,15 @@ const addedAt = new Set();
       ok(`every added line is in the page, in the manifest's order (${M.added.length} lines)`, next === M.added.length, next < M.added.length ? { first: next + 1, line: M.added[next].slice(0, 160), unmatched: M.added.length - next } : undefined);
       const want = L.filter((_, i) => !take[i + 1]).join('\n'), got = keep.join('\n');
       ok('the page is byte-identical to the origin page minus the moved and dropped lines (tags and added lines aside)', got === want, firstDiff(got, want));
+      // #383: an added line is the page's own addition, never an origin line. Without this a manifest could drop a game
+      // statement (or leave it in place) and list the same text in added, inside the bootstrap or among the bridge lines, and
+      // the check above would pass: the statement would have moved without a split file's byte-identical check seeing it. Only
+      // the bootstrap's two tag lines, exactly <script type="module"> and </script>, may equal an origin line. Every origin
+      // line counts, not only the dropped ones (a kept line listed again in added is a copy of a game statement), and the
+      // match is exact: an origin line padded with spaces, or a bare tag with spaces, still fails.
+      const originLines = new Set(L), tagLines = new Set(['<script type="module">', '</script>']);
+      const copied = M.added.map((a, i) => ({ i, a })).filter(({ a }) => !tagLines.has(a) && originLines.has(a)).map(({ i, a }) => `added[${i}]: ${a.slice(0, 160)}`);
+      ok(`no added line is an origin line, a bare <script type="module"> or </script> aside (${M.added.length} lines)`, copied.length === 0, copied.slice(0, 5));
     }
   }
 }
