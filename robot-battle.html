@@ -49,7 +49,7 @@
 </script>
 <script type="module">
 // #342 (Decision A): the bootstrap. It loads three.js and the six addons the game uses and puts each one on globalThis, under
-// the name the game reads it by, so the classic scripts in robot-battle/ (engine.js on) and the game module can all use them.
+// the name the game reads it by, so the classic scripts in robot-battle/ (engine.js on) can all use them.
 // Module scripts and deferred classic scripts run in document order, so this runs before every split file and the game. Its
 // own import names differ from those globals, so no module declares THREE or an addon's name: scripts/rb-move-guard.mjs's
 // load check follows each global to here. Every line of this script is one of scripts/rb-split.json's added lines.
@@ -343,7 +343,9 @@ can keep a touch layout for its HUD and menus.
 <script defer src="robot-battle/saves.js?v=1"></script>
 <script defer src="robot-battle/math.js?v=1"></script>
 <script defer src="robot-battle/engine.js?v=1"></script>
-<script defer src="robot-battle/game.js?v=1"></script>
+<script defer src="robot-battle/mech.js?v=1"></script>
+<script defer src="robot-battle/combat.js?v=1"></script>
+<script defer src="robot-battle/game.js?v=2"></script>
 
 </body>
 </html>
