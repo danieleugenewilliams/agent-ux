@@ -12,7 +12,7 @@
 //              For a split .css file a 404: the game still starts, unstyled, and the console names the file.
 // The game shows no message of its own for a missing file (#368 chose to pin this rather than change the game).
 // One headless Chrome (muted, not detached, killed with its profile deleted on every way out); the server is closed on every
-// way out; a run over 5 minutes is stopped.
+// way out; a run over 60 s plus 25 s per file in scripts/rb-split.json is stopped.
 //
 // Usage:  node scripts/rb-split-404.mjs [path/to/robot-battle.html] [--manifest path] [--json]
 // Chrome: CHROME=/path, else Playwright's chrome-headless-shell, else Google Chrome / Chromium. Node 22+.
@@ -95,7 +95,7 @@ async function kill(S) {
 }
 process.on('exit', () => { killSync(shared); closeServer(); });
 for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(sig, () => { kill(shared).finally(() => { closeServer(); process.exit(code); }); });
-const HARD_TIMEOUT_MS = 5 * 60 * 1000;
+const HARD_TIMEOUT_MS = (60 + 25 * (M.files || []).length) * 1000;   // (#342 2026-12-22: 60 s base + 25 s per split file, above each file's 20 s boot window)
 const hard = setTimeout(() => { console.error(`hard timeout: over ${HARD_TIMEOUT_MS / 60000} min; closing Chrome`); kill(shared).finally(() => { closeServer(); process.exit(124); }); }, HARD_TIMEOUT_MS); hard.unref();
 
 async function connect(S) {
