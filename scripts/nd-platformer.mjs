@@ -1,0 +1,370 @@
+#!/usr/bin/env node
+// Neon Dash (#393): the Platformer level and the robot (Sprocket, the pogo robot).
+//
+// Node part (the game's own sim and solver, cut out of the page and run in node):
+//   hold      - the robot's jump height grows with the hold, from a little hop on a tap up to a cap
+//   levels    - the solver beats every level; each level's smallest timing window is reported (ship steering has none)
+//   platform  - Platformer's smallest window is at least 167 ms; a robot that only taps can't finish it (holding matters);
+//               the menu demo's narrower search (the page's demoCap: 80 states a step, 160 with the robot) solves it too
+//   kid       - a kid pilot survives each 8-beat section of Platformer at least 90% of the time (model below)
+//   same      - against the base (default origin/main): the first four levels have the same objects, the same solver path and
+//               the same timing windows, and Endless builds the same course for a few seeds
+// Browser part (the page served over http on 127.0.0.1; one headless Chrome per run: muted, never detached, killed with its
+// profile deleted on every way out and killed if a run takes over 5 minutes):
+//   next      - finishing Spider's Web shows NEXT LEVEL, and it starts Platformer
+//   demo      - with Platformer picked, the menu demo solves it and plays it (Sprocket shows in THE FOUNDRY) to the finish
+//
+// The kid pilot: for each jump, flip or teleport in the solver's run, the press lands around the middle of its timing window
+// with a normal error (sd 30 ms, then 50 ms as a stress run). A robot jump that works at full height is held to the cap and
+// let go up to 0.25 s late (a late reaction); otherwise the kid aims for the middle of the heights that work and misjudges it
+// by up to +-0.9 blocks. After each action the solver flies on, so each action is judged on its own; a section's survival is
+// the product of its actions'. The same model is run on First Steps and Crystal Flip to compare.
+//
+// Usage:
+//   node scripts/nd-platformer.mjs                       # every part
+//   node scripts/nd-platformer.mjs --part node|browser   # one part
+//   node scripts/nd-platformer.mjs path.html --base <git ref> --json
+// Chrome: CHROME=/path, else Playwright's chrome-headless-shell, else Google Chrome / Chromium. Node 22+.
+// Exit 0 only if every check passes with no page errors; 1 on a failed check; 2 if a run could not finish.
+import { spawn, execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+
+const RUN_TIMEOUT_MS = 5 * 60 * 1000;
+const args = process.argv.slice(2);
+let json = false, target = null, base = 'origin/main'; const parts = [];
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === '--json') json = true;
+  else if (args[i] === '--part') parts.push(args[++i]);
+  else if (args[i] === '--base') base = args[++i];
+  else if (args[i] === '-h' || args[i] === '--help') { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\nimport ')[0]); process.exit(0); }
+  else target = args[i];
+}
+const doNode = !parts.length || parts.includes('node'), doBrowser = !parts.length || parts.includes('browser');
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const page = path.resolve(target ?? path.join(repo, 'neon-dash.html'));
+const all = [], unfinished = [];
+const log = (...a) => { if (!json) console.log(...a); };
+const check = (name, pass, got) => { all.push({ name, pass: !!pass, got: pass ? undefined : got }); log(`  ${pass ? 'ok  ' : 'FAIL'} ${name}${pass ? '' : '\n       ' + JSON.stringify(got)?.slice(0, 1500)}`); return !!pass; };
+
+// ============================================================== node part
+// The sim and solver: from `const BPM` to `const lerp`, and from `class Level` to the Rendering banner.
+function loadGame(html, name) {
+  const a = html.indexOf('const BPM'), b = html.indexOf('\n', html.indexOf('const lerp', a));
+  const c = html.indexOf('class Level'), d = html.lastIndexOf('// =====', html.indexOf('// Rendering', c));
+  if (a < 0 || b < 0 || c < 0 || d < 0) throw new Error('could not find the sim and solver in ' + name);
+  const dc = html.match(/\nconst demoCap = .*\n/);   // the menu demo's search size (the page's own line; none before #393)
+  const src = html.slice(a, b) + '\n' + html.slice(c, d) + (dc ? dc[0] : '\nconst demoCap = () => 80;\n') + `
+;globalThis.__G = { demoCap, TPB, SIM_HZ, DT, JUMP_H, MODES, LEVELS, Level, Endless, newSim, simKey, advance, search, searchGen, solve, STEPS_PER_DECISION,
+  robot: typeof ROBOT_V === 'undefined' ? null : { ROBOT_V, ROBOT_HOP_H, ROBOT_BOOST_T, ROBOT_MAX_H } };`;
+  const ctx = vm.createContext({ performance, Math, Map, Set, JSON, console });
+  vm.runInContext(src, ctx, { filename: name });
+  return ctx.__G;
+}
+function replay(g, lv, p) {
+  const st = [g.newSim(lv)]; st[0].ev = null;
+  for (let i = 0; i < p.length; i++) st.push(g.advance(st[i], p[i], lv));
+  return st;
+}
+const dec = g => g.STEPS_PER_DECISION * g.DT;
+function holdTable(g, maxH = 14) {
+  const lv = new g.Level('t', 't', '', ''); lv.portal(0, 'robot'); lv.finish(200);
+  const out = [];
+  for (let h = 1; h <= maxH; h++) {
+    let s = g.newSim(lv); s.ev = null; s = g.advance(s, false, lv);
+    const y0 = s.y; let top = s.y;
+    for (let i = 0; i < 400; i++) { s = g.advance(s, i < h, lv); top = Math.max(top, s.y); if (i >= h && s.ground) break; }
+    out.push({ h, ms: Math.round(h * dec(g) * 1000), rise: +(top - y0).toFixed(2) });
+  }
+  return out;
+}
+// a search where the robot may only tap: one decision held, never longer
+function tapOnly(g, lv, cap = 500) {
+  let front = [g.newSim(lv)]; front[0].ev = null; let far = 0;
+  while (front.length) {
+    const next = new Map();
+    for (const s of front) for (const c of [false, true]) {
+      if (c && s.mode === 4 && s.hold) continue;
+      const n = g.advance(s, c, lv); if (n.dead) continue; if (n.done) return { ok: true, far: n.x };
+      const k = g.simKey(n); if (!next.has(k)) next.set(k, n);
+    }
+    front = [...next.values()]; if (front.length) far = Math.max(far, front[0].x);
+    if (front.length > cap) { front.sort((u, v) => u.y - v.y); const st = front.length / cap; front = Array.from({ length: cap }, (_, i) => front[Math.floor(i * st)]); }
+  }
+  return { ok: false, far };
+}
+function normCdf(x) { const t = 1 / (1 + 0.2316419 * Math.abs(x)), d = 0.3989423 * Math.exp(-x * x / 2); const p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274)))); return x > 0 ? 1 - p : p; }
+function kidPilot(g, lv, p, windows, st, { sdMs = 30, react = 0.25, misjudge = 0.9 } = {}) {
+  const D = dec(g), H = Math.round(1.6 * g.SIM_HZ), BOOST_D = g.robot ? Math.ceil(g.robot.ROBOT_BOOST_T / D) : 0;
+  const acts = []; let wi = 0, prev = -1;
+  for (let j = 0; j < p.length; j++) {
+    if (st[j + 1].jumps === st[j].jumps) continue;
+    const m = st[j].mode;
+    const a = m === 4 ? Math.min(j, Math.max(prev + 1 + BOOST_D, j - 20)) : Math.max(prev + 1, j - 20); prev = j;
+    if (m === 1) continue;
+    const w = windows[wi++], beat = +(st[j].x / g.TPB).toFixed(2);
+    if (!w || !w.ms) { acts.push({ beat, mode: g.MODES[m], p: 0 }); continue; }
+    const c = (w.early + w.late) / 2, sd = sdMs / 1000 / D, pd = new Map();
+    for (let d = Math.floor(c - 4 * sd); d <= Math.ceil(c + 4 * sd); d++) pd.set(d, normCdf((d + 0.5 - c) / sd) - normCdf((d - 0.5 - c) / sd));
+    const memo = new Map();
+    const run = (d, h) => {
+      const key = d + ',' + h; if (memo.has(key)) return memo.get(key);
+      const k = j + d; let r = false;
+      if (k >= a && k < p.length) {
+        let s = st[a], dead = false;
+        for (let i = a; i < k && !dead; i++) { s = g.advance(s, false, lv); dead = s.dead; }
+        if (!dead) {
+          const before = s.jumps;
+          if (m === 4) {
+            for (let i = 0; i < h && !dead; i++) { s = g.advance(s, true, lv); dead = s.dead; }
+            if (!dead && s.jumps > before) { s = g.advance(s, false, lv); r = !s.dead && (s.done || g.search(lv, s, s.step + H, 200).ok); }
+          } else {
+            s = g.advance(s, true, lv);
+            if (!s.dead && s.jumps === before) s = g.advance(s, false, lv);
+            r = !s.dead && s.jumps > before && g.search(lv, s, s.step + H, 60).ok;
+          }
+        }
+      }
+      memo.set(key, r); return r;
+    };
+    let pr = 0, intent = 'press';
+    if (m === 4) {
+      const dc = Math.round(c), okH = [], hp = new Map();
+      for (let h = 1; h <= BOOST_D + 2; h++) if (run(dc, h)) okH.push(h);
+      if (okH.includes(BOOST_D + 2)) {
+        intent = 'full'; const n = Math.round(react / D); for (let i = 0; i <= n; i++) hp.set(BOOST_D + i, 1 / (n + 1));
+      } else if (okH.length) {
+        const { ROBOT_V, ROBOT_HOP_H, ROBOT_BOOST_T } = g.robot, rise = h => ROBOT_HOP_H + ROBOT_V * Math.min(h * D, ROBOT_BOOST_T);
+        const mid = (rise(okH[0]) + rise(okH[okH.length - 1])) / 2; intent = 'aim ' + mid.toFixed(1);
+        const N = 36; for (let i = 0; i < N; i++) { const want = mid - misjudge + 2 * misjudge * (i + 0.5) / N, h = Math.max(1, Math.round((want - ROBOT_HOP_H) / ROBOT_V / D)); hp.set(h, (hp.get(h) || 0) + 1 / N); }
+      } else intent = 'none';
+      for (const [d, q] of pd) for (const [h, r] of hp) if (q * r > 1e-4) pr += q * r * (run(d, h) ? 1 : 0);
+    } else for (const [d, q] of pd) if (q > 1e-4) pr += q * (run(d, 1) ? 1 : 0);
+    acts.push({ beat, mode: g.MODES[m], p: +pr.toFixed(3), intent });
+  }
+  const sec = new Map();
+  for (const x of acts) { const k = Math.floor(x.beat / 8) * 8; sec.set(k, (sec.get(k) ?? 1) * x.p); }
+  return { acts, sections: [...sec].map(([b, q]) => ({ beats: `${b}-${b + 8}`, p: +q.toFixed(3) })) };
+}
+const minWin = w => { const v = w.filter(x => x.mode !== 'ship'); return v.length ? Math.min(...v.map(x => x.ms)) : null; };
+
+async function nodePart() {
+  log('node: the sim and solver');
+  const t0 = Date.now();
+  const g = loadGame(fs.readFileSync(page, 'utf8'), page);
+  const R = g.robot;
+  if (!check('the page has the robot constants', !!R, null)) return;
+  // hold
+  const tab = holdTable(g);
+  log('    hold (ms -> rise, blocks): ' + tab.map(r => `${r.ms}->${r.rise}`).join('  '));
+  const rises = tab.map(r => r.rise), cap = Math.ceil(R.ROBOT_BOOST_T / dec(g));
+  check(`a tap is a little hop (${rises[0]} blocks, under the cube's ${g.JUMP_H}); a full hold tops out at ${Math.max(...rises)} blocks (cap at ${tab[cap - 1].ms} ms)`,
+    rises[0] > 1 && rises[0] < g.JUMP_H && Math.max(...rises) > 3.4 && Math.max(...rises) < 3.8, tab);
+  check('the height grows with the hold, then stops growing at the cap', rises.every((r, i) => i === 0 || r >= rises[i - 1]) && rises[cap] === rises[tab.length - 1] && rises[cap - 2] < rises[cap - 1], rises);
+  // levels
+  const ids = g.LEVELS.map(l => l.id);
+  check(`five levels, Platformer last: ${ids.join(', ')}`, ids.length === 5 && ids[3] === 'web' && ids[4] === 'platformer' && g.LEVELS[4].name === 'Platformer', ids);
+  const sol = {};
+  for (const lv of g.LEVELS) {
+    const r = sol[lv.id] = g.solve(lv, { windows: true });
+    const w = r.windows || [], mn = minWin(w), at = w.filter(x => x.mode !== 'ship' && x.ms === mn).map(x => `beat ${x.beat} ${x.mode}`);
+    check(`the solver beats ${lv.name}: smallest window ${mn} ms (${at.slice(0, 3).join(', ')}${at.length > 3 ? ', ...' : ''}); ${w.length} actions; ${(r.ms / 1000).toFixed(0)} s`, r.ok && r.far >= lv.end, { far: r.far, end: lv.end });
+  }
+  // platform
+  const P = g.LEVELS[4], pw = sol.platformer.windows || [];
+  log('    Platformer windows: ' + pw.map(x => `${x.beat}${x.mode[0]}:${x.ms}`).join(' '));
+  check(`Platformer's smallest window is at least 167 ms (${minWin(pw)} ms; robot jumps ${Math.min(...pw.filter(x => x.mode === 'robot').map(x => x.ms))} ms and up)`, minWin(pw) >= 167, pw);
+  check(`Platformer has robot jumps (${pw.filter(x => x.mode === 'robot').length}) and cube jumps (${pw.filter(x => x.mode === 'cube').length})`, pw.filter(x => x.mode === 'robot').length >= 6 && pw.some(x => x.mode === 'cube'), pw);
+  const st = replay(g, P, sol.platformer.path);
+  const longest = (() => { let best = 0, run = 0; for (let i = 0; i < st.length - 1; i++) { if (st[i].mode === 4 && sol.platformer.path[i]) best = Math.max(best, ++run); else run = 0; } return best; })();
+  check(`the solver's run holds a robot jump ${Math.round(longest * dec(g) * 1000)} ms at the longest (more than a tap)`, longest >= 6, longest);
+  const tap = tapOnly(g, P);
+  check(`a robot that only taps can't finish Platformer (it gets to beat ${(tap.far / g.TPB).toFixed(1)} of ${P.end / g.TPB})`, !tap.ok, tap);
+  check(`the menu demo's search keeps 80 states a step on the first four levels, as before`, g.LEVELS.slice(0, 4).every(l => g.demoCap(l) === 80), g.LEVELS.map(l => g.demoCap(l)));
+  let demo; const dcap = g.demoCap(P); { const s0 = g.newSim(P); s0.ev = null; const it = g.searchGen(P, s0, Infinity, dcap); let r; while (!(r = it.next()).done); demo = r.value; }
+  check(`the menu demo's search (${dcap} states a step) solves Platformer (${demo.path.length} decisions)`, demo.ok, { far: demo.far });
+  // kid
+  for (const sdMs of [30, 50]) {
+    for (const id of ['steps', 'crystal', 'platformer']) {
+      const lv = g.LEVELS.find(l => l.id === id), r = sol[id], k = kidPilot(g, lv, r.path, r.windows, replay(g, lv, r.path), { sdMs });
+      const worst = Math.min(...k.sections.map(x => x.p));
+      const line = `kid pilot (press sd ${sdMs} ms) on ${lv.name}: worst section ${worst} (${k.sections.map(x => `${x.beats}:${x.p}`).join(' ')})`;
+      if (id === 'platformer' && sdMs === 30) {
+        check(line + '; at least 0.9 in every section', worst >= 0.9, k.acts.filter(a => a.p < 0.97));
+        log('    robot holds: ' + k.acts.filter(a => a.mode === 'robot').map(a => `${a.beat}:${a.intent}:${a.p}`).join(' '));
+      } else log('    (compare) ' + line);
+    }
+  }
+  // same
+  let old = null;
+  try { old = execFileSync('git', ['-C', repo, 'show', base + ':neon-dash.html'], { encoding: 'utf8', maxBuffer: 1 << 26 }); } catch (e) { check(`read neon-dash.html at ${base}`, false, String(e.message).slice(0, 200)); }
+  if (old) {
+    const g0 = loadGame(old, base + ':neon-dash.html');
+    check(`${base} has four levels`, g0.LEVELS.length === 4, g0.LEVELS.map(l => l.id));
+    const strip = l => JSON.stringify({ id: l.id, name: l.name, diff: l.diff, desc: l.desc, end: l.end, coins: l.coins, objs: l.objs, portals: l.portals });
+    for (let i = 0; i < g0.LEVELS.length; i++) {
+      const a = g0.LEVELS[i], b = g.LEVELS[i];
+      check(`${a.name}: the same level as ${base}`, strip(a) === strip(b), a.id + ' vs ' + b.id);
+      const r0 = g0.solve(a, { windows: true }), r1 = sol[b.id];
+      check(`${a.name}: the same solver path and timing windows as ${base}`, JSON.stringify(r0.path) === JSON.stringify(r1.path) && JSON.stringify(r0.windows) === JSON.stringify(r1.windows), { base: r0.windows?.length, now: r1.windows?.length });
+    }
+    for (const seed of [1, 42, 393, 123456789]) {
+      const e0 = new g0.Endless(seed), e1 = new g.Endless(seed); e0.ensure(3000); e1.ensure(3000);
+      check(`Endless seed ${seed}: the same course as ${base} (${e1.objs.length} objects)`, JSON.stringify(e0.objs) === JSON.stringify(e1.objs) && JSON.stringify(e0.portals) === JSON.stringify(e1.portals), null);
+    }
+  }
+  log(`  node part: ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+}
+
+// ============================================================== browser part
+let server = null, baseUrl = null;
+async function serve() {
+  server = http.createServer((req, res) => {
+    const u = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    let f = u === '/neon-dash.html' ? page : path.join(repo, path.normalize(u).replace(/^(\.\.[/\\])+/, ''));
+    if (!f.startsWith(repo) && f !== page) f = null;
+    let body = null; try { body = f && fs.readFileSync(f); } catch { body = null; }
+    if (!body) { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { 'content-type': f.endsWith('.html') ? 'text/html' : 'application/octet-stream', 'cache-control': 'no-store' }); res.end(body);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  baseUrl = `http://127.0.0.1:${server.address().port}/`;
+}
+const closeServer = () => { try { server?.closeAllConnections?.(); server?.close(); } catch {} server = null; };
+function findChrome() {
+  if (process.env.CHROME) return process.env.CHROME;
+  for (const b of [path.join(os.homedir(), 'Library/Caches/ms-playwright'), path.join(os.homedir(), '.cache/ms-playwright')]) {
+    if (!fs.existsSync(b)) continue;
+    for (const d of fs.readdirSync(b).filter((d) => d.startsWith('chromium_headless_shell-')).sort().reverse()) {
+      for (const sub of ['chrome-headless-shell-mac-arm64/chrome-headless-shell', 'chrome-headless-shell-mac-x64/chrome-headless-shell', 'chrome-headless-shell-linux64/chrome-headless-shell', 'chrome-linux/headless_shell']) {
+        const p = path.join(b, d, sub); if (fs.existsSync(p)) return p;
+      }
+    }
+  }
+  for (const p of ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser']) if (fs.existsSync(p)) return p;
+  throw new Error('no Chrome found: set CHROME=/path/to/chrome');
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let shared = null;
+function launch(bin) {
+  const prof = fs.mkdtempSync(path.join(os.tmpdir(), 'nd-platformer-'));
+  const chrome = spawn(bin, ['--headless=new', '--mute-audio', '--remote-debugging-port=0', '--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--no-first-run', '--no-default-browser-check',
+    '--window-size=1280,720', '--user-data-dir=' + prof, 'about:blank'], { stdio: 'ignore' });   // not detached: it dies with us
+  chrome.on('error', () => {});
+  const S = shared = { chrome, prof, exited: false, ws: null, cleaned: false, bin };
+  chrome.on('exit', () => { S.exited = true; });
+  return S;
+}
+function killSync(S) {
+  if (!S || S.cleaned) return; S.cleaned = true;
+  try { S.ws?.close(); } catch {}
+  try { S.chrome.kill('SIGKILL'); } catch {}
+  try { fs.rmSync(S.prof, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); } catch {}
+}
+async function kill(S) {
+  if (!S || S.cleaned) return;
+  try { S.chrome.kill('SIGKILL'); } catch {}
+  for (let i = 0; i < 50 && !S.exited; i++) await sleep(20);
+  killSync(S);
+}
+process.on('exit', () => { killSync(shared); closeServer(); });
+for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(sig, () => { kill(shared).finally(() => { closeServer(); process.exit(code); }); });
+const HARD_TIMEOUT_MS = 30 * 60 * 1000;
+setTimeout(() => { console.error(`hard timeout: over ${HARD_TIMEOUT_MS / 60000} min; closing Chrome`); kill(shared).finally(() => { closeServer(); process.exit(2); }); }, HARD_TIMEOUT_MS).unref();
+
+async function connect(S) {
+  let tgt, port;
+  for (let i = 0; i < 450 && !tgt && !S.exited; i++) {
+    try { const f = fs.readFileSync(path.join(S.prof, 'DevToolsActivePort'), 'utf8'); if (f.includes('\n')) port = parseInt(f, 10) || undefined; } catch {}
+    if (port) try { tgt = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === 'page'); } catch {}
+    if (!tgt) await sleep(200);
+  }
+  if (!tgt) throw new Error('Chrome did not start (' + S.bin + ')');
+  const ws = S.ws = new WebSocket(tgt.webSocketDebuggerUrl); await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; ws.onclose = () => j(new Error('Chrome closed the connection')); });
+  let id = 0; const pend = new Map(), errs = [];
+  ws.onclose = () => { for (const [, f] of pend) f({ result: { exceptionDetails: { text: 'Chrome closed the connection' } } }); pend.clear(); };
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.id) { pend.get(m.id)?.(m); pend.delete(m.id); }
+    else if (m.method === 'Runtime.exceptionThrown') errs.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+    else if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errs.push('console.error: ' + m.params.args.map((a) => a.value ?? a.description).join(' '));
+    else if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error' && !/favicon/.test(m.params.entry.url || '')) errs.push('log: ' + m.params.entry.text + ' ' + (m.params.entry.url || ''));
+  };
+  const send = (method, params = {}) => new Promise((r) => { if (ws.readyState !== 1) return r({ result: { exceptionDetails: { text: 'Chrome closed the connection' } } }); const i = ++id; pend.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+  const ev = async (expression) => {
+    const v = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    if (v.result?.exceptionDetails) throw new Error('page threw: ' + (v.result.exceptionDetails.exception?.description || v.result.exceptionDetails.text));
+    return v.result?.result?.value;
+  };
+  await send('Runtime.enable'); await send('Page.enable'); await send('Log.enable');
+  const C = { send, ev, errs };
+  C.open = async () => {
+    await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
+    await send('Page.navigate', { url: baseUrl + 'neon-dash.html' });
+    for (let i = 0; i < 150; i++) { await sleep(200); if (await ev('document.readyState === "complete" && !!window.__nd && window.__nd.Game.state === "menu"').catch(() => false)) return; }
+    throw new Error('page did not load window.__nd to the menu');
+  };
+  return C;
+}
+
+// next: finish Spider's Web, press NEXT LEVEL, land in Platformer
+async function runNext(C) {
+  await C.open();
+  let r = await C.ev(`(() => { const N = window.__nd; N.manual(true); N.Game.sel = 3; N.autoplay(3);
+    const lv = N.Game.run.lv; N.goto(lv.end); return { id: lv.id, st: N.state().players[0] }; })()`);
+  check(`the solver plays Spider's Web to the finish (${r.id}, done ${r.st.done}, dead ${r.st.dead})`, r.id === 'web' && r.st.done && !r.st.dead, r);
+  r = await C.ev(`(() => { const N = window.__nd; let n = 0; while (N.Game.state !== 'results' && n < 600) { N.update(1 / 60); n++; }
+    const b = document.querySelector('#results [data-act=next]'); return { state: N.Game.state, frames: n, next: !!b, label: b && b.textContent }; })()`);
+  check(`the results screen shows NEXT LEVEL (state ${r.state} after ${r.frames} frames)`, r.state === 'results' && r.next && r.label === 'NEXT LEVEL', r);
+  r = await C.ev(`(() => { const N = window.__nd; document.querySelector('#results [data-act=next]').click(); N.step(5);
+    return { state: N.Game.state, sel: N.Game.sel, id: N.Game.run && N.Game.run.lv.id, name: N.Game.run && N.Game.run.lv.name, kind: N.Game.run && N.Game.run.kind }; })()`);
+  check(`NEXT LEVEL starts ${r.name} (level ${r.sel}, ${r.kind}, state ${r.state})`, r.id === 'platformer' && r.name === 'Platformer' && r.sel === 4 && r.kind === 'level' && r.state === 'play', r);
+  // and a played run through the robot section renders: Sprocket shows, the world turns to THE FOUNDRY
+  r = await C.ev(`(() => { const N = window.__nd; N.autoplay(4); N.goto(27 * 4); N.frames(30);
+    const p = N.Game.players[0], v = N.Game.views[0]; return { mode: N.state().players[0].mode, world: v.world, name: N.WORLDS[v.world].name, robot: p.vis.robot.visible, cube: p.vis.cube.visible, w: v.w.map(x => +x.toFixed(2)) }; })()`);
+  check(`after the orange portal: robot mode, ${r.name}, Sprocket shows (world weights ${r.w.join(',')})`, r.mode === 'robot' && r.world === 4 && r.name === 'THE FOUNDRY' && r.robot && !r.cube, r);
+}
+// demo: the menu demo solves and plays Platformer
+async function runDemo(C) {
+  await C.open();
+  let r = await C.ev(`(async () => { const N = window.__nd; N.manual(true); N.Game.sel = 4; N.menu(); const t0 = performance.now(); let n = 0;
+    while (N.solveSlice() && performance.now() - t0 < 120000) { n++; if (n % 50 === 0) await new Promise(r => setTimeout(r, 0)); }
+    const run = N.Game.run; return { state: N.Game.state, solving: !!N.Game.solving, has: !!N.Game.demoPaths.platformer, len: (N.Game.demoPaths.platformer || []).length, kind: run && run.kind, id: run && run.lv.id, idle: run && !!run.idle, ms: Math.round(performance.now() - t0) }; })()`);
+  check(`the menu demo solves Platformer (${r.len} decisions in ${(r.ms / 1000).toFixed(1)} s) and plays it (${r.kind} ${r.id}, idle ${r.idle})`, r.state === 'menu' && !r.solving && r.has && r.kind === 'demo' && r.id === 'platformer' && !r.idle, r);
+  r = await C.ev(`(() => { const N = window.__nd; const lv = N.Game.run.lv; let robot = false, modes = new Set(); for (let i = 0; i < 1000; i++) { N.step(24); const p = N.Game.players[0]; if (!p) break; modes.add(N.state().players[0].mode); if (p.sim.mode === 4) { N.frames(1); robot = robot || p.vis.robot.visible; } if (p.sim.done || p.sim.dead) break; }
+    const s = N.state().players[0]; return { done: s.done, dead: s.dead, x: s.x, end: lv.end, modes: [...modes], robot }; })()`);
+  check(`the demo plays Platformer to the finish (x ${r.x} of ${r.end}; modes ${r.modes.join(', ')}; Sprocket shown ${r.robot})`, r.done && !r.dead && r.modes.includes('robot') && r.robot, r);
+}
+
+async function browserPart() {
+  await serve();
+  const bin = findChrome();
+  for (const [name, fn] of [['next', runNext], ['demo', runDemo]]) {
+    log(`browser: ${name}`);
+    const S = launch(bin); const t0 = Date.now(); let timer;
+    try {
+      const C = await connect(S);
+      await Promise.race([fn(C), new Promise((_, j) => { timer = setTimeout(() => j(new Error(`over ${RUN_TIMEOUT_MS / 60000} min: killed`)), RUN_TIMEOUT_MS); })]);
+      check(`${name}: no page errors`, C.errs.length === 0, C.errs.slice(0, 10));
+      log(`  (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
+    } catch (e) { unfinished.push(name + ': ' + (e?.message || e)); log(`  ${name} did not finish: ${e?.message || e}`); }
+    finally { clearTimeout(timer); await kill(S); }
+  }
+  closeServer();
+}
+
+let code = 2;
+try {
+  if (doNode) await nodePart();
+  if (doBrowser) await browserPart();
+  const failed = all.filter((r) => !r.pass);
+  if (json) console.log(JSON.stringify({ page, base, checks: all, failed: failed.length, unfinished }, null, 1));
+  else console.log(`${page}\n${all.length - failed.length}/${all.length} checks pass${unfinished.length ? `, ${unfinished.length} run(s) did not finish` : ''}: ${failed.length || unfinished.length ? 'FAIL' : 'PASS'}`);
+  code = unfinished.length ? 2 : failed.length ? 1 : 0;
+} catch (e) { console.error('check failed: ' + (e?.stack || e?.message || e)); }
+finally { await kill(shared); closeServer(); }
+process.exit(code);
