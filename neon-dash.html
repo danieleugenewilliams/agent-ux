@@ -541,8 +541,8 @@ function buildLevels() {
   l.s(55.5, 2);                                     // a spike pit, then a taller tower: a medium hold
   l.plat(56, 59, 4.5);
   l.coin(57 * TPB + 2, 7.2);
-  l.slab(64, 66, 4.4); l.s(65);                     // a beam overhead: hop the spike, don't hold all the way
-  l.slab(69, 71, 4.4); l.s(70);
+  l.slab(64, 66, 4.4); l.s(65);                     // a beam overhead: even a full hold passes under it
+  l.slab(69, 71, 4.4); l.s(70);                     // the second beam: a hop is too short, hold medium or full
   l.coin(73 * TPB + 2, 1.6);
   l.portal(76, 'cube');
   l.run(79, 's.d.s...d.s.');
