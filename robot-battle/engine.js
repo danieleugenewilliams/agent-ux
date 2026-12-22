@@ -195,6 +195,54 @@ const Sfx = {
 };
 
 // ===========================================================================
+// Camera rig (Family Knockout's CamRig, aimed by the torso)
+// ===========================================================================
+// #103: upright on a touch screen: the camera's distance × (1 + dist), its elevation + el (rad), its look point raised look m
+const CAM_FAR = { dist: 0.8, el: 0.18, look: 0.5 };
+class CamRig {
+  constructor(i) { this.i = i; this.cam = new THREE.PerspectiveCamera(60, 1, 0.1, 1200); this.yaw = 0; this.pitch = 0; this.dist = 15; this.target = new V3(); this.shake = 0; this.rec = 0; this.snap = true; this.t = 0; this.far = 0; this.farT = 0; }
+  kick(k) { this.shake = Math.min(1.2, this.shake + k); }
+  // a gun's kick: the view jolts back and up, then settles (shake is for thuds)
+  recoil(k) { this.rec = Math.min(1, this.rec + k); }
+  update(dt, m) {
+    if (!m) return;
+    this.t += dt;
+    const k = this.snap ? 1 : 1 - Math.exp(-10 * dt), snapped = this.snap;
+    this.target.x = lerp(this.target.x, m.pos.x, k); this.target.z = lerp(this.target.z, m.pos.z, k);
+    this.target.y = lerp(this.target.y, m.pos.y + 6.2, this.snap ? 1 : 1 - Math.exp(-5 * dt));
+    // #103: a phone or tablet held upright (farT = 1): the camera eases back and up, so the mech sits lower and smaller
+    // and the meadow ahead shows; it eases in again on its side (far = 0 adds nothing: desktop is as it was)
+    this.far += (this.farT - this.far) * (this.snap ? 1 : 1 - Math.exp(-4 * dt));
+    this.snap = false;
+    const F = this.far, dist = this.dist * (1 + CAM_FAR.dist * F);
+    const yaw = m.torsoYaw, el = clamp(0.32 - m.aimPitch * 0.8, 0.02, 0.85) + CAM_FAR.el * F, c = this.cam;
+    const cp = Math.cos(el);
+    c.position.set(this.target.x + Math.sin(yaw) * cp * dist, this.target.y + Math.sin(el) * dist, this.target.z + Math.cos(yaw) * cp * dist);
+    const g = groundH(c.position.x, c.position.z) + 1.5; if (c.position.y < g) c.position.y = g;
+    const look = new V3(this.target.x - Math.sin(yaw) * 10, this.target.y + Math.tan(m.aimPitch) * 10 + CAM_FAR.look * F, this.target.z - Math.cos(yaw) * 10);
+    if (Game.world) {   // #167 slice 5: on the world's slopes: lifted at once as far as it needs, let down again gently
+      // #167 slice 6: in a cave the camera is kept under the roof (so the roof stays solid, and no open sky shows in the dark),
+      // coming on by how far in the mech is alone, over WORLD.dark.under m: nothing switches as the camera crosses the door or a wall
+      const cv = World.inCave(m.pos.x, m.pos.z), low = cv ? cv.y - 1 + WORLD.cave.roof - 0.6 : 0;
+      if (cv && c.position.y > low) c.position.y = Math.max(lerp(c.position.y, low, wSmooth(clamp(World.depthAt(m.pos.x, m.pos.z) * (WORLD.cave.back - MECH.radius) / WORLD.dark.under, 0, 1))), Math.min(c.position.y, groundH(c.position.x, c.position.z) + 1.5));
+      const dy = camSlope(c.position, this.target, look);
+      this.slope = dy >= (this.slope || 0) || snapped ? dy : lerp(this.slope, dy, 1 - Math.exp(-3 * dt));
+      c.position.y += this.slope;
+    }
+    (this.steady ||= new V3()).copy(c.position);   // #247: where the camera is before the shake and the kick (World.sync judges the cave roof from here)
+    if (this.shake > 0.001) {
+      const s = this.shake * this.shake * 0.35, t = this.t * 40;
+      c.position.y += Math.sin(t * 1.3) * s; c.position.x += Math.sin(t * 0.9 + 1) * s * 0.6;
+      look.y += Math.sin(t * 1.7 + 2) * s * 0.5;
+    }
+    this.shake *= Math.exp(-6 * dt);
+    if (this.rec > 0.001) { c.position.x += Math.sin(yaw) * this.rec * 0.45; c.position.z += Math.cos(yaw) * this.rec * 0.45; c.position.y += this.rec * 0.12; look.y += this.rec * 0.75; }
+    this.rec *= Math.exp(-14 * dt);
+    c.lookAt(look);
+  }
+}
+
+// ===========================================================================
 // Game
 // ===========================================================================
 // bag = parts collected, by kind ({ armour: 2, ram: 1 }); parts = their total (the HUD's 🔩)
