@@ -195,13 +195,21 @@ const JV = G * JUMP_T / 2;
 const PAD_V = JV * 1.5;            // yellow jump pads
 const SHIP_G = 19, SHIP_THRUST = 38, SHIP_VMAX = 6.5;
 const BALL_G = G * 0.9;
+// Robot (Sprocket, the pogo robot): it falls like the cube, but holding keeps it rising.
+// A tap is a little hop just over one block; holding keeps the climb going for up to
+// 3/8 of a beat (1.5 tiles of running), which tops out at about 3.6 blocks.
+const ROBOT_HOP_H = 1.2;
+const ROBOT_BOOST_T = SPB * 3 / 8;
+const ROBOT_V = Math.sqrt(2 * G * ROBOT_HOP_H);
+const ROBOT_MAX_H = ROBOT_HOP_H + ROBOT_V * ROBOT_BOOST_T;
 const CORRIDOR_H = 9;              // ship / up-down / spider sections have a ceiling here
 const HS = 0.45;                   // player half-size: lands on blocks with this box
 const CORE = 0.27;                 // ...but only dies if this smaller core touches a block
 const PHIT = 0.38;                 // player half-size used against spikes
 const SPIKE_HW = 0.17, SPIKE_H = 0.5;
-const MODES = ['cube', 'ship', 'ball', 'spider'];
-const M = { cube: 0, ship: 1, ball: 2, spider: 3 };
+const MODES = ['cube', 'ship', 'ball', 'spider', 'robot'];
+const M = { cube: 0, ship: 1, ball: 2, spider: 3, robot: 4 };
+const onGround = m => m === 0 || m === 4;   // cube and robot run on open ground; the rest fly in a corridor
 
 // Each game mode has its own world: look, palette and music.
 const WORLDS = [
@@ -209,8 +217,9 @@ const WORLDS = [
   { key: 'space', name: 'OUTER SPACE',  mode: 'Ship',    block: '#9b6bff', spike: '#ff4d6d', accent: '#5cf7ff', fog: '#03031a', fogD: 0.008, grid: '#5c7cff', floor: '#04041a', hud: '#b48cff' },
   { key: 'cave',  name: 'CRYSTAL CAVE', mode: 'Up/Down', block: '#3dffc5', spike: '#ff4fd8', accent: '#9effff', fog: '#021624', fogD: 0.014, grid: '#3dffc5', floor: '#03121c', hud: '#3dffc5' },
   { key: 'web',   name: 'THE WEB',      mode: 'Spider',  block: '#9dff3d', spike: '#ff3030', accent: '#d27bff', fog: '#0a0612', fogD: 0.016, grid: '#7a2bd6', floor: '#07040c', hud: '#ff4040' },
+  { key: 'foundry', name: 'THE FOUNDRY', mode: 'Robot',  block: '#ff9b3d', spike: '#ff3b6b', accent: '#4dffd2', fog: '#170904', fogD: 0.012, grid: '#ff6a1a', floor: '#0e0603', hud: '#ffb347' },
 ];
-const PORTAL_COL = ['#29e6ff', '#ff5cf0', '#3dff7a', '#ff3030'];
+const PORTAL_COL = ['#29e6ff', '#ff5cf0', '#3dff7a', '#ff3030', '#ff7b29'];
 
 const store = {
   get(k, d) { try { const v = localStorage.getItem('neondash.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -227,7 +236,7 @@ const lerp = (a, b, t) => a + (b - a) * t;
 // sequencer schedules notes ahead of time against the audio clock.
 // ===========================================================================
 const PROG = [[0, 3, 7], [-4, 0, 3], [3, 7, 10], [-2, 2, 5]];   // Am  F  C  G
-const TRANSPOSE = [0, 0, 3, -2];                                 // per world
+const TRANSPOSE = [0, 0, 3, -2, 5];                              // per world
 const Audio = {
   ctx: null, lat: 0, on: store.get('music', true), playing: false, world: 0, sess: null,
   anchorCtx: 0, anchorBeat: 0, nextStep: 0, intro: true,
@@ -313,7 +322,7 @@ const Audio = {
       const n = mel[(s + (bar % 2) * 3) % 16];
       if (!intro && s % 2 === 0 && n >= 0) this.bell(t, this.hz(ch[n], 2), SPB * 0.9, o);
       if (s === 0) this.synth(t, this.hz(ch[0], 3), SPB * 2, 'sine', 0.03, 8000, o, true);
-    } else {                // THE WEB: creepy half-time riff
+    } else if (w === 3) {   // THE WEB: creepy half-time riff
       if (s === 0 || s === 3 || (s === 10 && bar % 2)) this.kick(t, o);
       if (s === 8) this.snare(t, o, 0.6);
       if (!intro && s % 4 === 2) this.hat(t, o, 0.06, 0.05);
@@ -321,6 +330,15 @@ const Audio = {
       this.synth(t, this.hz(riff[s], -1), SPB * 0.22, 'square', 0.1, 500 + (s % 4) * 120, o);
       if (!intro && bar % 4 === 3 && s >= 12) this.tom(t, o, 140 - (s - 12) * 18);
       if (!intro && s === 0 && bar % 2 === 0) this.eerie(t, this.hz(ch[2], 2), SPB * 7, o);
+    } else {                // THE FOUNDRY: a clanking machine shuffle, bouncy bass and bleeps (key change up)
+      if (s === 0 || s === 6 || s === 8 || (s === 14 && bar % 2)) this.kick(t, o);
+      if (!intro && (s === 4 || s === 12)) this.clank(t, o);
+      if (s % 4 === 2) this.hat(t, o, 0.09, 0.04);
+      const bass = [0, -1, 0, 12, 0, -1, 7, -1, 0, -1, 0, 12, 10, -1, 7, -1];
+      if (bass[s] >= 0) this.synth(t, this.hz(ch[0] + bass[s], -1), SPB * 0.2, 'square', 0.11, 650, o);
+      const mel = [0, -1, 2, -1, 1, -1, 2, 0, -1, 1, -1, 2, -1, 0, -1, -1];
+      if (!intro && bar % 2 === 1 && mel[s] >= 0) this.synth(t, this.hz(ch[mel[s]], 2), SPB * 0.18, 'square', 0.05, 3000, o, true);
+      if (!intro && s === 0 && bar % 4 === 0) this.bell(t, this.hz(ch[0], 1), SPB * 1.5, o);
     }
   },
   // ---- instruments ----
@@ -340,6 +358,7 @@ const Audio = {
   rim(t, dest) { this.noiseHit(t, dest, 'bandpass', 3200, 6, 0.18, 0.04); },
   snare(t, dest, v = 0.5) { this.noiseHit(t, dest, 'bandpass', 1900, 0.8, v, 0.18); this.synth(t, 190, 0.1, 'triangle', v * 0.4, 3000, dest); },
   clap(t, dest) { for (let i = 0; i < 3; i++) this.noiseHit(t + i * 0.011, dest, 'bandpass', 1300, 1.2, 0.35, i === 2 ? 0.16 : 0.02); },
+  clank(t, dest) { this.noiseHit(t, dest, 'bandpass', 5200, 4, 0.22, 0.06); this.synth(t, 587, 0.07, 'square', 0.05, 4000, dest); this.synth(t, 829, 0.06, 'square', 0.04, 4000, dest); },
   tom(t, dest, f) { const c = this.ctx, o = c.createOscillator(), g = c.createGain(); o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * 0.6, t + 0.2); this.env(g, t, 0.003, 0.4, 0.22); o.connect(g); g.connect(dest); o.start(t); o.stop(t + 0.3); },
   synth(t, f, dur, type, vol, cut, dest, echo = false) {
     const c = this.ctx, o = c.createOscillator(), fl = c.createBiquadFilter(), g = c.createGain();
@@ -510,6 +529,24 @@ function buildLevels() {
   l.portal(99, 'cube');
   l.run(101, 'd.s.');
   L.push(l.finish(110));
+
+  // 5 ---------------------------------------------------------------------
+  l = new Level('platformer', 'Platformer', 'Normal', 'Orange portal: Sprocket the pogo robot. Hold to jump higher, tap for a little hop.');
+  l.run(8, 's...s...d...s.s.');
+  l.portal(26, 'robot');
+  l.run(29, 's...s...s...');                        // little hops: any hold clears a spike
+  l.plat(41, 43, 1); l.plat(43, 45, 2); l.plat(45, 48, 3);   // stairs up...
+  l.coin(46 * TPB + 2, 5.2);
+  l.plat(52, 55, 3);                                // a tall tower: hold!
+  l.s(55.5, 2);                                     // a spike pit, then a taller tower: a medium hold
+  l.plat(56, 59, 4.5);
+  l.coin(57 * TPB + 2, 7.2);
+  l.slab(64, 66, 4.4); l.s(65);                     // a beam overhead: hop the spike, don't hold all the way
+  l.slab(69, 71, 4.4); l.s(70);
+  l.coin(73 * TPB + 2, 1.6);
+  l.portal(76, 'cube');
+  l.run(79, 's.d.s...d.s.');
+  L.push(l.finish(94));
   return L;
 }
 const LEVELS = buildLevels();
@@ -568,7 +605,7 @@ class Endless extends Level {
 function newSim(lv, from = null) {
   if (from) { const s = { ...from, ev: [] }; return s; }
   const s = { x: 0, y: HS, vy: 0, mode: 0, grav: 1, ground: true, rot: 0, dead: false, done: false, hold: false, buf: 0,
-    step: 0, inv: 0, sup: 0, score: 0, coins: 0, got: lv.endless ? new Set() : null, padCd: 0, pi: 0, jumps: 0, ev: [] };
+    step: 0, inv: 0, sup: 0, score: 0, coins: 0, got: lv.endless ? new Set() : null, padCd: 0, pi: 0, jumps: 0, rt: ROBOT_BOOST_T, ev: [] };
   return s;
 }
 const emit = (s, t, o) => { if (s.ev) s.ev.push(o ? Object.assign(o, { t }) : { t }); };
@@ -586,13 +623,13 @@ function simStep(s, held, lv) {
   while (s.pi < P.length && P[s.pi].x <= s.x) {
     const p = P[s.pi++];
     if (p.m !== s.mode) {
-      const was = s.mode; s.mode = p.m; s.grav = 1; s.buf = 0;
+      const was = s.mode; s.mode = p.m; s.grav = 1; s.buf = 0; s.rt = ROBOT_BOOST_T;
       if (p.m === 1) s.vy *= 0.4;
-      if (p.m === 0 && was !== 0) s.vy = Math.min(s.vy, 0);
+      if (onGround(p.m) && !onGround(was)) s.vy = Math.min(s.vy, 0);
       emit(s, 'portal', { m: p.m });
     }
   }
-  const prevY = s.y, corridor = s.mode !== 0;
+  const prevY = s.y, corridor = !onGround(s.mode);
 
   // movement by mode
   if (s.mode === 0) {                                       // CUBE: hold to keep jumping
@@ -603,9 +640,13 @@ function simStep(s, held, lv) {
   } else if (s.mode === 2) {                                // UP/DOWN: tap to flip gravity
     if (s.ground && s.buf > 0) { s.grav = -s.grav; s.vy = s.grav * -3; s.ground = false; s.buf = 0; s.jumps++; emit(s, 'flip'); }
     s.vy -= BALL_G * s.grav * DT; s.vy = clamp(s.vy, -26, 26);
-  } else {                                                  // SPIDER: tap to teleport across
+  } else if (s.mode === 3) {                                // SPIDER: tap to teleport across
     if (s.ground && s.buf > 0) { teleport(s, lv); s.buf = 0; s.jumps++; }
     else { s.vy -= G * s.grav * DT; s.vy = clamp(s.vy, -30, 30); }
+  } else {                                                  // ROBOT: hold to keep rising, up to a cap
+    if (s.ground && (held || s.buf > 0)) { s.vy = ROBOT_V; s.rt = 0; s.ground = false; s.buf = 0; s.jumps++; emit(s, 'jump'); }
+    else if (held && s.rt < ROBOT_BOOST_T && s.vy > 0) { s.vy = ROBOT_V; s.rt += DT; }
+    else { s.rt = ROBOT_BOOST_T; s.vy -= G * DT; s.vy = clamp(s.vy, -30, 30); }
   }
   s.y += s.vy * DT;
 
@@ -633,7 +674,7 @@ function simStep(s, held, lv) {
       } else if (o.t === 'pad') {
         const y0 = o.f ? o.y - 0.35 : o.y, y1 = o.f ? o.y : o.y + 0.35;
         if (s.padCd <= 0 && s.x + HS > o.x && s.x - HS < o.x + 1 && s.y + HS > y0 && s.y - HS < y1) {
-          s.vy = o.f ? -PAD_V : PAD_V; if (s.mode === 2 || s.mode === 3) s.vy *= 0.6;
+          s.vy = o.f ? -PAD_V : PAD_V; if (s.mode === 2 || s.mode === 3) s.vy *= 0.6; s.rt = ROBOT_BOOST_T;
           s.ground = false; s.padCd = 0.2; emit(s, 'pad', { x: o.x + 0.5, y: o.y });
         }
       } else if (o.t === 'coin' || o.t === 'orb') {
@@ -683,10 +724,11 @@ function teleport(s, lv) {
 // measures how wide each timing window is. Used by tests and the menu demo.
 // ===========================================================================
 const STEPS_PER_DECISION = 4;   // decisions 60 times a second
-function simKey(s) { return Math.round(s.y * 16) + '|' + Math.round(s.vy * 2) + '|' + s.mode + '|' + s.grav + '|' + (s.ground ? 1 : 0) + '|' + (s.hold ? 1 : 0); }
+function simKey(s) { return Math.round(s.y * 16) + '|' + Math.round(s.vy * 2) + '|' + s.mode + '|' + s.grav + '|' + (s.ground ? 1 : 0) + '|' + (s.hold ? 1 : 0) + (s.mode === 4 ? '|' + Math.round(s.rt * SIM_HZ / STEPS_PER_DECISION) : ''); }
 function advance(s, held, lv) { const n = { ...s, ev: null }; for (let k = 0; k < STEPS_PER_DECISION; k++) { simStep(n, held, lv); if (n.dead || n.done) break; } return n; }
 // Breadth-first: every decision, expand each distinct state with "pressed"
-// and "not pressed", keeping one state per (height, speed, mode) bucket.
+// and "not pressed", keeping one state per (height, speed, mode) bucket. As the
+// robot can let go on any decision, this covers every hold length too.
 function search(lv, start, untilStep = Infinity, cap = 500) { const g = searchGen(lv, start, untilStep, cap); let r; while (!(r = g.next()).done); return r.value; }
 function* searchGen(lv, start, untilStep = Infinity, cap = 500) {
   let front = [{ s: start, p: null, c: false }], far = start.x, nodes = 0;
@@ -694,13 +736,14 @@ function* searchGen(lv, start, untilStep = Infinity, cap = 500) {
     const next = new Map();
     for (const node of front) {
       if (lv.endless) lv.ensure(node.s.x);
-      const pref = node.s.mode === 1 ? node.s.hold : false;
+      const pref = node.s.mode === 1 ? node.s.hold : node.s.mode === 4 ? node.s.hold && !node.s.ground && node.s.rt < ROBOT_BOOST_T : false;
       for (const c of [pref, !pref]) {
         const n = advance(node.s, c, lv); nodes++;
         if (n.dead) continue;
         const child = { s: n, p: node, c };
         if (n.done || n.step >= untilStep) { const path = []; for (let q = child; q.p; q = q.p) path.push(q.c); return { ok: true, path: path.reverse(), nodes, far: n.x }; }
-        const k = simKey(n); if (!next.has(k)) next.set(k, child);
+        // (for the robot, keep the path with the fewest jumps: no needless hopping)
+        const k = simKey(n), had = next.get(k); if (!had || (n.mode === 4 && had.s.jumps > n.jumps)) next.set(k, child);
       }
     }
     front = [...next.values()];
@@ -722,20 +765,30 @@ function solve(lv, { windows = false, untilX = Infinity } = {}) {
 }
 // For each jump, flip or teleport in the solution, try tapping earlier and
 // later and see how far the tap can move while the run survives the next
-// couple of seconds. That spread is the timing window a player gets.
+// couple of seconds. That spread is the timing window a player gets. A robot
+// jump is pressed and held as long as the solution held it (the search may
+// then hold on longer), so the window is for the press.
 function timingWindows(lv, path) {
   const states = [newSim(lv)]; states[0].ev = null;
   for (let i = 0; i < path.length; i++) states.push(advance(states[i], path[i], lv));
-  const res = [], H = Math.round(2.2 * SIM_HZ);
+  const res = [], H = Math.round(2.2 * SIM_HZ), BOOST_D = Math.ceil(ROBOT_BOOST_T * SIM_HZ / STEPS_PER_DECISION);
   let prev = -1;
   for (let j = 0; j < path.length; j++) {
     if (states[j + 1].jumps === states[j].jumps) continue;          // no action this decision
-    const m = states[j].mode, a = Math.max(prev + 1, j - 20); prev = j;
+    const m = states[j].mode;
+    // (a robot's last jump may still be rising on its hold: start trying from after that)
+    const a = m === 4 ? Math.min(j, Math.max(prev + 1 + BOOST_D, j - 20)) : Math.max(prev + 1, j - 20); prev = j;
     if (m === 1) continue;
+    let hold = 1; if (m === 4) { while (hold < BOOST_D && j + hold < path.length && path[j + hold - 1] && path[j + hold]) hold++; }
     const ok = d => {
       const k = j + d; if (k < a || k >= path.length) return false;
       let s = states[a]; for (let i = a; i < k; i++) { s = advance(s, false, lv); if (s.dead) return false; }
       const before = s.jumps;
+      if (m === 4) {
+        for (let h = 0; h < hold; h++) { s = advance(s, true, lv); if (s.dead) return false; }
+        if (s.jumps === before) return false;
+        return search(lv, s, s.step + H, 200).ok;   // (holds make more states: a wider search)
+      }
       s = advance(s, true, lv); if (s.dead) return false;
       if (s.jumps === before) { s = advance(s, false, lv); if (s.dead || s.jumps === before) return false; }
       return search(lv, s, s.step + H, 60).ok;
@@ -877,11 +930,11 @@ function syncLevel() {
     else if (o.t === 'spike') addSpike(o.x, o.y, o.f, w.spike);
     else if (o.t === 'pad') addBlock(o.x + 0.08, o.f ? o.y - 0.2 : o.y, 0.84, 0.2, '#ffd23f', 1.4, 0.8);
     else if (o.t === 'portal') {
-      if (LV.secM !== 0 && LV.openCeil >= 0) setBlock(LV.openCeil, LV.secX - 2, CORRIDOR_H, o.x - LV.secX + 4, 0.8, WORLDS[LV.secM].block, 0.55);
+      if (!onGround(LV.secM) && LV.openCeil >= 0) setBlock(LV.openCeil, LV.secX - 2, CORRIDOR_H, o.x - LV.secX + 4, 0.8, WORLDS[LV.secM].block, 0.55);
       LV.openCeil = -1;
-      if (o.m !== 0) LV.openCeil = addBlock(o.x - 2, CORRIDOR_H, 400, 0.8, WORLDS[o.m].block, 0.55);
+      if (!onGround(o.m)) LV.openCeil = addBlock(o.x - 2, CORRIDOR_H, 400, 0.8, WORLDS[o.m].block, 0.55);
       LV.secX = o.x; LV.secM = o.m;
-      const tall = o.m !== 0 || lv.modeAt(o.x - 0.01) !== 0, ry = tall ? CORRIDOR_H / 2 - 0.2 : 2.3, cy = tall ? CORRIDOR_H / 2 : 2.3;
+      const tall = !onGround(o.m) || !onGround(lv.modeAt(o.x - 0.01)), ry = tall ? CORRIDOR_H / 2 - 0.2 : 2.3, cy = tall ? CORRIDOR_H / 2 : 2.3;
       const g = new THREE.Group(), col = PORTAL_COL[o.m];
       g.add(new THREE.Mesh(ellipseRing(1.05, ry), new THREE.MeshBasicMaterial({ color: hdr(col, 3.2) })));
       const sw = new THREE.Mesh(planeGeo, swirlMat(col)); sw.scale.set(2.1, ry * 2, 1); g.add(sw);
@@ -900,7 +953,7 @@ function syncLevel() {
   }
   if (lv.end < Infinity && LV.endDone !== lv) {
     LV.endDone = lv;
-    if (LV.secM !== 0 && LV.openCeil >= 0) setBlock(LV.openCeil, LV.secX - 2, CORRIDOR_H, lv.end - LV.secX + 30, 0.8, WORLDS[LV.secM].block, 0.55);
+    if (!onGround(LV.secM) && LV.openCeil >= 0) setBlock(LV.openCeil, LV.secX - 2, CORRIDOR_H, lv.end - LV.secX + 30, 0.8, WORLDS[LV.secM].block, 0.55);
     for (let k = 0; k < 3; k++) addBlock(lv.end + k * 1.6, 0, 0.35, 14, '#ffffff', 0.45, 0.35);
   }
   if (LV.n !== before || LV.endDone !== endBefore) {
@@ -930,7 +983,7 @@ const floorMat = new THREE.ShaderMaterial({
 });
 const floor = new THREE.Mesh(new THREE.PlaneGeometry(800, 320), floorMat); floor.rotation.x = -Math.PI / 2; floor.position.z = -150; scene.add(floor);
 
-const SKY_FS = `uniform vec4 uW; uniform float uTime, uPar, uAspect, uPulse, uHz; varying vec2 vUv;
+const SKY_FS = `uniform vec4 uW; uniform float uW5, uTime, uPar, uAspect, uPulse, uHz; varying vec2 vUv;
   float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
   float vnoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
     return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
@@ -972,10 +1025,19 @@ const SKY_FS = `uniform vec4 uW; uniform float uTime, uPar, uAspect, uPulse, uHz
       c += vec3(0.3, 0.05, 0.4) * exp(-abs(p.y - 0.02) * 10.0) * 0.4;
       col += uW.w * c;
     }
+    if (uW5 > 0.001) {    // THE FOUNDRY: a smoky ember dusk with sparks drifting up
+      vec3 c = mix(vec3(0.55, 0.16, 0.03), vec3(0.06, 0.02, 0.01), smoothstep(-0.05, 0.45, p.y));
+      c = mix(c, vec3(0.012, 0.006, 0.004), smoothstep(0.4, 0.8, p.y));
+      float smoke = fbm(p * vec2(2.2, 3.5) + vec2(uPar * 0.003 - uTime * 0.03, -uTime * 0.05));
+      c *= 0.55 + 0.7 * smoke;
+      c += vec3(1.0, 0.45, 0.1) * exp(-abs(p.y + 0.02) * 12.0) * 0.35 * (1.0 + 0.4 * uPulse);
+      c += vec3(1.6, 0.7, 0.2) * stars(sp * 45.0 + vec2(uPar * 0.02, -uTime * 0.6), 0.05) * smoothstep(-0.1, 0.4, p.y);
+      col += uW5 * c;
+    }
     gl_FragColor = vec4(col, 1.0);
   }`;
 const skyMat = new THREE.ShaderMaterial({
-  uniforms: { uW: { value: new THREE.Vector4(1, 0, 0, 0) }, uTime: U.uTime, uPar: { value: 0 }, uAspect: { value: 1 }, uPulse: U.uPulse, uHz: { value: 0.4 } },
+  uniforms: { uW: { value: new THREE.Vector4(1, 0, 0, 0) }, uW5: { value: 0 }, uTime: U.uTime, uPar: { value: 0 }, uAspect: { value: 1 }, uPulse: U.uPulse, uHz: { value: 0.4 } },
   depthWrite: false, depthTest: false,
   vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.9999, 1.0); }`, fragmentShader: SKY_FS,
 });
@@ -1092,6 +1154,35 @@ function wrapMat(vs, fs, extra = {}) {
     worldGroups[3].add(g); cpuWrap.push({ obj: g, bx: rnd() * 220, span: 220, world: 3 });
   }
 }
+// THE FOUNDRY: slowly turning neon gears and smokestacks (its own random stream, so the other worlds are unchanged)
+{
+  const fr = mulberry32(31);
+  const gearGeo = (teeth, R) => {
+    const sh = new THREE.Shape(), n = teeth * 4;
+    for (let k = 0; k <= n; k++) {
+      const a = k / n * Math.PI * 2, r = (k % 4 === 1 || k % 4 === 2) ? R : R * 0.8;
+      if (k === 0) sh.moveTo(Math.cos(a) * r, Math.sin(a) * r); else sh.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    const hole = new THREE.Path(); hole.absarc(0, 0, R * 0.3, 0, Math.PI * 2, true); sh.holes.push(hole);
+    return new THREE.EdgesGeometry(new THREE.ShapeGeometry(sh, 6));
+  };
+  const gearCols = ['#ff9b3d', '#ffcf5a', '#4dffd2', '#ff6a1a'];
+  for (let i = 0; i < 14; i++) {
+    const R = 2.5 + fr() * 6, teeth = 8 + Math.floor(fr() * 8);
+    const m = new THREE.LineSegments(gearGeo(teeth, R), new THREE.LineBasicMaterial({ color: hdr(gearCols[i % 4], 1.6), transparent: true, opacity: 0.75 }));
+    m.position.set(0, 4 + fr() * 18, -18 - fr() * 40); m.userData.spin = (fr() < 0.5 ? -1 : 1) * (0.15 + fr() * 0.3) * 3 / R;
+    worldGroups[4].add(m); cpuWrap.push({ obj: m, bx: fr() * 240, span: 240, world: 4 });
+  }
+  const stackGeo = new THREE.CylinderGeometry(1, 1.3, 1, 10), stackMat = new THREE.MeshStandardMaterial({ color: 0x1a0d08, roughness: 1, emissive: 0x080302 });
+  const rimGeo = new THREE.TorusGeometry(1.05, 0.12, 6, 20), rimMat = new THREE.MeshBasicMaterial({ color: hdr('#ff7b29', 3) });
+  for (let i = 0; i < 12; i++) {
+    const g = new THREE.Group(), r = 0.9 + fr() * 1.4, h = 14 + fr() * 22;
+    const st = new THREE.Mesh(stackGeo, stackMat); st.scale.set(r, h, r); st.position.y = h / 2 - 2;
+    const rim = new THREE.Mesh(rimGeo, rimMat); rim.scale.setScalar(r); rim.rotation.x = Math.PI / 2; rim.position.y = h - 2;
+    g.add(st, rim); g.position.z = -30 - fr() * 60;
+    worldGroups[4].add(g); cpuWrap.push({ obj: g, bx: fr() * 300, span: 300, world: 4 });
+  }
+}
 // drifting motes / space dust (one shared point cloud, tinted per world)
 const dustMat = new THREE.ShaderMaterial({
   uniforms: { uCamX: U.uCamX, uTime: U.uTime, uSpan: { value: 120 }, uCol: { value: new THREE.Color() }, uScale: { value: 400 } },
@@ -1155,6 +1246,15 @@ const playerGeo = new THREE.BoxGeometry(0.9, 0.9, 0.9);
 const ballGeo = new THREE.IcosahedronGeometry(0.46, 3);
 const shipShape = new THREE.Shape([[-0.95, -0.22], [0.75, -0.18], [1.0, 0.0], [0.45, 0.16], [-0.25, 0.2], [-0.6, 0.42], [-0.95, 0.42]].map(([x, y]) => new THREE.Vector2(x, y)));
 const shipGeo = new THREE.ExtrudeGeometry(shipShape, { depth: 0.7, bevelEnabled: false }); shipGeo.translate(0, -0.1, -0.35);
+const robotBodyGeo = new THREE.CylinderGeometry(0.33, 0.3, 0.36, 20);
+const robotDomeGeo = new THREE.SphereGeometry(0.24, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2);
+const robotEyeGeo = new THREE.SphereGeometry(0.085, 12, 8);
+const robotMastGeo = new THREE.CylinderGeometry(0.02, 0.02, 0.14, 6);
+const robotFootGeo = new THREE.CylinderGeometry(0.26, 0.3, 0.07, 18);
+const robotSpringGeo = (() => {   // a coil, 4.5 turns, from y 0 up to y 0.24
+  const pts = []; for (let i = 0; i <= 90; i++) { const a = i / 90 * Math.PI * 9; pts.push(new THREE.Vector3(Math.cos(a) * 0.17, i / 90 * 0.24, Math.sin(a) * 0.17)); }
+  return new THREE.BufferGeometry().setFromPoints(pts);
+})();
 const PLAYER_FS = `uniform vec3 uA, uB; uniform float uPat, uShape, uAlpha, uTime, uInv, uSup; varying vec3 vP;
   void main() {
     vec3 col;
@@ -1200,15 +1300,31 @@ class PlayerVis {
     this.legs = new THREE.LineSegments(this.legGeo, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: ghost, opacity: ghost ? 0.4 : 1 }));
     this.legs.frustumCulled = false;
     this.spider.add(body, this.legs);
-    this.g.add(this.cube, this.ball, this.ship, this.spider);
+    // Sprocket, the pogo robot: a round barrel body on a coiled copper spring, a glass dome with
+    // one amber eye, and an antenna with a glowing tip. The body wears the player's own colours.
+    this.robot = new THREE.Group();
+    const foot = new THREE.Mesh(robotFootGeo, this.mats[2]); foot.position.y = -0.42;
+    this.spring = new THREE.Line(robotSpringGeo, new THREE.LineBasicMaterial({ color: hdr('#ff8a3d', 1.8), transparent: ghost, opacity: ghost ? 0.4 : 1 }));
+    this.spring.position.y = -0.38;
+    this.robotTop = new THREE.Group();
+    const barrel = new THREE.Mesh(robotBodyGeo, this.mats[1]); barrel.position.y = 0.02;
+    const band = new THREE.LineSegments(new THREE.EdgesGeometry(robotBodyGeo, 30), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: ghost, opacity: ghost ? 0.4 : 1 })); band.position.y = 0.02;
+    const dome = new THREE.Mesh(robotDomeGeo, new THREE.MeshBasicMaterial({ color: hdr('#9fe8ff', 0.7), transparent: true, opacity: ghost ? 0.2 : 0.45, depthWrite: false })); dome.position.y = 0.2;
+    const eye = new THREE.Mesh(robotEyeGeo, new THREE.MeshBasicMaterial({ color: hdr('#ffc23d', 3), transparent: ghost, opacity: ghost ? 0.4 : 1 })); eye.position.set(0.1, 0.3, 0.13);
+    const mast = new THREE.Mesh(robotMastGeo, this.mats[2]); mast.position.y = 0.48;
+    this.bulb = new THREE.Mesh(robotEyeGeo, new THREE.MeshBasicMaterial({ color: hdr('#4dffd2', 3), transparent: ghost, opacity: ghost ? 0.4 : 1 })); this.bulb.position.y = 0.56; this.bulb.scale.setScalar(0.6);
+    this.robotTop.add(barrel, band, dome, eye, mast, this.bulb);
+    this.robot.add(foot, this.spring, this.robotTop);
+    this.bandMat = band.material;
+    this.g.add(this.cube, this.ball, this.ship, this.spider, this.robot);
     this.setIcon(icon); this.trailT = 0; this.hue = 0;
   }
   setIcon(icon) {
     this.icon = icon; this.A = new THREE.Color(PALETTE[icon.a]); this.B = new THREE.Color(PALETTE[icon.b]);
     for (const m of this.mats) { m.uniforms.uA.value.copy(this.A); m.uniforms.uB.value.copy(this.B); m.uniforms.uPat.value = icon.pat; }
-    this.hullEdges.material.color.copy(this.B).multiplyScalar(2.5); this.legs.material.color.copy(this.B).multiplyScalar(2.5);
+    this.hullEdges.material.color.copy(this.B).multiplyScalar(2.5); this.legs.material.color.copy(this.B).multiplyScalar(2.5); this.bandMat.color.copy(this.B).multiplyScalar(2.5);
   }
-  show(mode) { this.cube.visible = mode === 0; this.ship.visible = mode === 1; this.ball.visible = mode === 2; this.spider.visible = mode === 3; }
+  show(mode) { this.cube.visible = mode === 0; this.ship.visible = mode === 1; this.ball.visible = mode === 2; this.spider.visible = mode === 3; this.robot.visible = mode === 4; }
   update(x, y, mode, grav, rot, dt, s = null) {
     this.g.position.set(x, y, 0); this.show(mode);
     this.g.scale.y = grav; const r = grav === 1 ? rot : -rot;
@@ -1222,6 +1338,14 @@ class PlayerVis {
         p.set([hx, -0.15, z, kx, ky, z, kx, ky, z, fx2, fy, z], k); k += 12;
       }
       this.legGeo.attributes.position.needsUpdate = true;
+    }
+    if (mode === 4) {   // the spring squashes on landing and stretches on the way up
+      const vy = s ? s.vy : 0, ground = s ? s.ground : true;
+      const want = ground ? 0.8 + 0.08 * Math.sin(U.uTime.value * 9) : clamp(1 + vy * 0.03, 0.75, 1.45);
+      this.springK = this.springK == null ? want : this.springK + (want - this.springK) * Math.min(1, (dt || 1 / 60) * 18);
+      this.spring.scale.y = this.springK; this.robotTop.position.y = (this.springK - 1) * 0.22;
+      this.robot.rotation.z = ground ? 0 : clamp(-vy * 0.012, -0.2, 0.2);
+      this.bulb.material.color.copy(_c.set('#4dffd2')).multiplyScalar(ground ? 2 : 3 + Math.sin(U.uTime.value * 30) * 1.5);
     }
     if (this.ghost || !dt || this.icon.trail === 3) return;
     this.trailT += dt; this.hue = (this.hue + dt * 0.6) % 1;
@@ -1241,7 +1365,7 @@ const checkpointGeo = new THREE.OctahedronGeometry(0.32, 0), checkpointMat = new
 class View {
   constructor(i) {
     this.i = i; this.cam = new THREE.PerspectiveCamera(46, 16 / 9, 0.1, 900);
-    this.camX = 0; this.camY = 3.6; this.dist = 14; this.w = [1, 0, 0, 0]; this.world = 0; this.shake = 0; this.kick = 0; this.flash = 0; this.player = null; this.aspect = 16 / 9;
+    this.camX = 0; this.camY = 3.6; this.dist = 14; this.w = WORLDS.map((_, i) => i === 0 ? 1 : 0); this.world = 0; this.shake = 0; this.kick = 0; this.flash = 0; this.player = null; this.aspect = 16 / 9;
   }
   setWorld(m, instant = false) { this.world = m; if (instant) this.w = this.w.map((_, i) => i === m ? 1 : 0); }
 }
@@ -1249,7 +1373,7 @@ const _fog = new THREE.Color(), _grid = new THREE.Color(), _base = new THREE.Col
 function prepareView(v, aspect, hPx) {
   v.cam.aspect = aspect; v.cam.updateProjectionMatrix();
   _fog.setRGB(0, 0, 0); _grid.setRGB(0, 0, 0); _base.setRGB(0, 0, 0); _lane.setRGB(0, 0, 0); let fd = 0;
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < WORLDS.length; i++) {
     const w = v.w[i], W = WORLDS[i];
     _fog.add(_c.set(W.fog).multiplyScalar(w)); _grid.add(_c.set(W.grid).multiplyScalar(w * 1.0)); _base.add(_c.set(W.floor).multiplyScalar(w)); _lane.add(_c.set(W.block).multiplyScalar(w)); fd += W.fogD * w;
     const g = worldGroups[i]; g.visible = w > 0.01; g.position.y = -(1 - w) * 36;
@@ -1258,7 +1382,7 @@ function prepareView(v, aspect, hPx) {
   floorMat.uniforms.uGrid.value.copy(_grid); floorMat.uniforms.uBase.value.copy(_base); floorMat.uniforms.uLane.value.copy(_lane);
   v.cam.updateMatrixWorld(); _p.set(v.cam.position.x, 0, v.cam.position.z - 2000).project(v.cam);
   skyMat.uniforms.uHz.value = clamp((_p.y + 1) / 2, -0.5, 1.5);
-  skyMat.uniforms.uW.value.set(...v.w); skyMat.uniforms.uAspect.value = aspect; skyMat.uniforms.uPar.value = v.camX;
+  skyMat.uniforms.uW.value.set(v.w[0], v.w[1], v.w[2], v.w[3]); skyMat.uniforms.uW5.value = v.w[4]; skyMat.uniforms.uAspect.value = aspect; skyMat.uniforms.uPar.value = v.camX;
   dustMat.uniforms.uCol.value.copy(_lane).multiplyScalar(1.2);
   U.uCamX.value = v.camX; floor.position.x = v.camX;
   const px = v.player ? v.player.x : v.camX;
@@ -1471,6 +1595,8 @@ function restartRun() {
 // ===========================================================================
 function encodePath(path) { let out = [], cur = false, n = 0; for (const h of path) { if (h === cur) n++; else { out.push(n); cur = h; n = 1; } } out.push(n); return out.join(','); }
 function decodePath(str) { const out = []; let cur = false; for (const n of str.split(',').map(Number)) { for (let i = 0; i < n; i++) out.push(cur); cur = !cur; } return out; }
+// The demo's search keeps 80 states a step; a level with the robot keeps 160, as each hold length is its own state.
+const demoCap = lv => lv.portals.some(p => p.m === M.robot) ? 160 : 80;
 const levelSig = lv => lv.id + ':' + lv.objs.length + ':' + lv.end + ':' + BPM;
 function demoPath(lv) {
   if (Game.demoPaths[lv.id]) return Game.demoPaths[lv.id];
@@ -1484,7 +1610,7 @@ function startDemo() {
   // not solved yet: show the level start while the solver works a few ms per frame
   startRun('demo', { level: Game.sel, path: [] }); Game.run.idle = true;
   const s0 = newSim(lv); s0.ev = null;
-  Game.solving = { lv, gen: searchGen(lv, s0, Infinity, 80) };
+  Game.solving = { lv, gen: searchGen(lv, s0, Infinity, demoCap(lv)) };
 }
 function solveSlice() {
   const sv = Game.solving; if (!sv) return;
@@ -1637,7 +1763,7 @@ function buildCustom() {
   const chips = (key, names) => names.map((n, i) => `<button class="${ic[key] === i ? 'sel' : ''}" data-ic="${key}" data-v="${i}">${n}</button>`).join('');
   $('customPanel').innerHTML = `<h2 class="glow-c">YOUR ICON</h2>
     <div class="chips">${[0, 1].map(k => `<button class="${Game.customFor === k ? 'sel' : ''}" data-for="${k}">PLAYER ${k + 1}</button>`).join('')}</div>
-    <h3>PREVIEW</h3><div class="chips">${['Cube', 'Ship', 'Up/Down', 'Spider'].map((n, i) => `<button class="${Game.previewMode === i ? 'sel' : ''}" data-prev="${i}">${n}</button>`).join('')}</div>
+    <h3>PREVIEW</h3><div class="chips">${['Cube', 'Ship', 'Up/Down', 'Spider', 'Robot'].map((n, i) => `<button class="${Game.previewMode === i ? 'sel' : ''}" data-prev="${i}">${n}</button>`).join('')}</div>
     <h3>MAIN COLOUR</h3><div class="swatches">${sw('a')}</div>
     <h3>SECOND COLOUR</h3><div class="swatches">${sw('b')}</div>
     <h3>FACE</h3><div class="chips">${chips('pat', PATTERNS)}</div>
@@ -1734,7 +1860,7 @@ function pollInput() {
 function updateCameras(dt) {
   for (const v of Game.views) {
     const s = v.player && v.player.sim; if (!s) continue;
-    for (let i = 0; i < 4; i++) v.w[i] += ((i === v.world ? 1 : 0) - v.w[i]) * Math.min(1, dt * 4);
+    for (let i = 0; i < WORLDS.length; i++) v.w[i] += ((i === v.world ? 1 : 0) - v.w[i]) * Math.min(1, dt * 4);
     v.kick = Math.max(0, v.kick - dt * 2.5); v.shake = Math.max(0, v.shake - dt * 1.4); v.flash = Math.max(0, v.flash - dt * 2.4);
     if (Game.state === 'custom') {
       const t = U.uTime.value * 0.5; v.camX = s.x; v.cam.fov = 40;
@@ -1742,9 +1868,9 @@ function updateCameras(dt) {
     }
     const ahead = v.aspect > 2.6 ? 11 : v.aspect < 1 ? 2.5 : 5.5;
     v.camX = s.x + ahead;
-    const ty = s.mode !== 0 ? CORRIDOR_H / 2 : Math.max(3.6, s.y + 1.3);
+    const ty = !onGround(s.mode) ? CORRIDOR_H / 2 : Math.max(3.6, s.y + 1.3);
     v.camY += (ty - v.camY) * Math.min(1, dt * 3.5);
-    v.dist += ((s.mode !== 0 ? 19 : 14) - v.dist) * Math.min(1, dt * 3);
+    v.dist += ((!onGround(s.mode) ? 19 : 14) - v.dist) * Math.min(1, dt * 3);
     v.cam.fov = (v.aspect < 1 ? 62 : 46) + v.kick * 7;
     const sh = v.shake * v.shake * 0.9;
     v.cam.position.set(v.camX - 2.4 + (Math.random() - 0.5) * sh, v.camY + 1.1 + (Math.random() - 0.5) * sh, v.dist);
