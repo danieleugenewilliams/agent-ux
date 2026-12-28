@@ -1246,7 +1246,9 @@ const playerGeo = new THREE.BoxGeometry(0.9, 0.9, 0.9);
 const ballGeo = new THREE.IcosahedronGeometry(0.46, 3);
 const shipShape = new THREE.Shape([[-0.95, -0.22], [0.75, -0.18], [1.0, 0.0], [0.45, 0.16], [-0.25, 0.2], [-0.6, 0.42], [-0.95, 0.42]].map(([x, y]) => new THREE.Vector2(x, y)));
 const shipGeo = new THREE.ExtrudeGeometry(shipShape, { depth: 0.7, bevelEnabled: false }); shipGeo.translate(0, -0.1, -0.35);
+const shipEdgesGeo = new THREE.EdgesGeometry(shipGeo);
 const robotBodyGeo = new THREE.CylinderGeometry(0.33, 0.3, 0.36, 20);
+const robotBandGeo = new THREE.EdgesGeometry(robotBodyGeo, 30);
 const robotDomeGeo = new THREE.SphereGeometry(0.24, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2);
 const robotEyeGeo = new THREE.SphereGeometry(0.085, 12, 8);
 const robotMastGeo = new THREE.CylinderGeometry(0.02, 0.02, 0.14, 6);
@@ -1291,7 +1293,7 @@ class PlayerVis {
     this.ball = new THREE.Mesh(ballGeo, this.mats[1]);
     this.ship = new THREE.Group();
     this.hull = new THREE.Mesh(shipGeo, this.mats[2]);
-    this.hullEdges = new THREE.LineSegments(new THREE.EdgesGeometry(shipGeo), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: ghost, opacity: ghost ? 0.4 : 1 }));
+    this.hullEdges = new THREE.LineSegments(shipEdgesGeo, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: ghost, opacity: ghost ? 0.4 : 1 }));
     const mini = new THREE.Mesh(playerGeo, this.mats[0]); mini.scale.setScalar(0.5); mini.position.set(-0.4, 0.62, 0);
     this.ship.add(this.hull, this.hullEdges, mini);
     this.spider = new THREE.Group();
@@ -1308,7 +1310,7 @@ class PlayerVis {
     this.spring.position.y = -0.38;
     this.robotTop = new THREE.Group();
     const barrel = new THREE.Mesh(robotBodyGeo, this.mats[1]); barrel.position.y = 0.02;
-    const band = new THREE.LineSegments(new THREE.EdgesGeometry(robotBodyGeo, 30), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: ghost, opacity: ghost ? 0.4 : 1 })); band.position.y = 0.02;
+    const band = new THREE.LineSegments(robotBandGeo, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: ghost, opacity: ghost ? 0.4 : 1 })); band.position.y = 0.02;
     const dome = new THREE.Mesh(robotDomeGeo, new THREE.MeshBasicMaterial({ color: hdr('#9fe8ff', 0.7), transparent: true, opacity: ghost ? 0.2 : 0.45, depthWrite: false })); dome.position.y = 0.2;
     const eye = new THREE.Mesh(robotEyeGeo, new THREE.MeshBasicMaterial({ color: hdr('#ffc23d', 3), transparent: ghost, opacity: ghost ? 0.4 : 1 })); eye.position.set(0.1, 0.3, 0.13);
     const mast = new THREE.Mesh(robotMastGeo, this.mats[2]); mast.position.y = 0.48;
@@ -1357,7 +1359,8 @@ class PlayerVis {
       else fx.emit(bx, by + (Math.random() - 0.5) * 0.25, (Math.random() - 0.5) * 0.2, -1.5, 0, 0, col, mode === 1 ? 0.5 : 0.36, 0.38, 0, 1.4);
     }
   }
-  dispose() { scene.remove(this.g); }
+  // The legs are the only shape a player owns (they move); the rest are shared by every run, so they stay.
+  dispose() { scene.remove(this.g); this.legGeo.dispose(); }
 }
 const checkpointGeo = new THREE.OctahedronGeometry(0.32, 0), checkpointMat = new THREE.MeshBasicMaterial({ color: hdr('#5dff8a', 3) });
 
