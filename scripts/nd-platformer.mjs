@@ -13,6 +13,7 @@
 // profile deleted on every way out and killed if a run takes over 5 minutes):
 //   next      - finishing Spider's Web shows NEXT LEVEL, and it starts Platformer
 //   demo      - with Platformer picked, the menu demo solves it and plays it (Sprocket shows in THE FOUNDRY) to the finish
+//   leak      - 30 restarts (the R key) of every level, a race and Endless leave the count of geometries on the GPU flat (#395)
 //
 // The kid pilot: for each jump, flip or teleport in the solver's run, the press lands around the middle of its timing window
 // with a normal error (sd 30 ms, then 50 ms as a stress run). A robot jump that works at full height is held to the cap and
@@ -339,11 +340,43 @@ async function runDemo(C) {
     const s = N.state().players[0]; return { done: s.done, dead: s.dead, x: s.x, end: lv.end, modes: [...modes], robot }; })()`);
   check(`the demo plays Platformer to the finish (x ${r.x} of ${r.end}; modes ${r.modes.join(', ')}; Sprocket shown ${r.robot})`, r.done && !r.dead && r.modes.includes('robot') && r.robot, r);
 }
+// leak: play, restart with R, 30 times over; the geometries three.js holds must not pile up. Each run is played by the menu
+// demo's path and drawn at the start, past every portal and near the end, so every mode's shape reaches the GPU. (Endless has
+// no path: its player is drawn in each mode where it starts.) A level's first restart brings in the saved ghost, a second
+// player shape with its own spider legs: the slack of 2. The scenery and the level's pickups are shared by every run but only
+// reach the GPU when the camera first sees them, so they are all drawn once before the counting starts. A small window, since only the counts matter.
+const RESTARTS = 30, SLACK = 2;
+async function runLeak(C) {
+  await C.open();
+  await C.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 180, deviceScaleFactor: 1, mobile: false });
+  const jobs = await C.ev(`(() => { const N = window.__nd; N.manual(true); return [...N.LEVELS.map((l, i) => ({ kind: 'level', level: i, name: l.name })), { kind: 'race', level: N.LEVELS.length - 1, name: 'a Platformer race' }, { kind: 'endless', name: 'Endless' }]; })()`);
+  for (const j of jobs) {
+    const r = await C.ev(`(async () => { const N = window.__nd, G = N.Game, j = ${JSON.stringify(j)}, geos = [], modes = new Set(); let path = null, bad = null, ghost = false;
+      if (j.kind !== 'endless') { N.autoplay(j.level); path = G.run.autoPath; }
+      N.start(j.kind, { level: j.level, seed: 1 }); N.render();   // (a player's unused shapes hide on its first draw)
+      const mine = new Set(), all = [], g0 = N.renderer.info.memory.geometries; G.players[0].vis.g.parent.traverse(o => { if (G.players.some(p => p.vis.g === o) || mine.has(o.parent)) mine.add(o); else if (o.parent) all.push([o, o.visible]); });
+      for (const [o] of all) { o.visible = true; o.frustumCulled = false; } N.renderer.render(G.players[0].vis.g.parent, G.views[0].cam); for (const [o, v] of all) o.visible = v;
+      const scenery = N.renderer.info.memory.geometries - g0;
+      for (let i = 0; i <= ${RESTARTS}; i++) {
+        if (i) { G.run.autoPath = null; /* as a played run: it saves its ghost */ const was = G.run; dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyR' })); dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyR' })); if (G.run === was || G.run.kind !== j.kind) { bad = 'R did not restart run ' + i; break; } }
+        const run = G.run, lv = run.lv; run.autoPath = path; const draw = () => { N.render(); modes.add(G.players[0].sim.mode); if (run.ghostVis && run.ghostVis.g.visible) ghost = true; };
+        draw();
+        if (j.kind === 'endless') for (let m = 0; m < 5; m++) { G.players[0].sim.mode = m; draw(); }
+        else for (const x of [...lv.portals.map(p => p.x + 2), lv.end - 8]) { N.goto(x); if (G.players.some(q => q.sim.dead)) bad = 'died in run ' + i; draw(); }
+        geos.push(N.renderer.info.memory.geometries);
+        await new Promise(r => setTimeout(r, 0));
+      }
+      return { geos, scenery, modes: [...modes].sort(), bad, ghost, programs: N.renderer.info.programs.length }; })()`);
+    const first = r.geos[0], last = r.geos[r.geos.length - 1];
+    check(`${j.name}: ${RESTARTS} restarts take the geometries from ${first} to ${last} (highest ${Math.max(...r.geos)}; ${r.scenery} of scenery first; modes drawn ${r.modes.join(',')}; ghost ${r.ghost}; ${r.programs} programs)`,
+      !r.bad && r.geos.length === RESTARTS + 1 && r.ghost === (j.kind === 'level') && Math.max(...r.geos) - first <= SLACK, r);
+  }
+}
 
 async function browserPart() {
   await serve();
   const bin = findChrome();
-  for (const [name, fn] of [['next', runNext], ['demo', runDemo]]) {
+  for (const [name, fn] of [['next', runNext], ['demo', runDemo], ['leak', runLeak]]) {
     log(`browser: ${name}`);
     const S = launch(bin); const t0 = Date.now(); let timer;
     try {
