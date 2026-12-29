@@ -261,6 +261,13 @@ function sectionLevel(g, e, sec) {
   }
   return { lv: lv.finish(sec.to + 8 - a), from: sec.from - a, to: sec.to - a };
 }
+// Two robot patterns back to back at full difficulty (d = 1), picked by their draw in robotChunk, as a level of their own.
+const PATTERNS = { hops: 0.1, tower: 0.3, wide: 0.5, stairs: 0.7, pit: 0.8, beam: 0.95 };
+function pairLevel(g, A, B) {
+  const e = new g.Endless(1); let b = 9; e.robotN = 5; e.portal(6, 'robot');
+  for (const k of [A, B]) { let first = true; e.r = () => first ? (first = false, PATTERNS[k]) : 0.99; b += e.robotChunk(b, 1); }   // (0.99: no coins)
+  e.portal(b + 1, 'cube'); e.run(b + 4, 's.'); e.finish(b + 10); e.endless = false; return e;
+}
 let portalPath = null;   // for the browser: a run through two cycles of portals
 function endlessPart() {
   log('endless: robot sections');
@@ -293,6 +300,11 @@ function endlessPart() {
       if (mn !== null) smallest.push(mn);
       check(`seed ${seed}, the robot section at beat ${q.from}: ${rw.length} presses, smallest window ${mn} ms (beat ${at && +(at.beat - from + q.from).toFixed(2)}), at least ${E_MIN_MS}`, w.ok && mn !== null && mn >= E_MIN_MS, { ok: w.ok, far: w.far, rw });
     }
+  }
+  // the pit ends on the tallest tower, and a jump off its top lands late: whatever comes next must leave room for it
+  if (typeof g.Endless.prototype.robotChunk === 'function') for (const k of Object.keys(PATTERNS)) {
+    const w = g.solve(pairLevel(g, 'pit', k), { windows: true }), ms = (w.windows || []).filter(x => x.mode === 'robot').map(x => x.ms), mn = ms.length ? Math.min(...ms) : null;
+    check(`the pit, then ${k}, at full difficulty: smallest window ${mn} ms, at least ${E_MIN_MS}`, w.ok && mn !== null && mn >= E_MIN_MS, w.windows);
   }
   log(`    smallest robot window ${Math.min(...smallest)} ms; smallest cube window just before or after a robot section ${Math.min(...cubes)} ms`);
   const e = noOrbs(g, E_PORTAL_SEED, 700), secs = robotSections(g, e, 700);
@@ -354,7 +366,7 @@ async function kill(S) {
 }
 process.on('exit', () => { killSync(shared); closeServer(); });
 for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(sig, () => { kill(shared).finally(() => { closeServer(); process.exit(code); }); });
-const HARD_TIMEOUT_MS = 60 * 60 * 1000;   // all three parts take 30-40 minutes on a busy machine
+const HARD_TIMEOUT_MS = 60 * 60 * 1000;   // node and endless take about 20 minutes each on a busy machine
 setTimeout(() => { console.error(`hard timeout: over ${HARD_TIMEOUT_MS / 60000} min; closing Chrome`); kill(shared).finally(() => { closeServer(); process.exit(2); }); }, HARD_TIMEOUT_MS).unref();
 
 async function connect(S) {
