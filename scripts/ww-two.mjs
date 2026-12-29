@@ -57,7 +57,7 @@
 // Every Chrome also checks there were no page errors.
 //
 // timing (#422): the 200 ms checks pass only on times really seen under 200 ms: 10 moves each way and a change each way. While they
-//   run (and through the rides after them) the pages do everything but the WebGL drawing itself (in software that stands a page still for 0.1 to 1 s a frame, and it
+//   run (and through the rides and the game of tag after them) the pages do everything but the WebGL drawing itself (in software that stands a page still for 0.1 to 1 s a frame, and it
 //   isn't two-player code). Each page notes when it stood still, less the time its own code was running. A time of 200 ms or more is
 //     - slow two-player code, if it's still 200 or more without the pauses of either page that the message or the drawing had to
 //       wait for: a FAIL at once, never retried;
@@ -530,7 +530,7 @@ async function runTogether(CA, CB) {
   const refuse = await CB.ev('window.__ww.mount()');
   ok(`a human can't ride a human (${refuse})`, refuse === false, refuse);
 
-  await drawing(CA, true); await drawing(CB, true);   // the rides above are read from the game's state; from here on it's all drawn again
+  await drawing(CA, true); await drawing(CB, true);   // the rides above are read from the game's state
 
   // ---- a race: the host starts it, the joiner wins
   await CA.ev('window.__ww.manual(false)'); await CB.ev('window.__ww.manual(false)');
@@ -549,18 +549,21 @@ async function runTogether(CA, CB) {
 
   // ---- tag: the joiner starts it (and is it), tags the host, the host is it when time runs out
   await sleep(500);
+  await drawing(CA, false); await drawing(CB, false);   // #422: read from the game's state too, and it runs against the clock
   await CB.ev('window.__ww.startGame("tag", 7)');
   const tA = await CA.until('window.__ww.game() && window.__ww.game().kind === "tag" ? window.__ww.game() : null'), tB = await CB.until('window.__ww.game() && window.__ww.game().kind === "tag" ? window.__ww.game() : null');
   ok(`TAG starts on both from the joiner's pause menu (asked of the host, the referee): the joiner is it (${tB?.meIt}), the host isn't (${tA?.meIt}); chips "${tA?.chip}" / "${tB?.chip}"`, tA && tB && tA.id === tB.id && tB.meIt === true && tA.meIt === false, { tA, tB });
   for (const C of [CA, CB]) await C.until('!window.__ww.game().frozen');
   s = await CA.ev('window.__ww.state()');
-  await CB.ev(`window.__ww.teleport(${s.x + 0.6}, ${s.z})`);
+  // the joiner's own page moves them away as soon as they aren't it: 2 s later a touch would pass it back, and a busy machine can take
+  // longer than that to get from one line of this script to the next
+  await CB.ev(`window.__ww.teleport(${s.x + 0.6}, ${s.z}); { const t = setInterval(() => { if (window.__ww.game().meIt) return; clearInterval(t); window.__ww.teleport(${s.x + 25}, ${s.z + 10}); }, 10); } true`);
   const passed = await CA.until('window.__ww.game().meIt === true ? window.__ww.game() : null', 2000), passedB = await CB.until('window.__ww.game().meIt === false ? window.__ww.game() : null', 2000);
   ok(`a touch passes "it": the host is it now (${passed?.meIt}; ${passed?.tags} tag), and the joiner's screen agrees (${passedB?.chip})`, passed && passedB && passed.tags === 1 && passedB.it === 0, { passed, passedB });
-  await CB.ev(`window.__ww.teleport(${s.x + 25}, ${s.z + 10})`);
   const tr = await CA.until('window.__ww.game().result', 8000), trB = await CB.until('window.__ww.game().result', 3000);
   const tA2 = await CA.ev('window.__ww.game()'), tB2 = await CB.ev('window.__ww.game()');
   ok(`time runs out with the host it: both screens show the joiner won ("${tB2.toast}" / "${tA2.toast}")`, tr && trB && tr.win === 1 && trB.me && !tr.me && /You win at tag/.test(tB2.toast || '') && /Your friend wins at tag/.test(tA2.toast || ''), { tA2, tB2 });
+  await drawing(CA, true); await drawing(CB, true);
   await CB.shot('two-tag-result');
   await CA.ev('window.__ww.manual(true)'); await CB.ev('window.__ww.manual(true)');
 
