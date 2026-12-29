@@ -4,12 +4,14 @@
 // this pins what happens if it does anyway, so a slice that changes it is seen. The page is served by this script (with
 // text/javascript and nosniff, as Pages serves .js) once with every file, then once for each file in scripts/rb-split.json
 // with only that file a 404:
-//   whole    - with every file: the game starts (window.__rb comes up), every split file is asked for once and answered,
-//              and there are no page errors.
-//   missing  - for each split .js file a 404: the game does not start (window.__rb never comes up, so nothing half-works and
-//              nothing is saved on a fresh device by a game missing part of its code), and the console names the missing
-//              file (the 404).
+//   whole    - with every file: the game starts, every split file is asked for once and answered, and there are no page
+//              errors.
+//   missing  - for each split .js file a 404: the game does not start (so nothing half-works and nothing is saved on a fresh
+//              device by a game missing part of its code), and the console names the missing file (the 404).
 //              For a split .css file a 404: the game still starts, unstyled, and the console names the file.
+// Started means window.__rb is up and the loading screen has gone: boot takes it away in its last lines, after every init.
+// __rb alone comes too early, before boot has run (#342's decision of 2026-12-28). With a file missing, the loading screen
+// must still be there when the wait ends, whether or not __rb came up.
 // The game shows no message of its own for a missing file (#368 chose to pin this rather than change the game).
 // One headless Chrome (muted, not detached, killed with its profile deleted on every way out); the server is closed on every
 // way out; a run over 60 s plus 25 s per file in scripts/rb-split.json is stopped.
@@ -36,6 +38,7 @@ for (let i = 0; i < args.length; i++) {
 const M = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 const page = path.resolve(target ?? path.join(repo, M.page || 'robot-battle.html'));
 const pageDir = path.dirname(page), pageName = path.basename(page);
+const STARTED = `!!window.__rb && !document.getElementById('loading')`;
 const BOOT_MS = 20000;   // (how long after the page has loaded the game gets to start: it starts in well under a second)
 
 // ---- the server: the page's folder (else the repo) under /agent-ux/, as Pages serves it; `gone` answers 404
@@ -128,10 +131,11 @@ async function connect(S) {
     let loaded = false, up = false;
     for (let i = 0; i < 300 && !loaded; i++) { await sleep(100); loaded = await ev(`document.readyState === 'complete' && location.pathname.endsWith(${JSON.stringify('/' + pageName)})`) === true; }
     const t0 = Date.now();
-    while (loaded && !up && Date.now() - t0 < BOOT_MS) { up = await ev('!!window.__rb') === true; if (!up) await sleep(200); }
+    while (loaded && !up && Date.now() - t0 < BOOT_MS) { up = await ev(STARTED) === true; if (!up) await sleep(200); }
     if (up) await sleep(500);   // (anything the first frames log)
+    const loading = await ev(`!!document.getElementById('loading')`);
     const keys = (await ev(`Object.keys(localStorage).filter((k) => k.startsWith('robotbattle.')).sort()`)) ?? null;
-    return { loaded, up, keys, errs: [...errs], asked: [...asked] };
+    return { loaded, up, loading, keys, errs: [...errs], asked: [...asked] };
   };
 }
 
@@ -146,7 +150,7 @@ try {
   try {
     const run = await connect(S);
     const w = await run(null);
-    ok('whole: the game starts (window.__rb comes up)', w.loaded && w.up, { loaded: w.loaded, up: w.up, errs: w.errs.slice(0, 5) });
+    ok('whole: the game starts (window.__rb comes up and the loading screen goes)', w.loaded && w.up, { loaded: w.loaded, up: w.up, loading: w.loading, errs: w.errs.slice(0, 5) });
     const counts = M.files.map((f) => [f.path, w.asked.filter((a) => a === f.path).length]).filter(([, n]) => n !== 1);
     ok(`whole: each of the ${M.files.length} split files is asked for once`, counts.length === 0, counts);
     ok('whole: no page errors', w.errs.length === 0, w.errs.slice(0, 5));
@@ -155,7 +159,7 @@ try {
       const named = r.errs.some((e) => e.includes(f.path) && /404|not found/i.test(e));
       ok(`missing ${f.path}: it was asked for and answered 404, and the console names it`, r.asked.includes(f.path) && named, { asked: r.asked.includes(f.path), errs: r.errs.slice(0, 5) });
       if (js) {
-        ok(`missing ${f.path}: the game does not start (window.__rb never comes up, within ${BOOT_MS / 1000} s of the page loading)`, r.loaded && !r.up, { loaded: r.loaded, up: r.up, errs: r.errs.slice(0, 5) });
+        ok(`missing ${f.path}: the game does not start (the loading screen is still up ${BOOT_MS / 1000} s after the page loaded)`, r.loaded && !r.up && r.loading === true, { loaded: r.loaded, up: r.up, loading: r.loading, errs: r.errs.slice(0, 5) });
         ok(`missing ${f.path}: nothing is saved (no robotbattle.* key on a fresh device)`, Array.isArray(r.keys) && r.keys.length === 0, r.keys);
       }
       else ok(`missing ${f.path}: the game still starts, unstyled`, r.loaded && r.up, { loaded: r.loaded, up: r.up, errs: r.errs.slice(0, 5) });
