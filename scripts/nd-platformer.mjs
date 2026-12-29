@@ -10,8 +10,9 @@
 //               the menu demo's narrower search (the page's demoCap: 80 states a step, 160 with the robot) solves it too
 //   kid       - a kid pilot survives each 8-beat section of Platformer at least 90% of the time (model below)
 //   same      - against the base (default origin/main): the first four levels have the same objects, the same solver path and
-//               the same timing windows, and Endless builds the same course for a few seeds. (A level with a ship is solved
-//               with this page's solver on both sides, as #396 fixed the solver's ship; the others use the base's own solver.)
+//               the same timing windows, and Endless builds the same course for a few seeds. A level with a ship is compared
+//               another way, as #396 changed what the solver finds there: this page's run is replayed on the base's physics
+//               and on this page's, and every state must match. (That covers the states the run passes through.)
 // Browser part (the page served over http on 127.0.0.1; one headless Chrome per run: muted, never detached, killed with its
 // profile deleted on every way out and killed if a run takes over 5 minutes):
 //   next      - finishing Spider's Web shows NEXT LEVEL, and it starts Platformer
@@ -215,7 +216,14 @@ async function nodePart() {
     for (let i = 0; i < g0.LEVELS.length; i++) {
       const a = g0.LEVELS[i], b = g.LEVELS[i];
       check(`${a.name}: the same level as ${base}`, strip(a) === strip(b), a.id + ' vs ' + b.id);
-      const r0 = (a.portals.some(p => g0.MODES[p.m] === 'ship') ? g : g0).solve(a, { windows: true }), r1 = sol[b.id];
+      const r1 = sol[b.id];
+      if (a.portals.some(p => g0.MODES[p.m] === 'ship')) {
+        const s0 = replay(g0, a, r1.path), s1 = replay(g, b, r1.path), at = s0.findIndex((s, k) => JSON.stringify(s) !== JSON.stringify(s1[k]));
+        check(`${a.name}: this page's run replays the same, state by state, on ${base}'s physics (${r1.path.length} decisions)`, r1.ok && at < 0,
+          { solved: r1.ok, firstDifference: at < 0 ? null : { decision: at, beat: +(s1[at].x / g.TPB).toFixed(2), base: s0[at], now: s1[at] } });
+        continue;
+      }
+      const r0 = g0.solve(a, { windows: true });
       check(`${a.name}: the same solver path and timing windows as ${base}`, JSON.stringify(r0.path) === JSON.stringify(r1.path) && JSON.stringify(r0.windows) === JSON.stringify(r1.windows), { base: r0.windows?.length, now: r1.windows?.length });
     }
     for (const seed of [1, 42, 393, 123456789]) {
