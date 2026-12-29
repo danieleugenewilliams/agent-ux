@@ -11,6 +11,7 @@ Single-file browser games and scenes. Each one is a self-contained HTML page: op
 | `neon-dash.html` | **Neon Dash**, a 2.5D rhythm runner built from the boys' own runner game. 1 player, or a 2-player split-screen race. |
 | `robot-battle.html` | **Robot Battle**, a mech fight-and-fix game. Beat glitched robots and bosses, fix them into your squad with multiplication and division facts and wiring puzzles, and build your mech in the garage and body shop. Each player has their own profile, and a parent view shows their progress. |
 | `wild-world.html` | **Wild World**, an endless 3D world full of animals. Meet an animal, then spell its name to change into it and use its power. 29 animals across 8 places (farm, forest, savanna, water, snowy peaks, jungle, desert and cave), and two players can explore together on two iPads over the home Wi-Fi (`node scripts/ww-relay.mjs`). |
+| `cube-cooperation.html` | **Cube Cooperation**, a puzzle game for two players together on one screen. You're both inside a big 3D cube, and you can only get out by helping each other. 5 levels, no timer. |
 
 ## Running
 
@@ -152,3 +153,26 @@ The same game server does Robot Battle's endless world. Open `http://<mac-name>.
 **Bookmark `http://<mac-name>.local:8160/wild-world.html` on each iPad as the home copy.** The game server's copy keeps its own saves, separate from the Pages copy, and the `.local` name stays the same even when the Mac's IP address changes, so the saves stay put. For a rare move between copies, open the parent view (hold the lock on the title screen), tap the save arrow, then load that file on the other copy.
 
 For tests, `window.__ww` exposes the game, and `node scripts/ww-world.mjs`, `node scripts/ww-spelling.mjs` and `node scripts/ww-two.mjs` check it.
+
+## Cube Cooperation (cube-cooperation.html)
+
+Two players, one screen, five cubes to get out of. Neither player can get out alone: a cube is done when both of you stand on the yellow way out.
+
+- **Buttons** open the door with the same colour and shape, but only while someone (or a block) is on them.
+- **Blocks** can be pushed by walking into them, and pulled by grabbing them.
+- **Lasers** send you back to the last safe square. Some blink off, and a block stops any of them.
+- **Keys** open the lock of the same colour, for both players.
+
+There's no timer and nothing to lose. No position in any level is a dead end, and **Restart level** is in the pause menu. Finishing a level opens the next one, and progress is saved in your browser.
+
+**Controls**
+
+| | Move | Grab a block |
+| --- | --- | --- |
+| Player 1 | WASD | hold Space or E |
+| Player 2 | Arrows | hold Enter, `/` or right Shift |
+| Touch, each player | your own stick | tap GRAB to hold on, tap again to let go (it only shows beside a block) |
+
+Esc pauses. On a phone or tablet Player 1 has the left side and Player 2 the right.
+
+For tests, `window.__cc` exposes the game. `node scripts/cc-levels.mjs` plays every level to the end with real key presses and touches, and searches every position to check that neither player can get out while the other stands still. It takes about 10 minutes.
