@@ -1149,7 +1149,9 @@ async function runKeys(CA, CB) {
     await CA.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base }); await sleep(180); };
   const focusA = () => CA.ev('document.activeElement && (document.activeElement.id || "")');
   const tabTo = async (id) => { for (let i = 0; i < 14 && (await focusA()) !== id; i++) await key('Tab'); return (await focusA()) === id; };
-  const press = async (n, hold = 120) => { await CB.ev(`window.__pad.buttons[${n}].pressed = true`); await sleep(hold); await CB.ev(`window.__pad.buttons[${n}].pressed = false`); await sleep(220); };
+  // the game reads the pad once a frame, and a frame in software can take longer than a press: hold it, and then let go, until two frames have gone by
+  const twoFrames = () => CB.ev('Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), new Promise((r) => setTimeout(r, 3000))]).then(() => true)');
+  const press = async (n, hold = 120) => { await CB.ev(`window.__pad.buttons[${n}].pressed = true`); await sleep(hold); await twoFrames(); await CB.ev(`window.__pad.buttons[${n}].pressed = false`); await sleep(220); await twoFrames(); };
   const PA = 0, PX = 2, START = 9, DOWN = 13, RIGHT = 15;
   const focusB = () => CB.ev('(() => { const e = document.activeElement; return e ? (e.id || (e.dataset.c != null ? "key" + e.dataset.c : "")) : ""; })()');
   const padTo = async (id, dir = DOWN) => { for (let i = 0; i < 16 && (await focusB()) !== id; i++) await press(dir, 80); return (await focusB()) === id; };
