@@ -101,7 +101,8 @@
   #parentB circle { fill: none; stroke: var(--sun); stroke-width: 6; stroke-dasharray: 220; stroke-dashoffset: 220; stroke-linecap: round; }
   #parentB.holding circle { stroke-dashoffset: 0; transition: stroke-dashoffset 2s linear; }
   @media (max-height: 430px) { #title { gap: 8px; } #title h1 br { display: none; } #title h1 { font-size: 40px; } #title p { font-size: 15px; } .ptile .face { width: 50px; height: 50px; } }
-  @media (max-height: 430px) { #pause .menu { display: grid; grid-template-columns: 1fr 1fr; min-width: 0; width: min(560px, calc(100vw - 24px)); } #pause h2, #pause .keys { grid-column: 1 / -1; } }
+  #pGfxBtn { font-size: 18px; padding: 6px 10px; white-space: nowrap; }
+  @media (max-height: 430px), (max-height: 600px) and (min-width: 480px) { #pause .menu { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); min-width: 0; width: min(560px, calc(100vw - 24px)); } #pause h2, #pause .keys { grid-column: 1 / -1; } }
 
   .sp-panel, .mk-panel, .pv-panel { position: relative; width: min(760px, calc(100vw - 16px)); max-height: calc(100% - 12px); background: #fffdf5; color: var(--ink); border-radius: 22px; padding: 10px;
     display: flex; flex-direction: column; gap: 8px; box-shadow: 0 6px 0 rgba(0,0,0,.25); }
@@ -217,6 +218,7 @@
   <button class="big" id="pBookBtn"></button>
   <button class="big" id="pHumanBtn"></button>
   <button class="big" id="pSoundBtn"></button>
+  <button class="big" id="pGfxBtn"></button>
   <button class="big" id="pWhoBtn"></button>
   <button class="big" id="pTwoBtn"></button>
   <button class="big" id="pRaceBtn"></button>
@@ -795,7 +797,7 @@ const biomeAt = (x, z) => (caveInside(x, z) ? 'cave' : BIOMES[biomeRaw(x, z).b])
 // ===========================================================================
 const canvas = $('c');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));   // (Medium's; Quality sets it for each level)
 renderer.setSize(innerWidth, innerHeight, false);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 const scene = new THREE.Scene();
@@ -805,7 +807,122 @@ scene.fog = new THREE.Fog(SKY_DAY.clone(), FOG.near, FOG.far);
 const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, FOG.far + 30);
 const hemi = new THREE.HemisphereLight(0xffffff, 0x6a8f4a, 1.1); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff2d6, 1.5); sun.position.set(40, 80, 25); scene.add(sun);
-addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
+addEventListener('resize', () => { Quality.apply(); renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
+
+// ---------- #400: the colour grade: each place's own sky, sun, fill (light from above) and bounce (from the ground), by day and by
+// night. It costs no extra pass: it only sets the colours of the two lights, the sky and the fog, once a frame. A light's colour
+// is [colour, strength], over the intensities updateView() sets. The sky and the fog aren't tone mapped, so these are the colours seen.
+const gradeRow = (sky, sun, fill, bounce) => { const o = []; for (const [hex, k] of [[sky, 1], sun, fill, bounce]) { const c = new THREE.Color(hex); o.push(c.r * k, c.g * k, c.b * k); } return o; };
+const GRADE = {
+  //                   sky       sun               fill              bounce
+  open:    { day: gradeRow(0x8fd6ff, [0xffeccb, 1.4], [0xe9f2ff, 1.12], [0x8a9a66, 1.3]), night: gradeRow(0x25396f, [0xd4e0ff, 2.6], [0xb8caf6, 1.5], [0x7c8ca4, 1.5]) },   // the borders between places
+  farm:    { day: gradeRow(0x86d2ff, [0xffecc4, 1.45], [0xe8f2ff, 1.12], [0x96a060, 1.3]), night: gradeRow(0x263a72, [0xd6e0ff, 2.6], [0xbacaf4, 1.5], [0x7e8ca0, 1.5]) },
+  forest:  { day: gradeRow(0xa0dcee, [0xffedc0, 1.55], [0xe2f2f0, 1.15], [0x7c9c6c, 1.35]), night: gradeRow(0x223f7c, [0xd0e4ff, 2.8], [0xb2d0f2, 1.6], [0x74949c, 1.55]) },
+  savanna: { day: gradeRow(0xf8e2b0, [0xffe4b0, 1.4], [0xfcf2e4, 1.12], [0xa88e64, 1.35]), night: gradeRow(0x353a72, [0xdcdeff, 2.6], [0xc2c6f4, 1.5], [0x8a869e, 1.5]) },
+  water:   { day: gradeRow(0x7cd0fa, [0xfff0d0, 1.45], [0xe0f4ff, 1.15], [0x7aa0a4, 1.3]), night: gradeRow(0x1f4280, [0xd2e4ff, 2.6], [0xb4d0f8, 1.55], [0x7496b0, 1.5]) },
+  snow:    { day: gradeRow(0xa6d6f6, [0xfff0dc, 1.35], [0xe2eeff, 1.14], [0x8c8c74, 0.95]), night: gradeRow(0x2a4482, [0xd4e2ff, 2.1], [0xb8ccf8, 1.4], [0x8698bc, 1.4]) },
+  jungle:  { day: gradeRow(0xaae6d2, [0xfff0ba, 1.6], [0xe2f4e4, 1.2], [0x7ca068, 1.4]), night: gradeRow(0x1f4684, [0xd0ecf4, 2.9], [0xb0d6e2, 1.65], [0x72989a, 1.6]) },
+  desert:  { day: gradeRow(0xffdfba, [0xffe8c2, 1.35], [0xfdf2ea, 1.12], [0xb09070, 1.35]), night: gradeRow(0x3b3a76, [0xe0e0ff, 2.5], [0xc6c6f6, 1.45], [0x908aa4, 1.5]) },
+  cave:    { day: gradeRow(0x1c1a2c, [0xffe2c0, 2.4], [0xccd8f6, 2.6], [0xa49cb4, 2.4]), night: gradeRow(0x171629, [0xe0e0f4, 4.4], [0xccd2f0, 4.4], [0xa49cb0, 3.8]) },
+  sea:     { day: gradeRow(0x1f88bc, [0xe8faff, 1.45], [0xccecfa, 1.2], [0x6aa2b8, 1.5]), night: gradeRow(0x1c74a8, [0xdcf0ff, 1.7], [0xc4e2f8, 1.1], [0x6494ac, 1.0]) },
+};
+const DUSK = gradeRow(0xff9c78, [0xff9a5c, 1.6], [0xd8a8d8, 1.2], [0x94686c, 1.2]), DUSK_MAX = 0.55;   // passes by as day turns to night (and back)
+const _gr = new Float32Array(12);
+// the grade where the player is: open country at a place's border, the place's own colours further in (smooth, so nothing jumps on
+// a walk across), day to night through a little dusk, then the cave's by how dark it is in there
+function gradeNow() {
+  const under = camera.position.y < SEA, { b, e } = biomeRaw(P.x, P.z), k = smooth(e), A = under ? GRADE.sea : GRADE.open, B = under ? GRADE.sea : GRADE[BIOMES[b]], C = GRADE.cave, dusk = under ? 0 : DUSK_MAX * 4 * day * (1 - day);
+  for (let i = 0; i < 12; i++) {
+    const place = lerp(lerp(lerp(A.night[i], B.night[i], k), lerp(A.day[i], B.day[i], k), day), DUSK[i], dusk);
+    _gr[i] = under ? place : lerp(place, lerp(C.night[i], C.day[i], day), P.dark);
+  }
+  scene.background.setRGB(_gr[0], _gr[1], _gr[2]); sun.color.setRGB(_gr[3], _gr[4], _gr[5]); hemi.color.setRGB(_gr[6], _gr[7], _gr[8]); hemi.groundColor.setRGB(_gr[9], _gr[10], _gr[11]);
+}
+
+// ---------- #400: tone mapping, in every material's own shader (three.js puts it there), so no extra pass. Below the knee a colour is
+// left as it is, so the night and the dark animals keep all they had; above it, sunlit colours roll off smoothly instead of clipping,
+// the very brightest leaning a little to white, as on film. (three's own Neutral and ACES darken the shadows: too much at night.)
+THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace('vec3 CustomToneMapping( vec3 color ) { return color; }', `
+vec3 CustomToneMapping( vec3 color ) {
+	color *= toneMappingExposure;
+	float peak = max( color.r, max( color.g, color.b ) );
+	if ( peak < 0.6 ) return color;
+	float to = 1.0 - 0.16 / ( peak - 0.2 );
+	return mix( color * ( to / peak ), vec3( to ), 0.12 * ( peak - 0.6 ) );
+}`);
+
+// ---------- #400: the quality levels. One table says what each level turns on; a new effect is a new row: a value for each level and
+// how to set it (called only when its value changes; it may be called mid-play, so it must not make the shaders compile again).
+// scripts/ww-quality.mjs pins the table and what is really on at each level. The level is this device's own: it is never sent to a friend.
+const LEVELS = ['low', 'medium', 'high'];
+const EFFECTS = [
+  // tone mapping: in every material's own shader, no extra pass. The same at every level, as a change would compile the shaders again
+  { id: 'toneMapping', low: 'film', medium: 'film', high: 'film', set(v) { renderer.toneMapping = v === 'film' ? THREE.CustomToneMapping : THREE.NoToneMapping; } },
+  { id: 'grade', low: true, medium: true, high: true, set(v) { Quality.graded = v; if (!v) { sun.color.set(0xfff2d6); hemi.color.set(0xffffff); hemi.groundColor.set(0x6a8f4a); } } },
+  // sharpness: the 3D picture's pixels for each screen pixel: the screen's own up to cap, times scale (the buttons and words stay sharp).
+  // Medium is what every device had before the levels; Low has 28% fewer pixels than that on any screen
+  { id: 'sharpness', low: { cap: 1.5, scale: 0.85 }, medium: { cap: 1.5, scale: 1 }, high: { cap: 2, scale: 1 }, always: true,
+    set(v) { const r = Math.min(devicePixelRatio, v.cap) * v.scale; if (renderer.getPixelRatio() !== r) renderer.setPixelRatio(r); } },
+];
+const PICKS = ['auto', 'high', 'medium', 'low'];   // the pause menu's button goes round these
+// Auto measures the gaps between frames in 3 s windows. Two windows in a row with a median over 22 ms (under about 45 frames a second):
+// down a level, at once. Two in a row with a median up to 17.6 ms and nine in ten up to 21 ms: up a level, but only on the title or in
+// a menu, never in play. A level that was too slow isn't tried again for a day. The first 3 s after loading, the second after any
+// change (level, screen, coming back to the tab) and any gap over 1 s don't count.
+const AUTO = { window: 3000, least: 8, need: 2, slow: 22, fast: 17.6, fast90: 21, load: 3000, wait: 1000, stall: 1000, retry: 24 * 3600 * 1000 };
+const Quality = {
+  pick: 'auto', level: 'medium', graded: false, on: {}, tooSlow: null, tooSlowAt: 0, auto: 'medium',   // auto: Auto's own level; tooSlow: the lowest level Auto found too slow
+  gaps: [], sum: 0, last: 0, from: null, slowN: 0, fastN: 0, seen: '', changes: 0,
+  load() {   // its own key; anything odd in it (or no storage at all) is just Auto from Medium
+    const s = store.get('graphics', null), ok = s && typeof s === 'object';
+    if (ok && PICKS.includes(s.pick)) this.pick = s.pick;
+    if (ok && LEVELS.includes(s.auto)) this.level = s.auto;
+    const age = ok && Number.isFinite(s.tooSlowAt) ? Date.now() - s.tooSlowAt : -1;
+    if (ok && ['medium', 'high'].includes(s.tooSlow) && age >= 0 && age < AUTO.retry) { this.tooSlow = s.tooSlow; this.tooSlowAt = s.tooSlowAt; }
+    if (this.tooSlow && LEVELS.indexOf(this.level) >= LEVELS.indexOf(this.tooSlow)) this.level = LEVELS[LEVELS.indexOf(this.tooSlow) - 1];
+    this.auto = this.level; if (this.pick !== 'auto') this.level = this.pick;
+    this.apply();
+  },
+  save() { store.set('graphics', { pick: this.pick, auto: this.auto, tooSlow: this.tooSlow, tooSlowAt: this.tooSlowAt }); },
+  apply() { for (const f of EFFECTS) { const v = f[this.level]; if (f.always || this.on[f.id] !== v) { this.on[f.id] = v; f.set(v); } } },
+  go(level) { if (level !== this.level) { this.level = level; this.changes++; this.apply(); } this.slowN = this.fastN = 0; this.restart(AUTO.wait); },
+  choose(pick) { if (!PICKS.includes(pick)) return; this.pick = pick; this.go(pick === 'auto' ? this.auto : pick); this.save(); },
+  step(by) { this.auto = LEVELS[LEVELS.indexOf(this.level) + by]; this.go(this.auto); this.save(); },
+  restart(wait) { this.gaps.length = 0; this.sum = 0; this.from = this.last + wait; },
+  frame(now) {   // once a frame
+    const gap = now - this.last, first = !this.last; this.last = now;
+    if (first) { this.restart(AUTO.load); return; }
+    if (this.pick !== 'auto') return;
+    const seen = screen + '|' + overlay; if (seen !== this.seen) { this.seen = seen; this.restart(Math.max(AUTO.wait, this.from - now)); return; }
+    if (gap > AUTO.stall) { this.restart(AUTO.wait); return; }
+    const calm = screen !== 'play' || !!overlay, i = LEVELS.indexOf(this.level), up = LEVELS[i + 1];
+    if (calm && this.fastN >= AUTO.need && up && !(this.tooSlow && LEVELS.indexOf(this.tooSlow) <= i + 1)) { this.step(1); return; }
+    if (now < this.from) return;
+    this.gaps.push(gap); this.sum += gap;
+    if (this.sum < AUTO.window || this.gaps.length < AUTO.least) return;
+    const s = this.gaps.sort((a, b) => a - b), med = s[s.length >> 1], p90 = s[Math.floor(s.length * 0.9)];
+    this.slowN = med > AUTO.slow ? this.slowN + 1 : 0; this.fastN = med <= AUTO.fast && p90 <= AUTO.fast90 ? this.fastN + 1 : 0;
+    this.restart(0);
+    if (this.slowN >= AUTO.need && i > 0) { this.tooSlow = this.level; this.tooSlowAt = Date.now(); this.step(-1); }
+  },
+};
+document.addEventListener('visibilitychange', () => { Quality.restart(AUTO.wait); Quality.slowN = Quality.fastN = 0; Perf.last = 0; });
+
+// ---------- #400: the frame-time readout, as Robot Battle's: off unless ?perf is in the address. It never takes a touch.
+const Perf = {
+  on: /[?&]perf(=|&|$)/.test(location.search), gaps: [], sum: 0, last: 0, drawn: 0, box: null,
+  frame(now) {   // the last 10 s of gaps between frames
+    if (this.last) { this.gaps.push(now - this.last); this.sum += now - this.last; while (this.sum > 10000 && this.gaps.length > 1) this.sum -= this.gaps.shift(); }
+    this.last = now; if (this.on && now - this.drawn > 500) { this.drawn = now; this.draw(); }
+  },
+  read() { const s = [...this.gaps].sort((a, b) => a - b), n = s.length, at = (p) => (n ? +s[Math.min(n - 1, Math.floor(p * n))].toFixed(1) : 0); return { frames: n, fps: n ? +(n / this.sum * 1000).toFixed(1) : 0, median: at(0.5), p95: at(0.95), worst: at(1), over20: s.filter((g) => g > 20).length, over50: s.filter((g) => g > 50).length, level: Quality.level, pick: Quality.pick }; },
+  draw() {
+    if (!this.box) { const b = this.box = document.createElement('div'); b.id = 'perfBox'; b.setAttribute('aria-hidden', 'true');
+      b.style.cssText = 'position:fixed;left:6px;top:64px;z-index:2000;pointer-events:none;font:600 12px/1.35 ui-monospace,Menlo,monospace;color:#e8ffe8;background:rgba(0,0,0,.72);padding:4px 8px;border-radius:6px;white-space:pre'; document.body.appendChild(b); }
+    const r = this.read();
+    this.box.textContent = `perf ${r.fps} fps  median ${r.median}  p95 ${r.p95}  worst ${r.worst} ms\nover 20 ms: ${r.over20}  over 50 ms: ${r.over50}  (${r.frames} frames)\n${r.level}${r.pick === 'auto' ? ' (auto)' : ''}  ${renderer.domElement.width}x${renderer.domElement.height}`;
+  },
+};
 
 // one material for the terrain, the props and every animal: flat-shaded vertex colours (the low-poly look)
 const MAT = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
@@ -1511,7 +1628,7 @@ water.position.y = SEA; water.renderOrder = 2; scene.add(water);
 
 const PUFF_N = 48, puffPos = new Float32Array(PUFF_N * 3), puffVel = new Float32Array(PUFF_N * 3);
 const puffGeo = new THREE.BufferGeometry(); puffGeo.setAttribute('position', new THREE.BufferAttribute(puffPos, 3));
-const puffMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.3, transparent: true, opacity: 0, depthWrite: false });
+const puffMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.3, transparent: true, opacity: 0, depthWrite: false, toneMapped: false });
 const puff = new THREE.Points(puffGeo, puffMat); puff.frustumCulled = false; scene.add(puff);
 let puffLife = 0;
 function doPuff(x, y, z, color = 0xffffff, spread = 1) {
@@ -1523,7 +1640,7 @@ function doPuff(x, y, z, color = 0xffffff, spread = 1) {
   }
   puffGeo.attributes.position.needsUpdate = true;
 }
-const arrow = new THREE.Mesh(new Parts().cone(0.5, 0.9, 0xffd23f, 0, 0, 0.75, Math.PI / 2, 0, 0, 6).box(0.3, 0.16, 0.9, 0xffb000, 0, 0, 0).build(), MAT);
+const arrow = new THREE.Mesh(new Parts().cone(0.5, 0.9, 0xffa21f, 0, 0, 0.75, Math.PI / 2, 0, 0, 6).box(0.3, 0.16, 0.9, 0xff7a00, 0, 0, 0).build(), MAT);
 arrow.scale.setScalar(0); scene.add(arrow);
 const blob = new THREE.Mesh(new THREE.CircleGeometry(1, 12).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.22, depthWrite: false }));
 scene.add(blob);
@@ -2308,6 +2425,7 @@ const ICON = {
   family: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="7.5" cy="5.5" r="2.8"/><circle cx="16.5" cy="5.5" r="2.8"/><circle cx="12" cy="12.5" r="2.2"/><path d="M3 21v-7c0-2.2 2-4.5 4.5-4.5S12 11.8 12 14v7zM12 21v-7c0-2.2 2-4.5 4.5-4.5S21 11.8 21 14v7z"/></svg>',
   tiles: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="2" y="7" width="6" height="10" rx="1.5"/><rect x="9" y="5" width="6" height="10" rx="1.5"/><rect x="16" y="8" width="6" height="10" rx="1.5"/></svg>',
   ear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M7 10a5.5 5.5 0 0 1 11 0c0 3-2.5 4-3.5 6s-1 4-3.5 4-3-2-3-2"/><path d="M10 10a2.5 2.5 0 0 1 5 0c0 1.5-1.5 2-1.5 3"/></svg>',
+  picture: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 4h18a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm1.5 13.5h15l-4.8-6.5-3.4 4.4-2.3-2.7z" fill-rule="evenodd"/><circle cx="8" cy="8.5" r="1.7" fill="#fff"/></svg>',   // #400
   // W3 (#160)
   two: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="8" cy="7" r="3.2"/><circle cx="16.5" cy="8" r="2.8"/><path d="M1.5 20c0-4.4 2.9-7.5 6.5-7.5s6.5 3.1 6.5 7.5z"/><path d="M15.5 20c0-2.6-.8-4.8-2.2-6.3.9-.6 2-.9 3.2-.9 3.1 0 5.5 2.8 5.5 7.2z"/></svg>',
   host: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l9.5 8.5H19v10H5V11H2.5z"/><circle cx="12" cy="17.5" r="1.7" fill="#fff"/><path d="M8.6 14.3a4.8 4.8 0 0 1 6.8 0M6.7 12.2a7.5 7.5 0 0 1 10.6 0" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round"/></svg>',
@@ -2562,8 +2680,10 @@ function updateView() {
   water.position.set(Math.round(P.x), SEA, Math.round(P.z));
   // sky and fog: day/night, far-look, under water
   const fogD = P.far ? FOG_FAR : FOG;
-  if (camera.position.y < SEA) { scene.fog.color.copy(WATER_FOG); scene.background.copy(WATER_FOG); scene.fog.near = 0.5; scene.fog.far = 32; }
-  else { scene.background.copy(SKY_NIGHT).lerp(SKY_DAY, day).lerp(CAVE_DARK, P.dark); scene.fog.color.copy(scene.background); scene.fog.near = lerp(fogD.near, 2, P.dark); scene.fog.far = lerp(fogD.far, 30, P.dark); }
+  if (camera.position.y < SEA) { scene.background.copy(WATER_FOG); scene.fog.near = 0.5; scene.fog.far = 32; }
+  else { scene.background.copy(SKY_NIGHT).lerp(SKY_DAY, day).lerp(CAVE_DARK, P.dark); scene.fog.near = lerp(fogD.near, 2, P.dark); scene.fog.far = lerp(fogD.far, 30, P.dark); }
+  if (Quality.graded) gradeNow();   // #400: the place's own colours
+  scene.fog.color.copy(scene.background);   // always the sky's colour: it hides where the loaded world ends
   const cf = fogD.far + 30; if (camera.far !== cf) { camera.far = cf; camera.updateProjectionMatrix(); }
   // W4: a cave dims the day (or the night) it's in; outside again, the light is what it was
   hemi.intensity = (0.4 + 0.7 * day) * (1 - 0.75 * P.dark); sun.intensity = (0.25 + 1.25 * day) * (1 - 0.9 * P.dark);
@@ -2592,6 +2712,7 @@ function pauseLabels() {
   $('pBookBtn').innerHTML = ICON.book + '<span>ANIMAL BOOK</span>';
   $('pHumanBtn').innerHTML = ICON.person + '<span>BE HUMAN</span>'; $('pHumanBtn').style.display = P.form === 'human' ? 'none' : '';
   $('pSoundBtn').innerHTML = (Sfx.on ? ICON.soundOn : ICON.soundOff) + `<span>SOUND ${Sfx.on ? 'ON' : 'OFF'}</span>`;
+  $('pGfxBtn').innerHTML = ICON.picture + `<span>GRAPHICS: ${Quality.pick.toUpperCase()}</span>`;   // #400
   $('pWhoBtn').innerHTML = (ICON[who.icon] || ICON.person) + '<span>PLAYER</span>';
   // #160: 2 PLAYERS always; RACE and TAG only while together (and then PLAYER waits: leave first to switch who's playing)
   const tg = Net.state === 'together';
@@ -3125,7 +3246,7 @@ function placeAt(x, z, y) {
 // ---------- the race flag: a tall light you can see from far off, and an arrow over your head pointing at it
 const goal = new THREE.Group();
 {
-  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 46, 10, 1, true), new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, opacity: 0.5, depthWrite: false, fog: false, side: THREE.DoubleSide }));
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 46, 10, 1, true), new THREE.MeshBasicMaterial({ color: 0xff7a12, transparent: true, opacity: 0.75, depthWrite: false, fog: false, toneMapped: false, side: THREE.DoubleSide }));
   beam.position.y = 23;
   goal.add(beam, new THREE.Mesh(new Parts().cyl(0.09, 0.09, 4, 0xffffff, 0, 2, 0).box(1.6, 1.0, 0.06, 0xff5d8f, 0.82, 3.4, 0).build(), MAT));
   goal.visible = false; scene.add(goal);
@@ -3585,6 +3706,7 @@ $('pvFile').addEventListener('change', (e) => {
 // Start up
 // ===========================================================================
 Sfx.on = save0.sound !== false;
+Quality.load();   // #400
 renderThumbs();   // also uploads every model's geometry once, so nothing new appears on the GPU later
 $('playBtn').innerHTML = ICON.play + '<span>PLAY</span>';
 $('wheelX').innerHTML = ICON.close; $('bookX').innerHTML = ICON.close;
@@ -3593,6 +3715,7 @@ onTap($('resumeBtn'), closeOverlay);
 onTap($('pBookBtn'), () => { showOv('book'); books++; buildBook(); focusBook(); });
 onTap($('pHumanBtn'), () => { closeOverlay(); requestChange('human'); });
 onTap($('pSoundBtn'), () => { Sfx.on = !Sfx.on; save(); pauseLabels(); });
+onTap($('pGfxBtn'), () => { Quality.choose(PICKS[(PICKS.indexOf(Quality.pick) + 1) % PICKS.length]); pauseLabels(); });
 onTap($('wheelX'), closeOverlay);
 onTap($('bookX'), closeOverlay);
 onTap($('pWhoBtn'), openTitle);
@@ -3612,6 +3735,7 @@ let last = performance.now(), acc = 0, frames = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  if (!manual) Quality.frame(now); Perf.frame(now);   // #400
   readPad(dt);
   document.documentElement.classList.toggle('touchy', touch.state.touchMode);
   if (!manual && screen === 'play' && !overlay) {
@@ -3803,6 +3927,14 @@ window.__ww = {
       toast: $('toast').classList.contains('on') ? $('toastText').textContent : null };
   },
   startGame(kind, secs) { return Two.startGame(kind, secs); },
+  // ---- #400: the quality levels. status: what is picked and what the renderer and lights really have now (not what the table says)
+  quality: {
+    LEVELS, EFFECTS, PICKS, AUTO, GRADE, KEY: 'wildworld.graphics',
+    pick(p) { Quality.choose(p); return this.status(); },
+    status() { const c = (x) => x.toArray().map((v) => +v.toFixed(4)); return { pick: Quality.pick, level: Quality.level, auto: Quality.auto, tooSlow: Quality.tooSlow, changes: Quality.changes, toneMapping: renderer.toneMapping === THREE.CustomToneMapping ? 'film' : renderer.toneMapping === THREE.NoToneMapping ? 'none' : renderer.toneMapping, exposure: renderer.toneMappingExposure,
+      pixelRatio: renderer.getPixelRatio(), width: renderer.domElement.width, height: renderer.domElement.height, sky: c(scene.background), fog: c(scene.fog.color), sun: c(sun.color), fill: c(hemi.color), bounce: c(hemi.groundColor) }; },
+    frames() { return Perf.read(); },   // the real gaps between the last 10 s of frames
+  },
   backup() { return Backup.make(); }, restore(data) { return Backup.restore(data); },
 };
 </script>
