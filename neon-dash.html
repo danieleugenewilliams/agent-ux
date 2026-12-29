@@ -557,15 +557,15 @@ class Endless extends Level {
   constructor(seed) {
     super('endless', 'Endless', '∞', 'Survive as long as you can.');
     this.endless = true; this.rng = mulberry32(seed); this.cursor = 8; this.mode = 0; this.modeLeft = 28;
-    this.nextOrange = 20; this.nextGreen = 90; this.cycle = 0; this.flipSide = 'F'; this.gy = 4.5;
+    this.nextOrange = 20; this.nextGreen = 90; this.cycle = 0; this.flipSide = 'F'; this.gy = 4.5; this.robotN = 0;
   }
   r() { return this.rng(); }
   ensure(x) { while (this.cursor * TPB < x + 120) this.chunk(); }
   chunk() {
     const b = this.cursor, d = clamp(b / 1800, 0, 1);
     if (this.modeLeft <= 0) {        // switch worlds through a portal
-      const next = this.mode === 0 ? [1, 2, 3][this.cycle++ % 3] : 0;
-      this.portal(b + 1, MODES[next]); this.mode = next; this.cursor = b + 4; this.gy = 4.5;
+      const next = this.mode === 0 ? [1, 2, 3, 4][this.cycle++ % 4] : 0;
+      this.portal(b + 1, MODES[next]); this.mode = next; this.cursor = b + 4; this.gy = 4.5; this.robotN = 0;
       this.modeLeft = next === 0 ? 24 + Math.floor(this.r() * 12) : 24 + Math.floor(this.r() * 8);
       return;
     }
@@ -587,7 +587,8 @@ class Endless extends Level {
       this.gate(b, this.gy, lerp(5.2, 4.6, d));
       if (this.r() < 0.12) this.coin(b * TPB + 2, this.gy);
       len = d < 0.8 ? 3 : 2;
-    } else {
+    } else if (this.mode === 4) len = this.robotChunk(b, d);
+    else {
       this.flipSide = this.flipSide === 'F' ? 'C' : 'F';
       const tight = this.mode === 3 && d > 0.6 && this.r() < 0.4;
       this.flips(b, this.flipSide + (tight ? '' : '.'));
@@ -595,6 +596,21 @@ class Endless extends Level {
       if (this.r() < 0.08) this.coin(b * TPB + 2, CORRIDOR_H / 2);
     }
     this.cursor = b + len; this.modeLeft -= len;
+  }
+  // Sprocket's patterns, each jumped on the beat and back on the floor before the next one starts. A section opens with
+  // little hops, then a tall tower that needs a hold; the rest are drawn at random, closer together and wider later on.
+  robotChunk(b, d) {
+    const n = this.robotN++, late = d > 0.5, h = late ? 3 : 2.5, rest = d < 0.35 ? 1 : 0, pick = n === 0 ? 0 : n === 1 ? 0.3 : this.r();
+    if (pick < 0.2) { this.run(b, late ? 's.s.s.' : 's.s.'); return (late ? 6 : 4) + rest; }   // little hops: a tap will do
+    if (pick < 0.4) { this.plat(b + 0.25, b + 3, h); if (this.r() < 0.3) this.coin((b + 2) * TPB, h + 1.2); return 5 + rest; }   // a tall tower: hold!
+    if (pick < 0.6) { this.s(b + 0.25, late ? 4 : 3); return 3 + rest; }                      // a wide row of spikes: hold to float over
+    if (pick < 0.75) { for (let k = 0; k < 3; k++) this.plat(b + k * 2, b + k * 2 + 2, k + 1); return 8 + rest; }     // stairs
+    if (pick < 0.9 && d > 0.2) {                                                               // a tower, a spike pit, a taller tower
+      this.plat(b + 0.25, b + 3, h); this.s(b + 3.25, 2); this.plat(b + 3.5, b + 7, h + 1.5);
+      if (this.r() < 0.5) this.coin((b + 5) * TPB, h + 2.7);
+      return 9 + rest;
+    }
+    this.slab(b, b + 2, 4.4); this.s(b + 1.25, 2); return 4 + rest;                           // spikes under a beam: even a full hold fits
   }
 }
 
