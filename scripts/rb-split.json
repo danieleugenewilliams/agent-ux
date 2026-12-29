@@ -9,7 +9,7 @@
     { "path": "robot-battle/icons.js", "from": [[3150,3520]], "v": 1 },
     { "path": "robot-battle/saves.js", "from": [[3521,3557],[4468,4935]], "v": 1 },
     { "path": "robot-battle/math.js", "from": [[3558,4467]], "v": 1 },
-    { "path": "robot-battle/engine.js", "from": [[3142,3142],[4936,5129],[7953,8016]], "v": 2 },
+    { "path": "robot-battle/engine.js", "from": [[3142,3142],[4936,5265],[7953,8026]], "v": 3 },
     { "path": "robot-battle/meadow.js", "from": [[5266,5630]], "v": 1 },
     { "path": "robot-battle/mech.js", "from": [[5631,7952]], "v": 1 },
     { "path": "robot-battle/title.js", "from": [[8027,8571]], "v": 1 },
@@ -19,11 +19,15 @@
     { "path": "robot-battle/robots.js", "from": [[9428,9472],[9696,12336]], "v": 1 },
     { "path": "robot-battle/pickups.js", "from": [[13376,13523]], "v": 1 },
     { "path": "robot-battle/world.js", "from": [[13524,15277]], "v": 1 },
+    { "path": "robot-battle/play.js", "from": [[15440,15609]], "v": 1 },
     { "path": "robot-battle/panels.js", "from": [[15610,16209]], "v": 1 },
     { "path": "robot-battle/progress.js", "from": [[16210,16993]], "v": 1 },
     { "path": "robot-battle/garage.js", "from": [[16994,18456]], "v": 1 },
+    { "path": "robot-battle/loop.js", "from": [[18457,18544]], "v": 1 },
     { "path": "robot-battle/two-player.js", "from": [[18545,19411]], "v": 1 },
-    { "path": "robot-battle/game.js", "from": [[5130,5265],[8017,8026],[15440,15609],[18457,18544],[19412,20611]], "v": 6 }
+    { "path": "robot-battle/waves.js", "from": [[19412,19610]], "v": 1 },
+    { "path": "robot-battle/hooks.js", "from": [[19611,20574]], "v": 1 },
+    { "path": "robot-battle/boot.js", "from": [[20575,20611]], "v": 1 }
   ],
   "dropped": [[11,11],[1732,1732],[2040,2040],[2204,2204],[2206,2214],[20612,20612]],
   "added": [

@@ -195,6 +195,142 @@ const Sfx = {
 };
 
 // ===========================================================================
+// Input (Family Knockout's SCHEMES / readPad / pointer lock)
+// ===========================================================================
+const keys = new Set();
+const keysPressed = new Set();
+// up/down = throttle, left/right = turn the legs, camL/camR = swing the torso aim
+// fire = use the current weapon; wpn = pick gun / punch / kick / electromagnet / rail gun (once unlocked)
+// fix / parts = answer the prompt beside a downed robot (parts again = take the picks)
+// bag = open or close the parts bag; mend = open or close the self-repair panel
+// jump = spring legs (G2: once bought). C / L: no other key, panel, title, grid or garage uses them
+const SCHEMES = [
+  { up: ['KeyW'], down: ['KeyS'], left: ['KeyA'], right: ['KeyD'], camL: ['KeyQ'], camR: ['KeyE'], fire: ['Space'], wpn: ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'], fix: ['KeyF'], parts: ['KeyG'], bag: ['KeyB'], mend: ['KeyR'], jump: ['KeyC'] },
+  { up: ['ArrowUp'], down: ['ArrowDown'], left: ['ArrowLeft'], right: ['ArrowRight'], camL: ['Semicolon'], camR: ['Quote'], fire: ['ShiftRight'], wpn: ['Digit8', 'Digit9', 'Digit0', 'Minus', 'Equal'], fix: ['Period'], parts: ['Comma'], bag: ['Slash'], mend: ['KeyP'], jump: ['KeyL'] },
+];
+const SOLO_EXTRA = { up: ['ArrowUp'], down: ['ArrowDown'], left: ['ArrowLeft'], right: ['ArrowRight'], camL: [], camR: [], fire: ['Enter'], wpn: [], fix: [], parts: [], bag: [], mend: [], jump: [] };
+const GAME_KEYS = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Quote', 'Tab', 'Enter']);
+addEventListener('keydown', (e) => {
+  // #49: the maker is up: every key goes to it first (its name box is an input too, and Enter there must not confirm a robot's name)
+  if (Maker.on && Title.on) { Maker.key(e); return; }
+  // #129: the wave picker is up: its keys (arrows, Enter, Esc) go to it alone, so Enter doesn't also start a pilot
+  if (WavePick.on && Title.on) { if (e.code !== 'Tab') WavePick.key(e); return; }
+  // typing a robot's name: the keys spell the name and don't drive the mech
+  if (e.target instanceof HTMLInputElement) { if (e.code === 'Enter' || e.code === 'Escape') FixUI.confirmName(); return; }
+  // the garage is open: keys go to it (Esc / G close, ◀ ▶ pick a tab), not the game
+  if (Garage.on) { if (Garage.key(e) !== 'native') e.preventDefault(); return; }
+  // #167 slice 7: the two-player panel is open: its keys (1-8 pick a picture, Backspace, Esc), not the game's
+  if (Two.on) { Two.key(e); return; }
+  // the fact grid or the parent view is open: keys go to it (Esc closes, arrows move over the grid), not the game
+  if (Progress.mode) { if (Progress.key(e) !== 'native') e.preventDefault(); return; }
+  // the keypad is open: digits, Backspace, Enter and Escape go to it, not the mech (Digit1–5 pick weapons, Enter fires)
+  if (FixUI.entry) {
+    const d = /^(Digit|Numpad)([0-9])$/.exec(e.code);
+    const k = d ? d[2] : e.code === 'Backspace' ? '⌫' : e.code === 'Enter' || e.code === 'NumpadEnter' ? '✔' : null;
+    if (k || e.code === 'Escape') { e.preventDefault(); if (!e.repeat) { if (k) FixUI.key(k); else FixUI.closeEntry(); } return; }
+  }
+  // the send-home panel is open: its keys (◀ ▶ / A D / Q E move, Enter / Space pick, Esc keeps the squad) go
+  // to it alone, so they don't also turn, aim or fire the mech; the other keys still drive
+  if (FixUI.mode === 'home' && FixUI.homeKeyDown(e)) { e.preventDefault(); return; }
+  // P3-1: a board with puzzles: its keys (a card's cursor, the open puzzle's moves and answers, Esc back to the board)
+  if (FixUI.mode === 'wires' && FixUI.puzKeyDown(e)) { e.preventDefault(); return; }
+  if (e.code === 'Escape' && FixUI.mode) { FixUI.dismiss(); return; }
+  if (GAME_KEYS.has(e.code)) e.preventDefault();
+  if (!e.repeat) keysPressed.add(e.code);
+  keys.add(e.code);
+  Sfx.unlock();
+});
+addEventListener('keyup', (e) => keys.delete(e.code));
+addEventListener('blur', () => keys.clear());
+addEventListener('pointerdown', () => Sfx.unlock());
+const anyKey = (list) => list.some((k) => keys.has(k));
+
+const mouse = { dx: 0, dy: 0, locked: false, down: false };
+canvas.addEventListener('click', (e) => { if (e.pointerType === 'touch' || touch.state.touchMode) return; if (Game.state === 'play' && Game.humans.length === 1 && !mouse.locked && !FixUI.mode) canvas.requestPointerLock?.(); });
+document.addEventListener('pointerlockchange', () => {
+  mouse.locked = document.pointerLockElement === canvas;
+  // a repair frees the mouse for dragging wires; that isn't a pause
+  // (nor is the clear screen letting it go so its ▶ can be clicked)
+  if (!mouse.locked && Game.state === 'play' && !FixUI.mode && !Waves.showing) setPause(true);
+});
+addEventListener('mousemove', (e) => { if (mouse.locked) { mouse.dx += e.movementX; mouse.dy += e.movementY; } });
+addEventListener('mousedown', (e) => { if (mouse.locked && e.button === 0) mouse.down = true; });
+addEventListener('mouseup', (e) => { if (e.button === 0) mouse.down = false; });
+// the wheel flicks through the weapons too
+addEventListener('wheel', (e) => { if (mouse.locked && Game.humans[0]) cycleWeapon(Game.humans[0], e.deltaY > 0 ? 1 : -1); }, { passive: true });
+
+const padPrev = [{}, {}, {}, {}];
+const padConnected = () => [...(navigator.getGamepads ? navigator.getGamepads() : [])].some(Boolean);
+function readPad(i) {
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  const list = [...pads].filter(Boolean);
+  const p = list[i]; if (!p) return null;
+  const dz = (v) => (Math.abs(v) < 0.18 ? 0 : v);
+  const b = (n) => !!(p.buttons[n] && p.buttons[n].pressed);
+  const prev = padPrev[i];
+  const cur = { start: b(9), back: b(8), up: b(12), down: b(13), left: b(14), right: b(15), a: b(0), b: b(1), x: b(2), y: b(3), lb: b(4), rb: b(5), lt: b(6) || (p.buttons[6] && p.buttons[6].value > 0.4), rt: b(7) || (p.buttons[7] && p.buttons[7].value > 0.4), stick: b(10) || b(11) };
+  const out = {
+    lx: dz(p.axes[0] || 0) + (cur.right ? 1 : 0) - (cur.left ? 1 : 0),
+    ly: dz(p.axes[1] || 0) + (cur.down ? 1 : 0) - (cur.up ? 1 : 0),
+    rx: dz(p.axes[2] || 0), ry: dz(p.axes[3] || 0),
+    startP: cur.start && !prev.start, aP: cur.a && !prev.a, bP: cur.b && !prev.b, xP: cur.x && !prev.x, yP: cur.y && !prev.y, backP: cur.back && !prev.back,
+    dpadX: (cur.right ? 1 : 0) - (cur.left ? 1 : 0), leftP: cur.left && !prev.left, rightP: cur.right && !prev.right,
+    dpadY: (cur.down ? 1 : 0) - (cur.up ? 1 : 0), upP: cur.up && !prev.up, downP: cur.down && !prev.down,
+    rt: cur.rt, ltP: cur.lt && !prev.lt, lbP: cur.lb && !prev.lb, rbP: cur.rb && !prev.rb,
+    // G2's jump: a stick pressed in (L3 or R3), the only buttons nothing else uses
+    stickP: cur.stick && !prev.stick,
+  };
+  padPrev[i] = cur;
+  if (out.lx || out.ly || out.rx || out.ry || Object.values(cur).some(Boolean)) touch.padUsed();   // #94: a pad in use hides the touch controller
+  return out;
+}
+
+// #94: the on-screen touch controller (the TouchPad block above, as in Family Knockout): player 1 only, read
+// once per frame in gatherInput. Stick = throttle and leg turn, a drag on the right's empty space = torso aim,
+// FIRE (held: the rail gun charges), WEAPON (a tap cycles; a long press opens the weapons row as a picker),
+// JUMP (once spring legs are bought), FIX (beside a downed robot), MEND, and pause.
+// It hides while a panel (the Quick Fix, keypad, picker, bag, mend, naming), the garage or the fact grid is open.
+// #103: at most 4 buttons on the right, ever: FIRE and WEAPON always; JUMP with spring legs; and one slot shared by FIX
+// (a downed robot in reach) and MEND (the mech hurt with a part in the bag that mends it), FIX first. FIX covers the
+// parts too: leave its board without fixing and the parts choice opens. The bag lives in the pause menu.
+const touch = TouchPad.create({
+  buttons: [
+    { id: 'fire', label: 'FIRE', icon: icon('smash') },
+    { id: 'wpn', label: 'WEAPON', icon: icon('gun'), angle: 180 },
+    { id: 'jump', label: 'JUMP', icon: icon('jump'), angle: 90, hidden: true },
+    { id: 'fix', label: 'FIX', icon: icon('wrench'), angle: 135, hidden: true },
+    { id: 'mend', label: 'MEND', icon: icon('energy'), angle: 135, hidden: true },   // (#103: FIX's slot, when FIX isn't there)
+  ],
+  pause: true, pauseIcon: icon('pause'),
+  active: () => Game.state === 'play' && !!Game.pilot && !Game.paused && !Title.on && !Garage.on && !Progress.mode && !FixUI.mode && Game.humans.length > 0,
+  before: $('hurt'), z: 'auto',   // under the HUD and the clear screen, so their buttons (weapon slots, ▶, 🔧) still take taps
+});
+const WPN_HOLD = 0.45;   // s: a WEAPON press this long opens the picker instead of cycling
+function readTouch() {
+  const t = touch.poll();
+  return { lx: t.x, ly: t.y, fireH: !!t.held.fire, wpnH: !!t.held.wpn, jumpP: !!t.pressed.jump, fixP: !!t.pressed.fix,
+    mendP: !!t.pressed.mend, pauseP: !!t.pressed.pause, lookDx: t.lookDx, lookDy: t.lookDy, looking: t.looking };
+}
+// #103: the mech is hurt in an area and the bag has the part that mends it (its own areas: a squadmate's wait for the panel)
+const canMend = (m) => !!m && m.state !== 'down' && AREAS.some((a) => hurtIn(m, a) && partFor(a) && Game.bag[partFor(a)] > 0);
+// the contextual buttons: JUMP once spring legs or jump jets are on (as the HUD's ⤴️), FIX while the prompt beside a downed robot is
+// up (as the HUD's 🔧), MEND in FIX's slot when there's something to mend and a part to do it; WEAPON wears the current
+// weapon's icon
+function touchButtons(h) {
+  const m = h.mech, pr = !!(m && !h.repair && promptRobot(h));
+  touch.setVisible('jump', canJump(m));   // (#70: or the jets on their own)
+  touch.setVisible('fix', pr); touch.setVisible('mend', !pr && canMend(m));
+  touch.setIcon('wpn', icon(WEAPON[h.weapon]?.ic || 'gun'));
+}
+// the weapons row as a picker (a long press on WEAPON): big, in the middle of the screen; a tap on a slot picks it
+const WpnPick = {
+  get on() { return $('weapons').classList.contains('pick'); },
+  set(on) { $('weapons').classList.toggle('pick', !!on); },
+};
+// a touch anywhere but the row closes the picker (the row's own taps pick, then close it)
+addEventListener('pointerdown', (e) => { if (WpnPick.on && !e.target.closest?.('#weapons') && !e.target.closest?.('[data-tp="wpn"]')) WpnPick.set(false); }, true);
+
+// ===========================================================================
 // Camera rig (Family Knockout's CamRig, aimed by the torso)
 // ===========================================================================
 // #103: upright on a touch screen: the camera's distance × (1 + dist), its elevation + el (rad), its look point raised look m
@@ -258,3 +394,13 @@ const Game = { state: 'loading', humans: [], mechs: [], robots: [], squad: [], b
   // P3-1: every fix this session (board open to reboot, with its slot counts), and the last one
   fixes: [], lastFix: null,
   lost: [] };   // #59: squadmates destroyed this session (destroyMate)
+// The start screen is the title (pick a pilot) until a pilot is picked, then the pause screen (▶)
+function setPause(on) {
+  Game.paused = on;
+  Two.paused(on);       // #167 slice 7
+  if (on) Squad.sync();   // #58: the squad's damage saved on pause
+  $('start').classList.toggle('on', on);
+  Title.draw(); Waves.draw();
+  if (on && document.pointerLockElement) document.exitPointerLock();
+}
+
