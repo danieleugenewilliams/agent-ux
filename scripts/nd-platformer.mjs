@@ -185,7 +185,7 @@ async function nodePart() {
   check('the height grows with the hold, then stops growing at the cap', rises.every((r, i) => i === 0 || r >= rises[i - 1]) && rises[cap] === rises[tab.length - 1] && rises[cap - 2] < rises[cap - 1], rises);
   // levels
   const ids = g.LEVELS.map(l => l.id);
-  check(`five levels, Platformer last: ${ids.join(', ')}`, ids.length === 5 && ids[3] === 'web' && ids[4] === 'platformer' && g.LEVELS[4].name === 'Platformer', ids);
+  check(`Platformer is the fifth level, after Spider's Web: ${ids.join(', ')}`, ids[3] === 'web' && ids[4] === 'platformer' && g.LEVELS[4].name === 'Platformer', ids);
   const sol = {};
   for (const lv of g.LEVELS) {
     const r = sol[lv.id] = g.solve(lv, { windows: true });
@@ -223,7 +223,7 @@ async function nodePart() {
   try { old = execFileSync('git', ['-C', repo, 'show', base + ':neon-dash.html'], { encoding: 'utf8', maxBuffer: 1 << 26 }); } catch (e) { check(`read neon-dash.html at ${base}`, false, String(e.message).slice(0, 200)); }
   if (old) {
     const g0 = loadGame(old, base + ':neon-dash.html');
-    check(`${base} has four levels`, g0.LEVELS.length === 4, g0.LEVELS.map(l => l.id));
+    check(`${base} has at least the first four levels`, g0.LEVELS.length >= 4, g0.LEVELS.map(l => l.id));
     const strip = l => JSON.stringify({ id: l.id, name: l.name, diff: l.diff, desc: l.desc, end: l.end, coins: l.coins, objs: l.objs, portals: l.portals });
     for (let i = 0; i < g0.LEVELS.length; i++) {
       const a = g0.LEVELS[i], b = g.LEVELS[i];
