@@ -1185,11 +1185,11 @@ async function runKeys(C) {
   const key = async (code, hold = 50) => { await down(code); await sleep(hold); await up(code); await sleep(180); };
   // #422: what the game does in its own steps (a jump, a walk, a power) is waited for in steps (1/60 s of game time), not in wall
   // time: it runs at most 4 steps a frame, so on a busy machine a second of wall time can hold far fewer than 60 of them.
-  // Waits for n more steps (and, with ground, until the player has landed); gives up after 30 s, and late says so
+  // Waits for n more steps (and, with ground, until the player has landed); gives up after 60 s, and late says so
   let late = '';
   const steps = async (n, ground = false) => { const t0 = (await st()).ticks, w0 = Date.now(); let q;
     for (;;) { q = await st(); if (q.ticks >= t0 + n && (!ground || q.grounded)) return q;
-      if (Date.now() - w0 > 30000) { late = `; the game ran only ${q.ticks - t0} of ${n} steps in 30 s${ground ? ', on the ground: ' + q.grounded : ''}, so this couldn't be judged`; return q; } await sleep(25); } };
+      if (Date.now() - w0 > 60000) { late = `; the game ran only ${q.ticks - t0} of ${n} steps in 60 s${ground ? ', on the ground: ' + q.grounded : ''}, so this couldn't be judged`; return q; } await sleep(25); } };
   const r = await C.ev(`(() => { const r = document.getElementById('playBtn').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
   for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await C.send('Input.dispatchMouseEvent', { type, x: r.x, y: r.y, button: 'left', clickCount: 1 });
   await sleep(400);
