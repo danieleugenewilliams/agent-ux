@@ -1047,42 +1047,55 @@ uniform float uNoise, uNormal, uRough, uTime;
 	varying vec4 vSurf; varying highp vec3 vAt; varying float vPatch; uniform sampler2D mHigh, mLeanA, mLeanB;
 #endif
 #include <common>`;
+const FROM_AIR = `smoothstep( 2.0, 5.0, cameraPosition.y - ${SEA.toFixed(1)} )`;   // 0 with the camera by the water or in it, 1 up in the air
 const SURF_FRAG_COLOR = `#include <color_fragment>
 #ifdef WW_WATER
 	// two sets of ripples, crossing
 	vec4 wave1 = texture2D( mWave, vAt / 13.0 + uTime * vec2( 0.021, 0.013 ) ), wave2 = texture2D( mWave, mat2( 0.6, 0.8, -0.8, 0.6 ) * vAt / 6.0 + uTime * vec2( -0.027, 0.034 ) );
-	float calm = mix( 1.0, 0.3, smoothstep( 10.0, 38.0, length( vViewPosition ) ) );   // (calmer far off, so a swimmer still shows from high up)
+	float far = length( vViewPosition ), calm = mix( 1.0, 0.3, smoothstep( 10.0, 38.0, far ) );
+	// You look through the water for swimmers, and they only show as something a little darker (#421). So from the air, and a few metres
+	// off, the water is clearer, and its ripples change its colour more than its brightness, which would hide them
+	float up = ${FROM_AIR}, see = max( up, step( ${SEA.toFixed(1)}, cameraPosition.y ) * smoothstep( 5.0, 13.0, far ) ); diffuseColor.a = mix( diffuseColor.a, 0.56, see );
 	vec2 lean = ( ( wave1.xy + wave2.xy * 0.8 ) * 2.0 - 1.8 ) * 0.6 * calm * uNormal;
-	diffuseColor.rgb *= 1.0 + calm * uNoise * ( ( wave1.z + wave2.z - 1.0 ) * vec3( 0.9, 0.6, 0.35 ) + smoothstep( 1.15, 1.5, wave1.z + wave2.z ) * vec3( 1.7, 0.7, 0.3 ) );
+	diffuseColor.rgb *= 1.0 + calm * uNoise * ( ( wave1.z + wave2.z - 1.0 ) * mix( vec3( 0.9, 0.6, 0.35 ), vec3( 1.1, 0.1, -0.05 ), see ) + smoothstep( 1.15, 1.5, wave1.z + wave2.z ) * mix( vec3( 1.7, 0.7, 0.3 ), vec3( 0.7, 0.06, 0.0 ), see ) );
 #else
 	float high = dot( texture2D( mHigh, vAt.xy ) - 0.5, vSurf );
 	#ifdef WW_RICH
 		// a second read, larger and turned, so the same clump never sits in the same company
 		highp vec2 at2 = mat2( 0.8, 0.6, -0.6, 0.8 ) * vAt.xy * 0.37; float high2 = dot( texture2D( mHigh, at2 ) - 0.5, vSurf );
 		high = high * 0.95 + high2 * 0.45;
+		// the sea's floor is softer seen from the air, so a swimmer over it shows (in the water, it is all there)
+		#ifdef WW_GROUND
+			float soft = 1.0 - 0.6 * smoothstep( -0.3, -1.3, vAt.z ) * ${FROM_AIR}; high *= soft;
+		#endif
 	#endif
 	// hollows a little cooler, tops a little warmer
 	diffuseColor.rgb *= 1.0 + uNoise * ( high * vec3( 1.25, 1.12, 0.85 ) + vPatch * vec3( 0.1, 0.075, 0.05 ) );
 #endif`;
 const SURF_FRAG_ROUGH = `#include <roughnessmap_fragment>
 #ifdef WW_WATER
-	float shine = uRough; roughnessFactor = mix( 0.9, 0.26, uRough );
+	float shine = uRough * mix( 1.0, -0.05, up );   // (from the air the sun's glints would cover them, so only a few small sparkles are left)
+	roughnessFactor = mix( 0.9, 0.26, uRough );
 #else
 	// dry, dusty and leafy: rough. Snow: smoother, with patches of ice. Sand and ground by the water: wet
 	#ifdef WW_GROUND
 		float wet = smoothstep( 1.15, 0.45, vAt.z + high * 0.5 ) * ( vSurf.y + 0.4 * vSurf.x ), shore = wet * smoothstep( -0.5, 0.1, vAt.z ), ice = vSurf.z * smoothstep( 0.05, 0.35, vPatch + high * 0.6 );
 	#else
-		float wet = 0.0, shore = 0.0, ice = vSurf.z * 0.5;
+		float shore = 0.0, ice = vSurf.z * 0.5;
 	#endif
-	float shine = uRough * max( shore, ice );   // (the sea's floor is dark, and doesn't shine)
+	float shine = uRough * max( shore, ice );   // (the sea's floor doesn't shine)
 	roughnessFactor = mix( 0.9, clamp( mix( 0.55 + dot( vSurf, vec4( 0.2, 0.3, 0.1, 0.1 ) ) - high * 0.7, 0.24 - high * 0.25, max( shore, ice ) ), 0.12, 1.0 ), uRough );
-	diffuseColor.rgb *= 1.0 - uRough * ( wet * 0.26 + ice * vec3( 0.16, 0.07, 0.0 ) );
+	// (nor is it darker: the grey and pink swimmers would sink into it)
+	diffuseColor.rgb *= 1.0 - uRough * ( shore * 0.26 + ice * vec3( 0.16, 0.07, 0.0 ) );
 #endif`;
 const SURF_FRAG_NORMAL = `#include <normal_fragment_maps>
 #ifdef WW_RICH
 	#ifndef WW_WATER
 		vec4 la = texture2D( mLeanA, vAt.xy ) * 2.0 - 1.0, lb = texture2D( mLeanB, vAt.xy ) * 2.0 - 1.0;
 		vec2 lean = ( la.xy * vSurf.x + la.zw * vSurf.y + lb.xy * vSurf.z + lb.zw * vSurf.w ) * uNormal;
+	#endif
+	#ifdef WW_GROUND
+		lean *= soft;
 	#endif
 	#ifdef WW_PROP
 		// which way the map lies on this face: from how it changes across the screen
