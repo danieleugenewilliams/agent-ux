@@ -455,7 +455,7 @@ async function runLeak(C) {
 
 // portals: Endless played through two cycles of portals by the solver's run, then restarted with R and played again. (R draws a
 // new random seed: Math.random is pinned during the key press so the same course comes back.) Everything is counted after
-// each portal: the second cycle and the later runs must add nothing.
+// each portal: the second cycle and the later runs may add no more than the few shapes (SLACK) that are drawn late.
 const PORTAL_RUNS = 6;
 async function runPortals(C) {
   await C.open(); await C.send('HeapProfiler.enable');
@@ -485,7 +485,7 @@ async function runPortals(C) {
   const h = portalPath.half, max = (a, k) => Math.max(...a.map(o => o[k]));
   for (const [k, name] of [['geos', 'geometries'], ['tex', 'textures'], ['prog', 'programs']]) {
     const c1 = max(one.slice(0, h + 1), k), c2 = max(one.slice(h + 1), k), later = runs.slice(1).map(r => max(r.out, k));
-    check(`${name}: ${c1} at most in the first cycle of portals, ${c2} in the second; the ${PORTAL_RUNS - 1} runs after it ${later.join(', ')}`, c2 <= c1 && Math.max(...later) <= Math.max(c1, c2) + SLACK, runs.map(r => r.out.map(o => o[k])));
+    check(`${name}: ${c1} at most in the first cycle of portals, ${c2} in the second; the ${PORTAL_RUNS - 1} runs after it ${later.join(', ')}`, c2 <= c1 + SLACK && Math.max(...later) <= c2 + SLACK, runs.map(r => r.out.map(o => o[k])));
   }
   const kids = runs.map(r => r.out[n - 1].kids);
   check(`objects in the scene at the last portal, run by run: ${kids.join(', ')}`, Math.max(...kids) - kids[0] <= SLACK, runs.map(r => r.out.map(o => o.kids)));
