@@ -413,12 +413,13 @@ const RUNS = {
     for (const y of types) {
       const at = await A.js(`const p = m0().pos; return [p.x, p.z];`);
       await B.js(`R.worldGo(${at[0]} + 6, ${at[1]}); return 1;`);
-      const own = await A.js(`const L = [].concat(R.spawn('${y}', ${at[0]} + 14, ${at[1]} + 14)); return L.map((r) => r.id);`);
-      const got = await wait(4000, async () => { const b = await B.st(), l = b.peer.puppets.filter((r) => r.type === y); return l.length ? l : null; });
+      const own = await A.js(`const L = [].concat(R.spawn('${y}', ${at[0]} + 14, ${at[1]} + 14)); return L.map((r) => '0:' + r.id);`);
+      // (#399: one of those just spawned: a Ninja's minion quiet() took can still be drawn there on a slow machine, and was taken for the new one)
+      const got = await wait(4000, async () => { const b = await B.st(), l = b.peer.puppets.filter((r) => r.type === y && own.includes(r.nid)); return l.length ? l : null; });
       if (!got) { bad.push([y, 'not seen', (await A.st()).own.map((r) => r.type), WAIT.last]); await quiet(); continue; }
       await run(500);
       const a = await A.st(), b = await B.st(); const pos = b.peer.puppets.every((p) => { const o = a.own.find((q) => q.nid === p.nid); return !o || Math.hypot(o.x - p.x, o.z - p.z) < 3.5; });
-      const nid = b.peer.puppets.find((r) => r.type === y)?.nid; const own1 = a.own.find((q) => q.nid === nid);
+      const nid = got[0].nid; const own1 = a.own.find((q) => q.nid === nid);
       if (!pos) bad.push([y, 'apart']);
       // hit from the friend's page
       await B.js(`const r = pup('${nid}'); if (r) { r.under = false; R.damage(r.id, 7, 'gun'); } return 1;`);
@@ -443,7 +444,7 @@ const RUNS = {
     ok(`every robot type (${types.length}): drawn on both, hit from the friend's page, down on both, handed over, fixed by the friend, gone from the owner`, bad.length === 0, bad);
     // both at one robot
     let at = await A.js(`const p = m0().pos; return [p.x, p.z];`); await B.js(`R.worldGo(${at[0]} + 6, ${at[1]}); return 1;`);
-    let id = await A.js(`return R.spawn('charger', ${at[0]} + 3, ${at[1]} + 2).id;`); let nid = await wait(4000, async () => (await B.st()).peer.puppets.find((r) => r.type === 'charger')?.nid);
+    let id = await A.js(`return R.spawn('charger', ${at[0]} + 3, ${at[1]} + 2).id;`); let nid = await wait(4000, async () => (await B.st()).peer.puppets.find((r) => r.nid === '0:' + id)?.nid);
     await A.js(`R.damage(${id}, 1e7, 'gun'); return 1;`); await wait(2500, async () => (await B.st()).peer.puppets.find((r) => r.nid === nid)?.state === 'down');
     const ca = await A.js(`const r = G.robots.find((q) => q.id === ${id}); R.teleport(0, r.pos.x + 3, r.pos.z); const c = R.choose(${id}, 'fix'); return c.ok;`); const seen = await wait(2000, async () => (await B.st()).peer.puppets.find((r) => r.nid === nid)?.fixing);
     const busy = await B.js(`const r = pup('${nid}'); R.teleport(0, r.pos.x - 3, r.pos.z); const c = R.choose(r.id, 'fix'); return c.why;`); await run(700);
