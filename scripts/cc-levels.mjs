@@ -304,9 +304,11 @@ async function runKeys(C) {
   ok('Enter on the title starts level 1', await C.ev('window.__cc.screen === "play" && window.__cc.state.level === 0'), await C.ev('window.__cc.screen'));
   for (let n = 0; n < 5; n++) {
     await C.shot(`desk-level-${n + 1}`);
-    const wrong = await play(C, n, async (s) => { if (s.grab) await C.key('down', KEYS[s.p][4]); await C.key('down', KEYS[s.p][s.dir]); }, async (s) => { await C.key('up', KEYS[s.p][s.dir]); if (s.grab) await C.key('up', KEYS[s.p][4]); }, { at: 0.6, name: `desk-level-${n + 1}-mid` });
+    let tip = null;
+    const wrong = await play(C, n, async (s) => { if (s.grab && !tip) { tip = await C.ev(`[0, 1].map((p) => document.getElementById('tip' + p).classList.contains('on'))`); tip = { p: s.p, tip }; if (shots) await new Promise((r) => setTimeout(r, 300)); await C.shot(`desk-tip-${n + 1}`); } if (s.grab) await C.key('down', KEYS[s.p][4]); await C.key('down', KEYS[s.p][s.dir]); }, async (s) => { await C.key('up', KEYS[s.p][s.dir]); if (s.grab) await C.key('up', KEYS[s.p][4]); }, { at: 0.6, name: `desk-level-${n + 1}-mid` });
     ok(`level ${n + 1}: both players get out with real key presses (${plans[n]?.length} beats, no laser hits)`, !wrong, wrong);
     if (wrong) { await C.ev(`window.__cc.start(${Math.min(4, n + 1)}), true`); continue; }
+    if (n > 2) ok(`level ${n + 1}: beside a block, that player's grab key is shown and the friend's isn't`, tip?.tip[tip.p] === true && tip.tip[1 - tip.p] === false, tip);
     ok(`level ${n + 1}: the "got out" screen comes up`, await C.until('window.__cc.screen === "done"'), await C.ev('window.__cc.screen')); if (n === 0 || n === 4) await C.shot(`desk-done-${n + 1}`);
     if (n < 4) { await C.press('Enter'); ok(`Enter goes on to level ${n + 2}`, await C.ev(`window.__cc.screen === "play" && window.__cc.state.level === ${n + 1}`), await C.ev('window.__cc.state')); }
   }
