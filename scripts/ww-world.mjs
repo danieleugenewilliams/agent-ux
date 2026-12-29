@@ -45,6 +45,8 @@
 //              on top, a walk off the top never drops into the hall, a centipede climbs up and over; a slithering snake passes a big rock.
 //   keys     - keyboard only at 1280x800 in real time (CDP key events; PLAY clicked with a real mouse first, then Space must jump):
 //              move, jump, power, Q wheel + arrows + Enter, B book + Enter on a card, V view, H human, Esc pause + Tab + Enter.
+//              The jump, the walk and the power are waited for and measured in the game's own steps, not wall time (#422): holding W
+//              walks straight ahead at 6 m/s of game time, whatever the machine's speed. (How many steps a second it gets isn't judged.)
 //   gamepad  - gamepad only, a stand-in navigator.getGamepads driven by the script: A starts, the sticks move and look, A jumps,
 //              Y wheel + d-pad + A, X power, RB view, Back book + A, Start pause + d-pad + A, B back.
 // Since W2 (#158) every page load here turns the spelling gate off (__ww.spelling(false), for that page only) and plays as Guest,
@@ -1178,18 +1180,29 @@ async function runKeys(C) {
   const out = [], ok = (name, pass, got) => { out.push({ name, pass: !!pass, got: pass ? undefined : got }); return !!pass; };
   await C.open(1280, 800, false);
   const st = () => C.ev('window.__ww.state()');
-  const key = async (code, hold = 50) => { const [k, vk] = KEYS[code], base = { code, key: k, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, location: code === 'ShiftLeft' ? 1 : 0 };
-    await C.send('Input.dispatchKeyEvent', { type: 'keyDown', ...base, ...(k.length === 1 || k === 'Enter' ? { text: k === 'Enter' ? '\r' : k } : {}) }); await sleep(hold);
-    await C.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base }); await sleep(180); };
+  const down = (code) => { const [k, vk] = KEYS[code]; return C.send('Input.dispatchKeyEvent', { type: 'keyDown', code, key: k, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, location: code === 'ShiftLeft' ? 1 : 0, ...(k.length === 1 || k === 'Enter' ? { text: k === 'Enter' ? '\r' : k } : {}) }); };
+  const up = (code) => { const [k, vk] = KEYS[code]; return C.send('Input.dispatchKeyEvent', { type: 'keyUp', code, key: k, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, location: code === 'ShiftLeft' ? 1 : 0 }); };
+  const key = async (code, hold = 50) => { await down(code); await sleep(hold); await up(code); await sleep(180); };
+  // #422: what the game does in its own steps (a jump, a walk, a power) is waited for in steps (1/60 s of game time), not in wall
+  // time: it runs at most 4 steps a frame, so on a busy machine a second of wall time can hold far fewer than 60 of them.
+  // Waits for n more steps (and, with ground, until the player has landed); gives up after 30 s, and late says so
+  let late = '';
+  const steps = async (n, ground = false) => { const t0 = (await st()).ticks, w0 = Date.now(); let q;
+    for (;;) { q = await st(); if (q.ticks >= t0 + n && (!ground || q.grounded)) return q;
+      if (Date.now() - w0 > 30000) { late = `; the game ran only ${q.ticks - t0} of ${n} steps in 30 s${ground ? ', on the ground: ' + q.grounded : ''}, so this couldn't be judged`; return q; } await sleep(25); } };
   const r = await C.ev(`(() => { const r = document.getElementById('playBtn').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
   for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await C.send('Input.dispatchMouseEvent', { type, x: r.x, y: r.y, button: 'left', clickCount: 1 });
   await sleep(400);
   let s = await st();
   ok(`a mouse click on PLAY starts (${s.screen}; focus left on: ${s.focus})`, s.screen === 'play', s);
-  await key('Space'); await sleep(700); s = await st();
-  ok(`then Space jumps (once: ${s.jumps}), not swallowed by the PLAY button`, s.jumps === 1, s);
-  const a0 = { x: s.x, z: s.z }; await key('KeyW', 1000); s = await st();
-  ok(`W walks (${Math.hypot(s.x - a0.x, s.z - a0.z).toFixed(1)} m)`, Math.hypot(s.x - a0.x, s.z - a0.z) > 3, s);
+  await key('Space'); s = await steps(42, true);   // 42 steps: 0.7 s, past the landing, so a second jump would show
+  ok(`then Space jumps (once: ${s.jumps}), not swallowed by the PLAY button${late}`, s.jumps === 1 && !late, s);
+  // W held: 10 steps to get going, then 60 or more measured while it's still down. The guy walks 6 m/s (written here, not read from
+  // the page, so a page with a slower walk fails), straight ahead of the camera
+  const WALK = 6; late = ''; const w0 = Date.now();
+  await down('KeyW'); const a0 = await steps(10); s = await steps(60); await up('KeyW'); await sleep(180);
+  const n = s.ticks - a0.ticks, dx = s.x - a0.x, dz = s.z - a0.z, dist = Math.hypot(dx, dz), speed = dist / (n / 60), ahead = (dx * Math.sin(a0.camYaw) + dz * Math.cos(a0.camYaw)) / (dist || 1);
+  ok(`W walks: ${dist.toFixed(1)} m in ${n} game steps, ${speed.toFixed(2)} m/s (${WALK} within 5%), straight ahead (${ahead.toFixed(3)} of it; at least 0.99); ${((Date.now() - w0) / 1000).toFixed(1)} s by the wall clock${late}`, !late && Math.abs(speed / WALK - 1) <= 0.05 && ahead >= 0.99, { a0, s });
   await C.ev(`window.__ww.meet('rabbit'), window.__ww.meet('fox')`);
   await key('KeyQ'); s = await st();
   ok(`Q opens the wheel once (${s.overlay}, ${s.wheels})`, s.overlay === 'wheel' && s.wheels === 1, s);
@@ -1197,8 +1210,8 @@ async function runKeys(C) {
   const sel = await C.ev(`document.querySelector('.wslot.sel')?.dataset.id`);
   await key('Enter'); s = await st();
   ok(`arrows pick the rabbit in the wheel (${sel}) and Enter changes once (${s.changes - c0}): ${s.form}`, sel === 'rabbit' && s.form === 'rabbit' && s.changes - c0 === 1 && !s.overlay, s);
-  await key('ShiftLeft'); await sleep(900); s = await st();
-  ok(`Shift uses the power once (${s.powers})`, s.powers === 1, s);
+  late = ''; await steps(1, true); await key('ShiftLeft'); s = await steps(54);   // the rabbit's hop needs the ground; 54 steps: 0.9 s, past its 0.6 s wait
+  ok(`Shift uses the power once (${s.powers})${late}`, s.powers === 1 && !late, s);
   await key('KeyV'); const fp = (await st()).fp; await key('KeyV'); s = await st();
   ok(`V toggles the view (${fp} then ${s.fp}, ${s.views} presses)`, fp === true && s.fp === false && s.views === 2, s);
   await key('KeyB'); s = await st(); const f0 = s.focus;
