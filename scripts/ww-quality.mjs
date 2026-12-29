@@ -193,12 +193,12 @@ const RUNS = {
     ok('by keyboard: ' + seen.join(' > '), same(seen, ['AUTO', 'HIGH', 'MEDIUM', 'LOW', 'AUTO'].map((x) => 'GRAPHICS: ' + x)) && same(levels.slice(0, 3), ['high', 'medium', 'low']), { seen, levels });
     ok('it opens no other menu and keeps the pause menu up', await C.ev('__ww.state().overlay') === 'pause', 0);
     ok('no readout without ?perf', await C.ev(`!document.getElementById('perfBox')`), 0);
-    for (const size of ['320x568', '360x640', '600x340', '640x480', '900x500', '1024x600', '1024x601', '1280x700']) for (const both of [false, true]) {
+    for (const size of ['320x568', '360x640', '480x320', '568x320', '600x340', '640x480', '900x500', '1024x600', '1024x601', '1280x700']) for (const both of [false, true]) {   // as an animal (BE HUMAN shows); the longest label
       const [w, h] = size.split('x').map(Number); await C.open(url, { w, h, touch: true });
-      const r = await C.ev(`(() => { ${SETUP} W.quality.pick('medium'); W.openPause(); if (${both}) { for (const i of ['pRaceBtn', 'pTagBtn', 'pHumanBtn']) document.getElementById(i).style.display = ''; document.getElementById('pWhoBtn').style.display = 'none'; }
+      const r = await C.ev(`(() => { ${SETUP} W.become('horse'); W.quality.pick('medium'); W.openPause(); if (${both}) { for (const i of ['pRaceBtn', 'pTagBtn']) document.getElementById(i).style.display = ''; document.getElementById('pWhoBtn').style.display = 'none'; }
         const b = [...document.querySelectorAll('#pause .big')].filter((e) => e.getClientRects().length).map((e) => { const q = e.getBoundingClientRect(); return { id: e.id, l: q.left, t: q.top, r: q.right, b: q.bottom, over: e.scrollWidth > e.clientWidth + 1 }; });
         return { b, bad: b.filter((q) => q.l < 0 || q.t < 0 || q.r > innerWidth || q.b > innerHeight || q.b - q.t < 44 || q.over).map((q) => q.id), hit: b.some((p, i) => b.some((q, j) => j > i && p.l < q.r && q.l < p.r && p.t < q.b && q.t < p.b)) }; })()`);
-      ok(`${size}${both ? ' together' : ''}: all ${r.b.length} pause buttons on screen, at least 44 px, words inside, none overlapping`, r.b.length === (both ? 8 : 6) && !r.bad.length && !r.hit, r);
+      ok(`${size}${both ? ' together' : ''}: all ${r.b.length} pause buttons on screen, at least 44 px, words inside, none overlapping`, r.b.length === (both ? 8 : 7) && !r.bad.length && !r.hit, r);
       if (size === '360x640' && !both) { const g = r.b.find((q) => q.id === 'pGfxBtn'), p = [{ x: (g.l + g.r) / 2, y: (g.t + g.b) / 2 }]; await C.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: p }); await C.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await sleep(120);
         const s = await C.ev('__ww.quality.status()'); ok('by touch: one tap is one step (Medium to Low)', s.pick === 'low' && s.level === 'low', s); }
     }

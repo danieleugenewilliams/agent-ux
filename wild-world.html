@@ -102,7 +102,7 @@
   #parentB.holding circle { stroke-dashoffset: 0; transition: stroke-dashoffset 2s linear; }
   @media (max-height: 430px) { #title { gap: 8px; } #title h1 br { display: none; } #title h1 { font-size: 40px; } #title p { font-size: 15px; } .ptile .face { width: 50px; height: 50px; } }
   #pGfxBtn { font-size: 18px; padding: 6px 10px; white-space: nowrap; }
-  @media (max-height: 430px), (max-height: 600px) and (min-width: 480px) { #pause .menu { display: grid; grid-template-columns: 1fr 1fr; min-width: 0; width: min(560px, calc(100vw - 24px)); } #pause h2, #pause .keys { grid-column: 1 / -1; } }
+  @media (max-height: 430px), (max-height: 600px) and (min-width: 480px) { #pause .menu { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); min-width: 0; width: min(560px, calc(100vw - 24px)); } #pause h2, #pause .keys { grid-column: 1 / -1; } }
 
   .sp-panel, .mk-panel, .pv-panel { position: relative; width: min(760px, calc(100vw - 16px)); max-height: calc(100% - 12px); background: #fffdf5; color: var(--ink); border-radius: 22px; padding: 10px;
     display: flex; flex-direction: column; gap: 8px; box-shadow: 0 6px 0 rgba(0,0,0,.25); }
@@ -817,11 +817,11 @@ const GRADE = {
   //                   sky       sun               fill              bounce
   open:    { day: gradeRow(0x8fd6ff, [0xffeccb, 1.4], [0xe9f2ff, 1.12], [0x8a9a66, 1.3]), night: gradeRow(0x25396f, [0xd4e0ff, 2.6], [0xb8caf6, 1.5], [0x7c8ca4, 1.5]) },   // the borders between places
   farm:    { day: gradeRow(0x86d2ff, [0xffecc4, 1.45], [0xe8f2ff, 1.12], [0x96a060, 1.3]), night: gradeRow(0x263a72, [0xd6e0ff, 2.6], [0xbacaf4, 1.5], [0x7e8ca0, 1.5]) },
-  forest:  { day: gradeRow(0xa0dcee, [0xffedc0, 1.55], [0xe2f2f0, 1.15], [0x7c9c6c, 1.35]), night: gradeRow(0x20406c, [0xd0e4ff, 2.8], [0xb2d0f2, 1.6], [0x74949c, 1.55]) },
+  forest:  { day: gradeRow(0xa0dcee, [0xffedc0, 1.55], [0xe2f2f0, 1.15], [0x7c9c6c, 1.35]), night: gradeRow(0x223f7c, [0xd0e4ff, 2.8], [0xb2d0f2, 1.6], [0x74949c, 1.55]) },
   savanna: { day: gradeRow(0xf8e2b0, [0xffe4b0, 1.4], [0xfcf2e4, 1.12], [0xa88e64, 1.35]), night: gradeRow(0x353a72, [0xdcdeff, 2.6], [0xc2c6f4, 1.5], [0x8a869e, 1.5]) },
   water:   { day: gradeRow(0x7cd0fa, [0xfff0d0, 1.45], [0xe0f4ff, 1.15], [0x7aa0a4, 1.3]), night: gradeRow(0x1f4280, [0xd2e4ff, 2.6], [0xb4d0f8, 1.55], [0x7496b0, 1.5]) },
   snow:    { day: gradeRow(0xa6d6f6, [0xfff0dc, 1.35], [0xe2eeff, 1.14], [0x8c8c74, 0.95]), night: gradeRow(0x2a4482, [0xd4e2ff, 2.1], [0xb8ccf8, 1.4], [0x8698bc, 1.4]) },
-  jungle:  { day: gradeRow(0xaae6d2, [0xfff0ba, 1.6], [0xe2f4e4, 1.2], [0x7ca068, 1.4]), night: gradeRow(0x1d4a64, [0xd0ecf4, 2.9], [0xb0d6e2, 1.65], [0x72989a, 1.6]) },
+  jungle:  { day: gradeRow(0xaae6d2, [0xfff0ba, 1.6], [0xe2f4e4, 1.2], [0x7ca068, 1.4]), night: gradeRow(0x1f4684, [0xd0ecf4, 2.9], [0xb0d6e2, 1.65], [0x72989a, 1.6]) },
   desert:  { day: gradeRow(0xffdfba, [0xffe8c2, 1.35], [0xfdf2ea, 1.12], [0xb09070, 1.35]), night: gradeRow(0x3b3a76, [0xe0e0ff, 2.5], [0xc6c6f6, 1.45], [0x908aa4, 1.5]) },
   cave:    { day: gradeRow(0x1c1a2c, [0xffe2c0, 2.4], [0xccd8f6, 2.6], [0xa49cb4, 2.4]), night: gradeRow(0x171629, [0xe0e0f4, 4.4], [0xccd2f0, 4.4], [0xa49cb0, 3.8]) },
   sea:     { day: gradeRow(0x1f88bc, [0xe8faff, 1.45], [0xccecfa, 1.2], [0x6aa2b8, 1.5]), night: gradeRow(0x1c74a8, [0xdcf0ff, 1.7], [0xc4e2f8, 1.1], [0x6494ac, 1.0]) },
@@ -1640,7 +1640,7 @@ function doPuff(x, y, z, color = 0xffffff, spread = 1) {
   }
   puffGeo.attributes.position.needsUpdate = true;
 }
-const arrow = new THREE.Mesh(new Parts().cone(0.5, 0.9, 0xffd23f, 0, 0, 0.75, Math.PI / 2, 0, 0, 6).box(0.3, 0.16, 0.9, 0xffb000, 0, 0, 0).build(), MAT);
+const arrow = new THREE.Mesh(new Parts().cone(0.5, 0.9, 0xffa21f, 0, 0, 0.75, Math.PI / 2, 0, 0, 6).box(0.3, 0.16, 0.9, 0xff7a00, 0, 0, 0).build(), MAT);
 arrow.scale.setScalar(0); scene.add(arrow);
 const blob = new THREE.Mesh(new THREE.CircleGeometry(1, 12).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.22, depthWrite: false }));
 scene.add(blob);
@@ -3246,7 +3246,7 @@ function placeAt(x, z, y) {
 // ---------- the race flag: a tall light you can see from far off, and an arrow over your head pointing at it
 const goal = new THREE.Group();
 {
-  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 46, 10, 1, true), new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, opacity: 0.5, depthWrite: false, fog: false, toneMapped: false, side: THREE.DoubleSide }));
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 46, 10, 1, true), new THREE.MeshBasicMaterial({ color: 0xff7a12, transparent: true, opacity: 0.75, depthWrite: false, fog: false, toneMapped: false, side: THREE.DoubleSide }));
   beam.position.y = 23;
   goal.add(beam, new THREE.Mesh(new Parts().cyl(0.09, 0.09, 4, 0xffffff, 0, 2, 0).box(1.6, 1.0, 0.06, 0xff5d8f, 0.82, 3.4, 0).build(), MAT));
   goal.visible = false; scene.add(goal);
