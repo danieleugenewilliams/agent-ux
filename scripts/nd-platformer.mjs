@@ -354,7 +354,7 @@ async function kill(S) {
 }
 process.on('exit', () => { killSync(shared); closeServer(); });
 for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(sig, () => { kill(shared).finally(() => { closeServer(); process.exit(code); }); });
-const HARD_TIMEOUT_MS = 30 * 60 * 1000;
+const HARD_TIMEOUT_MS = 60 * 60 * 1000;   // all three parts take 30-40 minutes on a busy machine
 setTimeout(() => { console.error(`hard timeout: over ${HARD_TIMEOUT_MS / 60000} min; closing Chrome`); kill(shared).finally(() => { closeServer(); process.exit(2); }); }, HARD_TIMEOUT_MS).unref();
 
 async function connect(S) {
