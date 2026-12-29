@@ -1,0 +1,738 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cube Cooperation</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;700;900&display=swap" rel="stylesheet">
+<style>
+  :root { --ink: #14213a; --paper: #fff8ea; --go: #ffc83d; --go-d: #c98a00; --c1: #ff6b4a; --c2: #2f9bff;
+    --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px); --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px); }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--ink); color: var(--paper); font: 700 17px/1.35 'Rubik', system-ui, sans-serif;
+    user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  canvas#c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  button { font: inherit; color: inherit; border: 0; cursor: pointer; touch-action: manipulation; }
+  button:focus-visible { outline: 4px solid #fff; outline-offset: 3px; }
+
+  /* full-screen panels: title, pause, level done */
+  .screen { position: fixed; inset: 0; z-index: 30; display: none; overflow: auto; padding: calc(14px + var(--st)) calc(16px + var(--sr)) calc(14px + var(--sb)) calc(16px + var(--sl)); }
+  .screen.on { display: flex; }
+  .screen > .in { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 18px; text-align: center; }
+  #title { background: rgba(20,33,58,.62); }
+  #pause, #done { background: rgba(20,33,58,.72); }
+  h1 { margin: 0; font-size: clamp(38px, 8.4vmin, 84px); line-height: .95; font-weight: 900; letter-spacing: -.02em; }
+  h1 span { display: block; } h1 span + span { color: var(--go); }
+  h2 { margin: 0; font-size: clamp(32px, 7vmin, 60px); line-height: 1; font-weight: 900; }
+  .big { min-height: 60px; padding: 10px 40px; font-size: 26px; font-weight: 900; border-radius: 16px; background: var(--go); color: var(--ink); box-shadow: 0 6px 0 var(--go-d); }
+  .big:active { transform: translateY(4px); box-shadow: 0 2px 0 var(--go-d); }
+  .btn { min-height: 52px; padding: 8px 22px; border-radius: 14px; background: #31466f; box-shadow: 0 4px 0 #1c2b49; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+  .levels { display: flex; gap: 10px; }
+  .lv { position: relative; width: clamp(50px, 15vw, 68px); height: clamp(50px, 15vw, 68px); font-size: 27px; font-weight: 900; border-radius: 14px; background: #31466f; box-shadow: 0 5px 0 #1c2b49; }
+  .lv.on { background: var(--paper); color: var(--ink); box-shadow: 0 5px 0 #b9ae95; }
+  .lv:disabled { background: #26375b; color: #7f8fb3; cursor: default; }
+  .lv svg { position: absolute; right: -7px; top: -9px; width: 26px; height: 26px; }
+  .who { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; }
+  .pl { background: rgba(20,33,58,.78); border-radius: 18px; padding: 12px 14px 14px; }
+  .pl b { display: block; margin-bottom: 8px; }
+  .sw { display: flex; gap: 4px; }
+  .sw button { width: 46px; height: 46px; padding: 0; background: none; border-radius: 12px; display: grid; place-items: center; }
+  .sw i { width: 32px; height: 32px; border-radius: 9px; background: var(--c); }
+  .sw button.on i { width: 38px; height: 38px; box-shadow: 0 0 0 4px #fff; }
+  .sw button:disabled { opacity: .22; cursor: default; }
+  .keys { margin-top: 10px; font-size: 14px; font-weight: 500; }
+  kbd { font: inherit; font-weight: 700; background: rgba(255,255,255,.18); border-radius: 6px; padding: 1px 7px; }
+  html.touch .keys { display: none; }
+  @media (max-height: 460px) {   /* a phone on its side */
+    .screen > .in { gap: 10px; } #title h1 { font-size: 34px; } #title h1 span { display: inline; }
+    .pl { padding: 6px 12px 8px; } .pl b { margin-bottom: 2px; } .lv { width: 50px; height: 50px; } .big { min-height: 52px; font-size: 22px; } .keys { margin-top: 4px; }
+  }
+
+  /* in play */
+  #hud { position: fixed; z-index: 10; display: none; pointer-events: none; align-items: center; justify-content: space-between; gap: 8px; }
+  #hud.on { display: flex; }
+  #lname { font-size: clamp(16px, 4.2vmin, 24px); font-weight: 900; white-space: nowrap; text-shadow: 0 2px 6px rgba(0,0,0,.45); }
+  #keysHeld { display: flex; gap: 4px; min-width: 30px; } #keysHeld svg { width: 32px; height: 32px; filter: drop-shadow(0 2px 3px rgba(0,0,0,.5)); }
+  #pauseBtn { pointer-events: auto; width: 48px; height: 48px; padding: 0; border-radius: 14px; background: rgba(20,33,58,.6); display: grid; place-items: center; }
+  #pauseBtn svg { width: 24px; height: 24px; }
+  /* the hint sits in the top bar, never over the room; where the bar is narrow it stands in for the level's name for a few seconds */
+  #hint { position: fixed; z-index: 11; transform: translate(-50%, -50%); width: max-content; line-height: 1.2; text-wrap: balance; background: var(--paper); color: var(--ink); border-radius: 14px; padding: 9px 16px; text-align: center; pointer-events: none; opacity: 0; transition: opacity .35s; }
+  #hint.on { opacity: 1; } #hint.tight { font-size: 15px; padding: 6px 12px; }
+  #lname { transition: opacity .35s; } #hud:has(+ #hint.on.tight) #lname { opacity: 0; }
+
+  /* on a keyboard: each player's grab key, in their corner, only while they are beside a block */
+  .tip { position: fixed; z-index: 11; bottom: calc(16px + var(--sb)); padding: 9px 14px; border-radius: 14px; background: rgba(20,33,58,.8); border: 3px solid var(--c1); pointer-events: none; opacity: 0; transition: opacity .2s; }
+  #tip0 { left: calc(16px + var(--sl)); } #tip1 { right: calc(16px + var(--sr)); border-color: var(--c2); }
+  .tip.on { opacity: 1; } html.touch .tip { display: none; }
+
+  /* the two touch pads: each owns its own part of the screen (see TwoPads) */
+  .pad { position: fixed; z-index: 20; display: none; touch-action: none; }
+  .pad.on { display: block; }
+  .pad::before { content: ''; position: absolute; inset: 6px; border-radius: 22px; background: var(--c); opacity: .2; }
+  .stick, .knob, .grab { position: absolute; border-radius: 50%; pointer-events: none; }
+  .stick { width: 112px; height: 112px; margin: -56px 0 0 -56px; background: rgba(255,255,255,.16); border: 3px solid var(--c); }
+  .knob { left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px; background: var(--c); box-shadow: 0 3px 8px rgba(0,0,0,.35); }
+  .grab { width: 72px; height: 72px; margin: -36px 0 0 -36px; display: none; place-items: center; align-content: center; background: rgba(20,33,58,.75); border: 3px solid var(--c); font-size: 12px; font-weight: 900; line-height: 1; }
+  .grab.on { display: grid; } .grab.held { background: var(--c); }
+  .grab svg { width: 28px; height: 28px; }
+  #loading { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; text-align: center; padding: 20px; background: var(--ink); font-size: 22px; }
+  @media (prefers-reduced-motion: reduce) { #hint { transition: none; } }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="loading">Loading…</div>
+
+<div id="title" class="screen"><div class="in">
+  <h1><span>Cube</span> <span>Cooperation</span></h1>
+  <div class="who" id="who"></div>
+  <div class="levels" id="levels"></div>
+  <button class="big" id="playBtn">Play</button>
+</div></div>
+
+<div id="hud">
+  <div id="lname"></div><div id="keysHeld"></div>
+  <button id="pauseBtn" aria-label="Pause"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="4" width="5" height="16" rx="1.5"/><rect x="14" y="4" width="5" height="16" rx="1.5"/></svg></button>
+</div>
+<div id="hint" role="status"></div>
+<div class="tip" id="tip0"><kbd>Space</kbd> grab</div>
+<div class="tip" id="tip1"><kbd>Enter</kbd> grab</div>
+
+<div id="pause" class="screen"><div class="in">
+  <h2>Paused</h2>
+  <div id="pauseHint"></div>
+  <div class="keys"><b>Player 1</b> <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> grab <kbd>Space</kbd> &nbsp; <b>Player 2</b> <kbd>↑</kbd> <kbd>←</kbd> <kbd>↓</kbd> <kbd>→</kbd> grab <kbd>Enter</kbd></div>
+  <button class="big" id="resumeBtn">Keep playing</button>
+  <div class="row"><button class="btn" id="againBtn">Restart level</button><button class="btn" id="soundBtn"></button><button class="btn" id="homeBtn">All levels</button></div>
+</div></div>
+
+<div id="done" class="screen"><div class="in">
+  <h2 id="doneT">You got out!</h2>
+  <button class="big" id="nextBtn">Next cube</button>
+  <div class="row"><button class="btn" id="replayBtn">Play it again</button><button class="btn" id="levelsBtn">All levels</button></div>
+</div></div>
+
+<script id="cube-rules">
+/* ===========================================================================
+Cube Cooperation: the rules (issue #404).
+Pure: no DOM, no three.js, no clock and no random numbers. The whole game is one plain JSON state plus
+  Rules.step(S, [input1, input2])     one tick (1/60 s); each input is { dir: null | 0 up | 1 right | 2 down | 3 left, grab: bool }
+so the drawing, the keyboard, the touch pads and scripts/cc-levels.mjs all sit outside it, and a second device can be added later
+by sending the inputs. The same start and the same inputs always give the same game.
+
+Map letters:  # wall   . floor   1 2 where the players start   E the way out (both players must stand on it)
+  a b c d   floor buttons: door A B C D is open while a player or a block is on a button with its letter
+  k m       keys: the first player to touch lock K or M with that key opens it for good. Keys are shared.
+  o         a block: walk into it to push it; hold grab and walk away from it to pull it
+Lasers: { x, y, dir } is the wall square a beam comes out of. on/off/at (in moves) make it blink; without them it stays on.
+A block, a wall or a closed door stops a beam. A hit only sends that player back to the last square they stood on outside every beam.
+=========================================================================== */
+const Rules = (() => {
+  const MOVE = 12, DIZZY = 36;                       // ticks: one square, and the pause after a laser hit
+  const DX = [0, 1, 0, -1], DY = [-1, 0, 1, 0];
+  const LEVELS = [
+    { name: 'Hold the Door', hint: 'One holds the button. One goes through.',
+      map: ['...EE....',
+            '.........',
+            '......a..',
+            '####A####',
+            '.........',
+            '.........',
+            '..a......',
+            '...1.2...',
+            '.........'], lasers: [] },
+    { name: 'Push It', hint: 'A block can hold a button too.',
+      map: ['...EE....',
+            '.........',
+            '####B####',
+            '.....#...',
+            '.....#.o.',
+            '.b...A...',
+            '.....#...',
+            '.a...#..a',
+            '.1.2.#...'], lasers: [] },
+    { name: 'Laser Run', hint: 'Wait for the laser to blink off. Get the key.',
+      map: ['EE..#...k.',
+            '...c#.....',
+            '#C###.....',
+            '....#.....',
+            '..c.#.....',
+            '#K###.....',
+            '....A...a.',
+            '....######',
+            '.a........',
+            '.1.2......'],
+      lasers: [{ x: 4, y: 1, dir: 1, on: 7, off: 7, at: 0 }, { x: 4, y: 3, dir: 1, on: 7, off: 7, at: 5 }, { x: 4, y: 5, dir: 1, on: 7, off: 7, at: 10 }] },
+    { name: 'Block the Beam', hint: 'A block stops a laser. GRAB it to pull it back.',
+      map: ['EE..#.....k',
+            '....#......',
+            '....#......',
+            '#B###......',
+            '....#......',
+            '....#..o...',
+            '#K###......',
+            '..b.A......',
+            '....#......',
+            '.a..#....a.',
+            '.1.2#......'],
+      lasers: [{ x: 4, y: 0, dir: 1 }] },
+    { name: 'All Together', hint: 'Use every trick! GRAB a block to pull it.',
+      map: ['EE.#k#....m',
+            '...#.#.....',
+            '#M##.#.....',
+            '.....#.o...',
+            '...d.#.....',
+            '.....###K##',
+            '##D###.....',
+            '.....#...d.',
+            '.....A.....',
+            '.a...#...a.',
+            '.1.2.#.....'],
+      lasers: [{ x: 5, y: 0, dir: 1 }, { x: -1, y: 4, dir: 1, on: 8, off: 6, at: 0 }, { x: 3, y: 2, dir: 1, on: 6, off: 6, at: 3 }] },
+  ];
+
+  // ---- the parts of a level that never change
+  const cache = [];
+  function level(n) {
+    if (cache[n]) return cache[n];
+    const D = LEVELS[n], h = D.map.length, w = D.map[0].length;
+    const L = { n, w, h, name: D.name, hint: D.hint, tile: D.map.join('').split(''), lasers: D.lasers, starts: [], blocks: [], keys: [], exits: [], plates: [], doors: [] };
+    L.tile.forEach((c, i) => {
+      if (c === '1' || c === '2') L.starts[c - 1] = i;
+      else if (c === 'o') L.blocks.push(i);
+      else if (c === 'k' || c === 'm') L.keys.push({ i, id: c });
+      else if (c === 'E') L.exits.push(i);
+      else if (c >= 'a' && c <= 'd') L.plates.push({ i, id: c });
+      else if (c >= 'A' && c <= 'Z') L.doors.push({ i, id: c.toLowerCase(), lock: c === 'K' || c === 'M' });
+      if ('12okm'.includes(c)) L.tile[i] = '.';
+    });
+    L.danger = new Set(); L.steady = new Set();       // every square a beam could ever reach / a beam that never blinks could reach
+    for (const z of L.lasers) for (let x = z.x + DX[z.dir], y = z.y + DY[z.dir]; inside(L, x, y) && L.tile[y * w + x] !== '#'; x += DX[z.dir], y += DY[z.dir]) { L.danger.add(y * w + x); if (!z.on) L.steady.add(y * w + x); }
+    return cache[n] = L;
+  }
+  const inside = (L, x, y) => x >= 0 && y >= 0 && x < L.w && y < L.h;
+
+  function start(n) {
+    const L = level(n), body = (i) => ({ x: i % L.w, y: Math.floor(i / L.w), px: i % L.w, py: Math.floor(i / L.w), m: 0 });
+    return { level: n, tick: 0, won: false, taken: [], opened: [], blocks: L.blocks.map(body),
+      players: L.starts.map((i) => ({ ...body(i), dir: 0, zap: 0, safe: i, grip: false })), events: [] };
+  }
+
+  // ---- questions about a state
+  const cell = (L, o) => o.y * L.w + o.x;
+  const stillIn = (o, x, y) => (o.x === x && o.y === y) || (o.m > 0 && o.px === x && o.py === y);   // a body still leaving a square is in it
+  const blockAt = (S, x, y) => S.blocks.find((b) => b.x === x && b.y === y);
+  function blockBeside(S, p) {                       // which way is there a block to grab? The way the player faces first; -1 for none
+    const P = S.players[p];
+    for (const d of [P.dir, 0, 1, 2, 3]) if (blockAt(S, P.x + DX[d], P.y + DY[d])) return d;
+    return -1;
+  }
+  const pressed = (S, id) => {                       // is any button with this letter held down?
+    const L = level(S.level), on = (o) => L.tile[cell(L, o)] === id;
+    return S.players.some(on) || S.blocks.some(on);
+  };
+  // A lock stays open once opened. A button door is open only while its button is held. If it shuts under a player or a block it lifts
+  // them up on top: the player can hop down on either side, but nobody else can come in, so standing in a doorway doesn't prop it open.
+  function doorOpen(S, x, y) {
+    const L = level(S.level), id = L.tile[y * L.w + x].toLowerCase();
+    if (id === 'k' || id === 'm') return S.opened.includes(id);
+    return pressed(S, id);
+  }
+  const isDoor = (t) => t >= 'A' && t <= 'Z' && t !== 'E';
+  const isOpen = (S, x, y) => { const L = level(S.level); if (!inside(L, x, y)) return false; const t = L.tile[y * L.w + x]; return t !== '#' && (!isDoor(t) || doorOpen(S, x, y)); };
+  const lit = (z, tick) => !z.on || (Math.floor(tick / MOVE) + z.at) % (z.on + z.off) < z.on;
+  // the squares a beam covers now: from its wall square on, until a wall, a closed door or a block
+  function beam(S, z) {
+    const L = level(S.level), out = [];
+    for (let x = z.x + DX[z.dir], y = z.y + DY[z.dir]; isOpen(S, x, y) && !blockAt(S, x, y); x += DX[z.dir], y += DY[z.dir]) out.push(y * L.w + x);
+    return out;
+  }
+
+  // ---- one player's move: returns true if the player moved. The only place a body changes square, apart from sendBack.
+  function move(S, p, dir, grab) {
+    const L = level(S.level), P = S.players[p], nx = P.x + DX[dir], ny = P.y + DY[dir];
+    const go = (o, x, y) => { o.px = o.x; o.py = o.y; o.x = x; o.y = y; o.m = MOVE; };
+    const someoneIn = (x, y) => S.players.some((q) => stillIn(q, x, y));
+    const held = grab && dir === (P.dir + 2) % 4 ? blockAt(S, P.x + DX[P.dir], P.y + DY[P.dir]) : null;   // walking away from a grabbed block
+    if (!held) P.dir = dir;
+    const t = inside(L, nx, ny) ? L.tile[ny * L.w + nx] : '#', id = t.toLowerCase();
+    if ((t === 'K' || t === 'M') && !S.opened.includes(id) && S.taken.includes(id)) { S.opened.push(id); S.events.push({ t: 'unlock', id, p }); }
+    if (!isOpen(S, nx, ny)) return false;
+    const b = blockAt(S, nx, ny);
+    if (b) {
+      const bx = nx + DX[dir], by = ny + DY[dir];
+      if (held || b.m > 0 || !isOpen(S, bx, by) || blockAt(S, bx, by) || someoneIn(bx, by) || L.tile[by * L.w + bx] === 'E') return false;   // never onto the way out
+      go(b, bx, by); S.events.push({ t: 'push', p });
+    }
+    const ox = P.x, oy = P.y;
+    if (held && (held.m > 0 || S.players.some((q) => q !== P && stillIn(q, ox, oy)) || L.tile[oy * L.w + ox] === 'E')) return false;
+    go(P, nx, ny);
+    if (held) { go(held, ox, oy); S.events.push({ t: 'push', p }); }
+    return true;
+  }
+  // a player has reached a square without being hit on the way: it may be their new safe square, or hold a key
+  function arrive(S, p) {
+    const L = level(S.level), P = S.players[p], i = cell(L, P);
+    if (!L.danger.has(i)) P.safe = i;
+    for (const k of L.keys) if (k.i === i && !S.taken.includes(k.id)) { S.taken.push(k.id); S.events.push({ t: 'key', id: k.id, p }); }
+  }
+  // a laser hit: back to the last safe square (or, if a block is there now, the nearest free square to it)
+  function sendBack(S, p) {
+    const L = level(S.level), P = S.players[p], seen = new Set([P.safe]), q = [P.safe];
+    let to = P.safe;
+    while (q.length) {
+      const i = q.shift(), x = i % L.w, y = Math.floor(i / L.w);
+      if (!blockAt(S, x, y) && !L.danger.has(i)) { to = i; break; }
+      for (let d = 0; d < 4; d++) { const j = i + DX[d] + DY[d] * L.w; if (isOpen(S, x + DX[d], y + DY[d]) && !seen.has(j)) { seen.add(j); q.push(j); } }
+    }
+    P.px = P.x; P.py = P.y; P.x = to % L.w; P.y = Math.floor(to / L.w); P.m = 0; P.zap = DIZZY; P.safe = to;
+    S.events.push({ t: 'zap', p });
+  }
+  const home = (S) => S.players.every((P) => level(S.level).tile[cell(level(S.level), P)] === 'E');
+
+  function step(S, inputs) {
+    S.events = [];
+    if (S.won) return S;
+    for (const b of S.blocks) if (b.m > 0) b.m--;
+    S.players.forEach((P, p) => { if (P.m > 0 && --P.m === 0) arrive(S, p); });
+    S.players.forEach((P, p) => {
+      const I = inputs[p] || {};
+      if (P.zap > 0) { P.zap--; return; }
+      const b = I.grab ? blockBeside(S, p) : -1;
+      if (P.m === 0 && b >= 0) P.dir = b;             // taking hold turns the player to the block
+      if (P.m === 0 && I.dir != null) move(S, p, I.dir, !!I.grab);
+      P.grip = b >= 0 && blockBeside(S, p) >= 0;
+    });
+    const L = level(S.level);
+    for (const z of L.lasers) if (lit(z, S.tick)) {
+      const hit = beam(S, z);
+      S.players.forEach((P, p) => { if (!P.zap && hit.includes(P.m > MOVE / 2 ? P.py * L.w + P.px : cell(L, P))) sendBack(S, p); });
+    }
+    S.tick++;
+    if (home(S) && S.players.every((P) => P.m === 0 && !P.zap)) { S.won = true; S.events.push({ t: 'won' }); }
+    return S;
+  }
+  return { MOVE, DX, DY, LEVELS, level, start, step, move, arrive, sendBack, pressed, doorOpen, isOpen, isDoor, blockAt, blockBeside, lit, beam, home };
+})();
+</script>
+
+<script>
+/* ===========================================================================
+TwoPads: the on-screen controls for two players on one screen (issue #404).
+Family Knockout's TouchPad owns the whole screen for one player; here each player has a zone of their own, and every finger (pointerId)
+belongs to the zone it came down in until it lifts, so two people can steer at the same time.
+  const pads = TwoPads.create();      pads.place([rect1, rect2])   put the zones there; null hides them
+  pads.read(p) -> { dir, grab }       dir is 0 up, 1 right, 2 down, 3 left or null; a quick flick still counts as one move
+  pads.offerGrab(p, bool)             shows GRAB only while there is a block to grab. Tap it to take hold, tap again to let go.
+=========================================================================== */
+const TwoPads = (() => {
+  const DEAD = 14, REACH = 40;
+  const HAND = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 12V6.5a1.5 1.5 0 0 1 3 0V11m0-5.5a1.5 1.5 0 0 1 3 0V11m0-4.5a1.5 1.5 0 0 1 3 0V12m0-3.500a1.500 1.500 0 0 1 3 0V15a6 6 0 0 1-6 6h-1a6 6 0 0 1-5-2.700L3.500 14a1.600 1.600 0 0 1 2.600-1.800L7 13.500"/></svg>';
+  function create() {
+    const pads = [0, 1].map((p) => {
+      const el = document.createElement('div'); el.className = 'pad'; el.dataset.p = p + 1; el.style.setProperty('--c', `var(--c${p + 1})`);
+      el.innerHTML = `<div class="stick"><div class="knob"></div></div><div class="grab">${HAND}GRAB</div>`;
+      document.body.appendChild(el);
+      const P = { el, stick: el.children[0], knob: el.children[0].children[0], grab: el.children[1], rect: null, home: null, gpos: null, finger: null, ox: 0, oy: 0, dir: null, tap: null, held: false, offer: false };
+      const set = (dx, dy) => {
+        const d = Math.hypot(dx, dy), k = d > REACH ? REACH / d : 1;
+        P.knob.style.transform = `translate(${dx * k}px, ${dy * k}px)`;
+        const was = P.dir;
+        P.dir = d < DEAD ? null : Math.abs(dx) > Math.abs(dy) * (was === 1 || was === 3 ? 0.8 : 1.25) ? (dx > 0 ? 1 : 3) : (dy > 0 ? 2 : 0);   // leans to the way it was going
+        if (P.dir != null && P.dir !== was) P.tap = P.dir;
+      };
+      const local = (e) => [e.clientX - P.rect.x, e.clientY - P.rect.y];
+      el.addEventListener('pointerdown', (e) => {
+        e.preventDefault(); const [x, y] = local(e);
+        try { el.setPointerCapture(e.pointerId); } catch {}
+        if (P.offer && Math.hypot(x - P.gpos.x, y - P.gpos.y) < 46) { P.held = !P.held; P.grab.classList.toggle('held', P.held); return; }
+        if (P.finger != null) return;
+        // the stick comes to the finger, but stays whole inside its zone
+        P.finger = e.pointerId; P.ox = Math.max(58, Math.min(P.rect.w - 58, x)); P.oy = Math.max(58, Math.min(P.rect.h - 58, y));
+        P.stick.style.left = P.ox + 'px'; P.stick.style.top = P.oy + 'px'; set(x - P.ox, y - P.oy);
+      });
+      el.addEventListener('pointermove', (e) => { if (e.pointerId === P.finger) { const [x, y] = local(e); set(x - P.ox, y - P.oy); } });
+      P.letGo = () => { P.finger = null; P.dir = null; P.knob.style.transform = ''; if (P.home) { P.stick.style.left = P.home.x + 'px'; P.stick.style.top = P.home.y + 'px'; } };
+      const up = (e) => { if (e.pointerId === P.finger) P.letGo(); };
+      el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up); el.addEventListener('lostpointercapture', up);
+      for (const t of ['touchstart', 'touchmove']) el.addEventListener(t, (e) => e.preventDefault(), { passive: false });   // no zoom, scroll or callout on iOS
+      return P;
+    });
+    const api = {
+      place(rects) {
+        pads.forEach((P, p) => {
+          const r = rects && rects[p]; P.el.classList.toggle('on', !!r); P.rect = r || null;
+          if (!r) { P.letGo(); return; }
+          Object.assign(P.el.style, { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px' });
+          // tall zone (screen on its side): grab above the stick. Wide or square zone (screen upright): grab in the top outer corner
+          const tall = r.h > r.w * 1.35;
+          P.home = tall ? { x: r.w / 2, y: r.h - 82 } : { x: p === 0 ? Math.max(70, r.w * 0.36) : Math.min(r.w - 70, r.w * 0.64), y: r.h - 72 };
+          P.gpos = tall ? { x: r.w / 2, y: r.h - 200 } : { x: p === 0 ? r.w - 46 : 46, y: 48 };
+          P.grab.style.left = P.gpos.x + 'px'; P.grab.style.top = P.gpos.y + 'px';
+          P.letGo();
+        });
+      },
+      read(p) { return { dir: pads[p].tap ?? pads[p].dir, grab: pads[p].held }; },
+      took(p) { pads[p].tap = null; },
+      offerGrab(p, on) { const P = pads[p]; if (P.offer === on) return; P.offer = on; P.grab.classList.toggle('on', on); if (!on) { P.held = false; P.grab.classList.remove('held'); } },
+      clear() { pads.forEach((P) => { P.letGo(); P.tap = null; P.held = false; P.grab.classList.remove('held'); }); },
+      get state() { const box = (e) => { const r = e.getBoundingClientRect(); return r.width ? { x: r.x, y: r.y, w: r.width, h: r.height } : null; };
+        return pads.map((P) => ({ dir: P.dir, held: P.held, offer: P.offer, zone: box(P.el), stick: box(P.stick), grab: box(P.grab) })); },
+    };
+    return api;
+  }
+  return { create };
+})();
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+
+const $ = (id) => document.getElementById(id);
+const TICK = 1 / 60;
+const COLOURS = ['#ff6b4a', '#2f9bff', '#2fbf71', '#ffc02e', '#a86bff', '#ff6fb0'];
+const HUES = ['#2f9f97', '#7a62d6', '#3f74d8', '#c4568c', '#cf7436'];           // each cube has its own walls
+const SIGN = { a: '#ffab1a', b: '#9a5cff', c: '#17b26f', d: '#ff4f9a', k: '#e23c3c', m: '#1a9fd0' };   // buttons, doors, keys and locks: colour and shape
+
+// ---- saved progress: this game's own key, and only that key
+const Save = (() => {
+  const KEY = 'cube-cooperation:v1', d = { done: [false, false, false, false, false], colours: [0, 1], sound: true };
+  try {
+    const v = JSON.parse(localStorage.getItem(KEY)) || {};
+    if (Array.isArray(v.done)) d.done = d.done.map((_, i) => v.done[i] === true);
+    if (Array.isArray(v.colours) && v.colours.length === 2 && v.colours.every((c) => Number.isInteger(c) && COLOURS[c]) && v.colours[0] !== v.colours[1]) d.colours = v.colours;
+    if (v.sound === false) d.sound = false;
+  } catch {}
+  return { d, write() { try { localStorage.setItem(KEY, JSON.stringify(d)); } catch {} } };
+})();
+const unlocked = (n) => n === 0 || Save.d.done[n] || Save.d.done[n - 1];
+
+// ---- sounds, made in the browser
+const Sound = (() => {
+  let ac = null;
+  const note = (f, t, len, type = 'triangle', vol = 0.12, to = f) => {
+    if (!ac || !Save.d.sound) return;
+    const o = ac.createOscillator(), g = ac.createGain(), s = ac.currentTime + t;
+    o.type = type; o.frequency.setValueAtTime(f, s); o.frequency.exponentialRampToValueAtTime(to, s + len);
+    g.gain.setValueAtTime(vol, s); g.gain.exponentialRampToValueAtTime(0.001, s + len); o.connect(g).connect(ac.destination); o.start(s); o.stop(s + len);
+  };
+  const S = {
+    wake() { try { ac ??= new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} },
+    press() { note(440, 0, 0.12, 'sine', 0.12, 660); }, release() { note(520, 0, 0.12, 'sine', 0.08, 330); },
+    push() { note(110, 0, 0.14, 'square', 0.04, 80); }, zap() { note(700, 0, 0.3, 'sawtooth', 0.06, 120); },
+    key() { [660, 880, 1320].forEach((f, i) => note(f, i * 0.08, 0.2)); }, unlock() { [330, 494, 659].forEach((f, i) => note(f, i * 0.07, 0.22)); },
+    won() { [523, 659, 784, 1047, 1319].forEach((f, i) => note(f, i * 0.11, 0.35)); },
+  };
+  return S;
+})();
+
+// ---- drawing: everything below reads the game state and never changes it
+const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(32, 1, 0.5, 200);
+scene.add(new THREE.HemisphereLight('#ffffff', '#8a7f9c', 1.9));
+const sun = new THREE.DirectionalLight('#fff2d8', 2.1); sun.position.set(-5, 14, 7); sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024);
+Object.assign(sun.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8, near: 1, far: 40 }); sun.shadow.radius = 4; sun.shadow.bias = -0.0008; scene.add(sun);
+
+const canvasTex = (w, h, draw) => { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d')); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; };
+function drawSign(g, id, s) {                                 // one shape per letter, so colour is never the only clue
+  g.beginPath(); const c = s / 2, r = s * 0.3;
+  if (id === 'a') g.arc(c, c, r, 0, 7);
+  else if (id === 'b') { g.moveTo(c, c - r * 1.1); g.lineTo(c + r * 1.15, c + r * 0.85); g.lineTo(c - r * 1.15, c + r * 0.85); g.closePath(); }
+  else if (id === 'c') g.rect(c - r * 0.88, c - r * 0.88, r * 1.76, r * 1.76);
+  else if (id === 'd') for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, q = i % 2 ? r * 0.52 : r * 1.2; g[i ? 'lineTo' : 'moveTo'](c + Math.cos(a) * q, c + Math.sin(a) * q); }
+  else { g.arc(c, c - r * 0.35, r * 0.55, 0, 7); g.moveTo(c - r * 0.25, c); g.lineTo(c + r * 0.25, c); g.lineTo(c + r * 0.45, c + r); g.lineTo(c - r * 0.45, c + r); g.closePath(); }   // a keyhole
+  g.fill();
+}
+const signTex = {}; for (const id in SIGN) signTex[id] = canvasTex(128, 128, (g) => { g.fillStyle = SIGN[id]; g.fillRect(0, 0, 128, 128); g.fillStyle = '#fff'; drawSign(g, id, 128); });
+const discTex = {}; for (const id of 'abcd') discTex[id] = canvasTex(128, 128, (g) => { g.fillStyle = SIGN[id]; g.fillRect(0, 0, 128, 128); g.fillStyle = '#fff'; g.translate(64, 64); g.scale(0.8, 0.8); g.translate(-64, -64); drawSign(g, id, 128); });
+const tileTex = canvasTex(128, 128, (g) => { g.fillStyle = '#fff'; g.fillRect(0, 0, 128, 128); g.fillStyle = 'rgba(20,33,58,.16)'; g.fillRect(0, 0, 128, 5); g.fillRect(0, 0, 5, 128); g.fillStyle = 'rgba(255,255,255,.9)'; });
+const blockTex = canvasTex(128, 128, (g) => {
+  g.fillStyle = '#c98a4b'; g.fillRect(0, 0, 128, 128); g.fillStyle = '#e6b06f'; g.fillRect(12, 12, 104, 104); g.fillStyle = '#8a5526';
+  for (let i = 0; i < 4; i++) { g.save(); g.translate(64, 64); g.rotate(i * Math.PI / 2); g.beginPath(); g.moveTo(0, -44); g.lineTo(15, -25); g.lineTo(-15, -25); g.fill(); g.restore(); }
+});
+const numTex = (n, col) => canvasTex(128, 128, (g) => { g.fillStyle = col; g.fillRect(0, 0, 128, 128); g.fillStyle = '#fff'; g.font = '900 92px Rubik, system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(n, 64, 70); });
+const skyTex = canvasTex(128, 128, (g) => { const G = g.createLinearGradient(0, 0, 0, 128); G.addColorStop(0, '#6fd0ff'); G.addColorStop(0.7, '#e8fbff'); G.addColorStop(0.71, '#8ed36a'); G.addColorStop(1, '#5fb04a'); g.fillStyle = G; g.fillRect(0, 0, 128, 128); g.fillStyle = '#fff'; for (const [x, y, r] of [[34, 40, 11], [48, 36, 14], [62, 42, 10], [92, 24, 8], [102, 22, 10]]) { g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); } g.fillStyle = '#ffe37a'; });
+
+const mat = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.75, ...o });
+const mesh = (geo, m, x = 0, y = 0, z = 0, cast = true) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.castShadow = cast; o.receiveShadow = true; return o; };
+
+function makeBuddy(p) {                                       // a cube-shaped friend with a big number on top
+  const G = new THREE.Group(), body = new THREE.Group(), col = COLOURS[Save.d.colours[p]], skin = mat(col, { roughness: 0.5 });
+  body.add(mesh(new RoundedBoxGeometry(0.62, 0.6, 0.58, 4, 0.14), skin, 0, 0.42, 0));
+  const num = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.36), new THREE.MeshStandardMaterial({ map: numTex(p + 1, col), roughness: 0.6 }));
+  num.rotation.x = -Math.PI / 2; num.position.y = 0.722; G.userData.num = num; body.add(num);
+  const white = mat('#ffffff', { roughness: 0.3 }), dark = mat('#14213a', { roughness: 0.3 });
+  for (const s of [-1, 1]) {
+    body.add(mesh(new THREE.SphereGeometry(0.105, 16, 12), white, s * 0.14, 0.5, 0.26, false), mesh(new THREE.SphereGeometry(0.055, 12, 10), dark, s * 0.135, 0.5, 0.345, false));
+    const foot = mesh(new RoundedBoxGeometry(0.2, 0.14, 0.26, 2, 0.06), dark, s * 0.16, 0.07, 0.03); body.add(foot); (G.userData.feet ??= []).push(foot);
+    const hand = mesh(new THREE.SphereGeometry(0.09, 12, 10), skin, s * 0.36, 0.36, 0.06); body.add(hand); (G.userData.hands ??= []).push(hand);
+  }
+  const smile = mesh(new THREE.TorusGeometry(0.075, 0.018, 6, 14, Math.PI), dark, 0, 0.36, 0.29, false); smile.rotation.z = Math.PI; body.add(smile);
+  G.add(body); G.userData.body = body; return G;
+}
+function makeKey(id) {
+  const G = new THREE.Group(), m = mat(SIGN[id], { roughness: 0.3, metalness: 0.2, emissive: SIGN[id], emissiveIntensity: 0.25 });
+  const ring = mesh(new THREE.TorusGeometry(0.15, 0.055, 10, 20), m, 0, 0.2, 0); G.add(ring, mesh(new THREE.BoxGeometry(0.09, 0.42, 0.09), m, 0, -0.12, 0), mesh(new THREE.BoxGeometry(0.17, 0.08, 0.09), m, 0.1, -0.29, 0), mesh(new THREE.BoxGeometry(0.13, 0.08, 0.09), m, 0.08, -0.15, 0));
+  G.scale.setScalar(1.15); return G;
+}
+
+let room = null;                                              // everything built for the level on show
+const WALL = 0.6;                                             // inner walls are low, so nobody gets lost behind one
+function build(S) {
+  if (room) { scene.remove(room.g); room.g.traverse((o) => { if (o.isMesh || o.isPoints) { o.geometry.dispose(); for (const m of [].concat(o.material)) m.dispose(); } }); for (const b of room.buddies) b.userData.num.material.map.dispose(); room.floorTex.dispose(); room.wallTex.dispose(); }
+  const L = Rules.level(S.level), N = L.w, g = new THREE.Group(), hue = HUES[S.level], X = (i) => i % N - (N - 1) / 2, Z = (i) => Math.floor(i / N) - (N - 1) / 2;
+  scene.background = new THREE.Color(hue).multiplyScalar(0.16);
+  const floorTex = tileTex.clone(); floorTex.wrapS = floorTex.wrapT = THREE.RepeatWrapping; floorTex.repeat.set(N, N);
+  const wallTex = tileTex.clone(); wallTex.wrapS = wallTex.wrapT = THREE.RepeatWrapping; wallTex.repeat.set(N / 2, N / 2);
+  const floor = mesh(new THREE.PlaneGeometry(N, N), mat('#f3e6cd', { map: floorTex }), 0, 0, 0, false); floor.rotation.x = -Math.PI / 2; g.add(floor);
+  // the cube: five big inside faces and its glowing edges; the face nearest the players is left open to look in through
+  const face = (x, y, z, ry, dim) => { const m = mesh(new THREE.PlaneGeometry(N, N), mat(new THREE.Color(hue).multiplyScalar(dim), { map: wallTex }), x, y, z, false); m.rotation.y = ry; g.add(m); };
+  face(0, N / 2, -N / 2, 0, 1); face(-N / 2, N / 2, 0, Math.PI / 2, 0.82); face(N / 2, N / 2, 0, -Math.PI / 2, 0.82);
+  const edge = new THREE.MeshBasicMaterial({ color: new THREE.Color(hue).lerp(new THREE.Color('#fff'), 0.65) }), e = (w, h, d, x, y, z) => g.add(new THREE.Mesh(new THREE.BoxGeometry(w, h, d), edge).translateX(x).translateY(y).translateZ(z)), H = N / 2, t = 0.09;
+  for (const s of [-1, 1]) { e(t, N, t, s * H, H, -H); e(t, t, N, s * H, 0, 0); e(t, t, N, s * H, N, 0); e(t, N, t, s * H, H, H); }
+  e(N, t, t, 0, 0, -H); e(N, t, t, 0, N, -H); e(N, t, t, 0, 0, H);
+  // the way out: a doorway to the outside, and a mat with room for two
+  const ex = L.exits.reduce((a, i) => a + X(i), 0) / L.exits.length;
+  const out = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 1.7), new THREE.MeshBasicMaterial({ map: skyTex })); out.position.set(ex, 0.85, -H + 0.02); g.add(out);
+  const frame = mat('#fff8ea'); for (const s of [-1, 1]) g.add(mesh(new RoundedBoxGeometry(0.16, 1.86, 0.2, 2, 0.05), frame, ex + s * 0.98, 0.93, -H + 0.08)); g.add(mesh(new RoundedBoxGeometry(2.12, 0.18, 0.2, 2, 0.05), frame, ex, 1.8, -H + 0.08));
+  const mats = L.exits.map((i) => { const m = mesh(new RoundedBoxGeometry(0.9, 0.05, 0.9, 2, 0.02), mat('#ffd54a', { emissive: '#ffb300', emissiveIntensity: 0.25 }), X(i), 0.02, Z(i), false); g.add(m); return m; });
+  // inner walls
+  const walls = L.tile.map((c, i) => (c === '#' ? i : -1)).filter((i) => i >= 0);
+  const wm = new THREE.InstancedMesh(new RoundedBoxGeometry(1, WALL + 0.1, 1, 2, 0.05), mat(new THREE.Color(hue).lerp(new THREE.Color('#fff'), 0.28)), walls.length), M = new THREE.Matrix4();
+  walls.forEach((i, k) => wm.setMatrixAt(k, M.makeTranslation(X(i), WALL / 2 - 0.05, Z(i)))); wm.castShadow = wm.receiveShadow = true; g.add(wm);
+  const danger = new THREE.MeshBasicMaterial({ color: '#ff2d2d', transparent: true, opacity: 0.13, depthWrite: false });
+  for (const i of L.danger) { const d = new THREE.Mesh(new THREE.PlaneGeometry(1, 0.5), danger); d.rotation.x = -Math.PI / 2; d.position.set(X(i), 0.012, Z(i)); g.add(d); }
+  const plates = L.plates.map((p) => {
+    g.add(mesh(new THREE.CylinderGeometry(0.46, 0.48, 0.05, 28), mat('#ffffff'), X(p.i), 0.02, Z(p.i), false));
+    const side = mat(SIGN[p.id], { emissive: SIGN[p.id], emissiveIntensity: 0 }), top = mat('#ffffff', { map: discTex[p.id], emissive: SIGN[p.id], emissiveIntensity: 0 });
+    const m = mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.14, 28), [side, top, side], X(p.i), 0.1, Z(p.i)); m.rotation.y = Math.PI / 2; g.add(m); return { ...p, m, glow: [side, top] };
+  });
+  const doors = L.doors.map((d) => {
+    const side = mat(SIGN[d.id]), sign = mat('#ffffff', { map: signTex[d.id] });
+    const m = mesh(new THREE.BoxGeometry(0.97, WALL + 0.06, 0.97), [side, side, sign, side, sign, side], X(d.i), 0, Z(d.i)); g.add(m); return { ...d, m, up: 1 };
+  });
+  const keys = L.keys.map((k) => { const m = makeKey(k.id); m.position.set(X(k.i), 0.6, Z(k.i)); g.add(m); return { ...k, m }; });
+  const blocks = S.blocks.map(() => { const m = mesh(new RoundedBoxGeometry(0.9, 0.84, 0.9, 3, 0.07), mat('#ffffff', { map: blockTex })); g.add(m); return m; });
+  const lasers = L.lasers.map((z) => {
+    const dx = Rules.DX[z.dir], dz = Rules.DY[z.dir], x = z.x - (N - 1) / 2 + dx * 0.5, y = z.y - (N - 1) / 2 + dz * 0.5;
+    const box = mesh(new RoundedBoxGeometry(0.24, 0.4, 0.4, 2, 0.06), mat('#22304f'), x + dx * 0.06, 0.38, y + dz * 0.06), eye = new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 10), new THREE.MeshBasicMaterial({ color: '#ff3b3b' })); eye.position.set(x + dx * 0.18, 0.38, y + dz * 0.18);
+    const rod = (r, c, o) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 1, 10), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o, depthWrite: false })); m.rotation.z = Math.PI / 2; g.add(m); return m; };
+    g.add(box, eye); return { z, x, y, dx, eye, core: rod(0.045, '#fff0f0', 1), glow: rod(0.12, '#ff2020', 0.55), len: 1 };
+  });
+  const buddies = S.players.map((_, p) => { const b = makeBuddy(p); g.add(b); return b; });
+  buddies.forEach((b) => { b.userData.spread = 0; b.userData.yaw = 0; b.rotation.y = 0; });
+  // confetti for the end
+  const n = 160, geo = new THREE.BufferGeometry(), pos = new Float32Array(n * 3), cols = new Float32Array(n * 3), vel = [];
+  for (let i = 0; i < n; i++) { const c = new THREE.Color(COLOURS[i % 6]); cols.set([c.r, c.g, c.b], i * 3); pos.set([ex, 1.6, -H + 0.4], i * 3); const a = i * 2.399, v = 1.2 + (i % 7) * 0.45; vel.push([Math.cos(a) * v, 3.5 + (i % 5) * 0.9, 1.5 + Math.abs(Math.sin(a)) * v * 1.2]); }
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  const confetti = new THREE.Points(geo, new THREE.PointsMaterial({ size: 0.17, vertexColors: true })); confetti.visible = false; confetti.frustumCulled = false; g.add(confetti);
+  scene.add(g); room = { g, N, L, ex, plates, doors, keys, blocks, lasers, buddies, mats, confetti, vel, floorTex, wallTex, downWas: {} };
+}
+
+const ease = (now, to, dt, rate) => now + (to - now) * (1 - Math.exp(-rate * dt));
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+function draw(S, alpha, dt, time) {
+  const { N, L } = room, c = (N - 1) / 2;
+  const slide = (o) => { const t = o.m > 0 ? Math.min(1, (Rules.MOVE - o.m + alpha) / Rules.MOVE) : 1; return [o.px + (o.x - o.px) * t - c, o.py + (o.y - o.py) * t - c, t]; };
+  for (const p of room.plates) {
+    const i = p.i, on = [...S.players, ...S.blocks].some((o) => o.y * N + o.x === i), any = Rules.pressed(S, p.id);
+    p.m.position.y = ease(p.m.position.y, on ? 0.045 : 0.1, dt, 20); for (const m of p.glow) m.emissiveIntensity = ease(m.emissiveIntensity, any ? 0.55 : 0, dt, 12);
+  }
+  const tops = new Map();
+  for (const d of room.doors) { d.up = ease(d.up, Rules.doorOpen(S, d.i % N, Math.floor(d.i / N)) ? 0 : 1, dt, 11); const h = WALL + 0.06, top = 0.025 + d.up * (h - 0.025); d.m.position.y = top - h / 2; tops.set(d.i, top); }
+  const ground = (o) => { const t = o.m > 0 ? 1 - o.m / Rules.MOVE : 1, a = tops.get(o.y * N + o.x) ?? 0, b = tops.get(o.py * N + o.px) ?? 0; return t > 0.5 ? a : b; };
+  S.blocks.forEach((b, k) => { const [x, z] = slide(b); room.blocks[k].position.set(x, 0.42 + ground(b), z); });
+  for (const k of room.keys) { k.m.visible = !S.taken.includes(k.id); k.m.rotation.y = calm ? 0 : Math.sin(time * 1.8) * 0.6; k.m.position.y = 0.62 + (calm ? 0 : Math.sin(time * 2.6) * 0.06); }
+  const same = S.players[0].x === S.players[1].x && S.players[0].y === S.players[1].y;
+  S.players.forEach((P, p) => {
+    const b = room.buddies[p], u = b.userData; let [x, z, t] = slide(P), y = ground(P);
+    u.spread = ease(u.spread, same ? (p ? 0.24 : -0.24) : 0, dt, 14);
+    let yaw = [Math.PI, Math.PI / 2, 0, -Math.PI / 2][P.dir], turn = 0;
+    if (P.zap > 0) { const q = Math.min(1, (36 - P.zap + alpha) / 18); x = P.px + (P.x - P.px) * q - c; z = P.py + (P.y - P.py) * q - c; y += Math.sin(q * Math.PI) * 0.8; turn = (1 - q) * Math.PI * 2; }
+    if (view.wonAt) { const q = Math.min(1, Math.max(0, (time - view.wonAt - p * 0.18) / 0.8)); x += (room.ex + (p ? 0.4 : -0.4) - x) * Math.min(1, q * 2); z -= q * 1.6; y += Math.abs(Math.sin(q * 9)) * 0.12 * (1 - q); yaw = Math.PI; b.visible = q < 1; }
+    let d = yaw - u.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); u.yaw += d * (1 - Math.exp(-18 * dt));
+    b.position.set(x + u.spread, y, z); b.rotation.y = u.yaw + turn; u.num.rotation.z = -b.rotation.y;      // the number always reads the right way up
+   
+    const walk = P.m > 0 ? Math.sin(t * Math.PI) : 0; u.body.position.y = walk * 0.07; u.feet.forEach((f, i) => { f.position.z = 0.03 + (P.m > 0 ? Math.sin((t + i) * Math.PI) * (i ? 1 : -1) * 0.1 : 0); });
+    u.hands.forEach((h, i) => h.position.set((i ? 1 : -1) * (P.grip ? 0.24 : 0.36), 0.36, ease(h.position.z, P.grip ? 0.4 : 0.06, dt, 16)));
+  });
+  for (const z of room.lasers) {
+    const on = Rules.lit(z.z, S.tick), soon = !on && Rules.lit(z.z, S.tick + 24), cells = Rules.beam(S, z.z), sx = z.x + z.dx * 0.2;
+    // up to the front of whatever stops it; a player in the way doesn't
+    const end = z.x + z.dx * (cells.length + (cells.length < N && Rules.blockAt(S, z.z.x + Rules.DX[z.z.dir] * (cells.length + 1), z.z.y) ? 0.05 : 0)), len = Math.max(0.01, Math.abs(end - sx));
+    const show = on ? 1 : soon ? (Math.floor(S.tick / 4) % 2 ? 0.45 : 0.1) : 0;
+    for (const m of [z.core, z.glow]) { m.scale.y = len; m.position.set((sx + end) / 2, 0.38, z.y); m.visible = show > 0; }
+    z.core.material.opacity = on ? 1 : show * 0.5; z.glow.material.opacity = 0.55 * (on ? 1 : show * 0.4); z.eye.material.color.set(on ? '#ff3b3b' : soon ? '#ffb03b' : '#5b6785');
+  }
+  room.mats.forEach((m, i) => { const on = S.players.some((P) => L.tile[P.y * N + P.x] === 'E' && P.y * N + P.x === L.exits[i]); m.material.emissiveIntensity = on ? 0.9 : 0.25 + (calm ? 0 : Math.sin(time * 3) * 0.12); });
+  room.confetti.visible = !!view.wonAt;
+  if (view.wonAt) { const t = time - view.wonAt, a = room.confetti.geometry.attributes.position; room.vel.forEach((v, i) => a.setXYZ(i, room.ex + v[0] * t, Math.max(0.03, 1.6 + v[1] * t - 4.9 * t * t), Math.min(room.N / 2, -room.N / 2 + 0.4 + v[2] * t))); a.needsUpdate = true; }
+}
+
+// ---- where things go: the touch pads get their part of the screen first, then the camera fits the whole floor into what is left
+const probe = document.createElement('div'); probe.style.cssText = 'position:fixed;visibility:hidden;padding:var(--st) var(--sr) var(--sb) var(--sl)'; document.body.appendChild(probe);
+const pads = TwoPads.create();
+const view = { state: 'title', touch: matchMedia('(pointer: coarse)').matches, rect: null, wonAt: 0, swoop: 0, dist: 20, off: [0, 0] };
+const LOOK = new THREE.Vector3(0, Math.sin(1.05), Math.cos(1.05));      // from the open side, high up: pushing the stick up always walks away
+function layout() {
+  const W = innerWidth, H = innerHeight, cs = getComputedStyle(probe), [st, sr, sb, sl] = ['Top', 'Right', 'Bottom', 'Left'].map((k) => parseFloat(cs['padding' + k]) || 0);
+  document.documentElement.classList.toggle('touch', view.touch);
+  const playing = view.state === 'play', withPads = view.touch && view.state !== 'title', bar = 54; let R, zones = null, hud;
+  if (withPads && W > H) {
+    const cw = Math.max(118, Math.min(230, W * 0.19)); zones = [{ x: sl, y: st, w: cw, h: H - st - sb }, { x: W - sr - cw, y: st, w: cw, h: H - st - sb }];
+    R = { x: sl + cw + 4, y: st + bar, w: W - sl - sr - 2 * cw - 8, h: H - st - sb - bar - 4 }; hud = { x: R.x + 4, w: R.w - 8 };
+  } else if (withPads) {
+    const bh = Math.max(200, Math.min(330, H * 0.27)), w = (W - sl - sr) / 2; zones = [0, 1].map((p) => ({ x: sl + p * w, y: H - sb - bh, w, h: bh }));
+    R = { x: sl + 4, y: st + bar, w: W - sl - sr - 8, h: H - st - sb - bar - bh - 4 }; hud = { x: 12, w: W - 24 };
+  } else { R = { x: sl + 8, y: st + bar + 6, w: W - sl - sr - 16, h: H - st - sb - bar - 18 }; hud = { x: 20 + sl, w: W - 40 - sl - sr }; }
+  pads.place(playing ? zones : null);
+  Object.assign($('hud').style, { left: hud.x + 'px', width: hud.w + 'px', top: st + 3 + 'px', height: bar - 3 + 'px' });
+  const tight = hud.w < 860, room4 = hud.w - 56;            // the pause button keeps its place
+  $('hint').classList.toggle('tight', tight);
+  Object.assign($('hint').style, { left: hud.x + (tight ? room4 : hud.w) / 2 + 'px', top: st + bar / 2 + 1 + 'px', maxWidth: (tight ? room4 : hud.w - 480) + 'px' });
+  renderer.setSize(W, H, false); camera.clearViewOffset(); camera.aspect = W / H;
+  view.rect = R; if (!room) return;
+  // the nearest distance at which the floor and the foot of the back wall fit
+  let lo = 4, hi = 120, b = null;
+  for (let i = 0; i < 28; i++) { const d = (lo + hi) / 2; b = bounds(d); if (b.x1 - b.x0 <= R.w && b.y1 - b.y0 <= R.h) hi = d; else lo = d; }
+  b = bounds(hi); view.dist = hi; view.off = [(b.x0 + b.x1) / 2 - (R.x + R.w / 2), (b.y0 + b.y1) / 2 - (R.y + R.h / 2)];
+}
+function corners() {                                          // where the camera, as it stands now, puts the corners of the floor and the way out
+  const W = innerWidth, H = innerHeight, h = room.N / 2, v = new THREE.Vector3(), out = []; camera.updateMatrixWorld(); camera.updateProjectionMatrix();
+  for (const [x, y, z] of [[-h, 0, h], [h, 0, h], [-h, 0, -h], [h, 0, -h], [room.ex - 1.1, 1.9, -h], [room.ex + 1.1, 1.9, -h]]) { v.set(x, y, z).project(camera); out.push([(v.x + 1) / 2 * W, (1 - v.y) / 2 * H]); }
+  return out;
+}
+const box = (c) => ({ x0: Math.min(...c.map((p) => p[0])), x1: Math.max(...c.map((p) => p[0])), y0: Math.min(...c.map((p) => p[1])), y1: Math.max(...c.map((p) => p[1])) });
+const bounds = (d) => { camera.position.copy(LOOK).multiplyScalar(d); camera.lookAt(0, 0, 0); return box(corners()); };
+function aim(time) {
+  const W = innerWidth, H = innerHeight;
+  if (view.state === 'title') {                               // the cube seen from outside, turning a little
+    const a = calm ? 0.35 : Math.sin(time * 0.25) * 0.5, d = room.N * (W > H ? 2.9 : 4.4); camera.clearViewOffset();
+    camera.position.set(Math.sin(a) * d * 0.9, room.N * 0.5 + d * 0.33, Math.cos(a) * d * 0.9); camera.lookAt(0, room.N * 0.45, 0); return;
+  }
+  const q = calm ? 1 : Math.min(1, (time - view.swoop) / 1.1), k = 1 - (1 - q) ** 3;                 // flying in through the open side
+  camera.position.copy(LOOK).multiplyScalar(view.dist * (1.7 - 0.7 * k)); camera.position.y -= (1 - k) * view.dist * 0.7; camera.lookAt(0, (1 - k) * room.N * 0.4, 0);
+  camera.setViewOffset(W, H, view.off[0] * k, view.off[1] * k, W, H);
+}
+
+// ---- the players' inputs, kept apart from the game state: one { dir, grab } each, from the keyboard or that player's touch pad
+const KEYS = [{ KeyW: 0, KeyD: 1, KeyS: 2, KeyA: 3, Space: 'grab', KeyE: 'grab' }, { ArrowUp: 0, ArrowRight: 1, ArrowDown: 2, ArrowLeft: 3, Enter: 'grab', Slash: 'grab', ShiftRight: 'grab' }];
+const Input = {
+  down: [[], []], tap: [null, null], grab: [new Set(), new Set()],
+  read(p) { const t = pads.read(p), d = this.down[p]; return { dir: this.tap[p] ?? d[d.length - 1] ?? t.dir, grab: this.grab[p].size > 0 || t.grab }; },
+  took(p) { this.tap[p] = null; pads.took(p); },
+  clear() { this.down = [[], []]; this.tap = [null, null]; this.grab = [new Set(), new Set()]; pads.clear(); },
+};
+
+// ---- the game: one state, moved on by Rules.step at 60 ticks a second
+let S = Rules.start(0), manual = false, acc = 0, last = 0, now = 0, picked = 0, hintUntil = 0, doneTimer = 0;
+const offer = (p) => { const on = view.state === 'play' && !S.won && Rules.blockBeside(S, p) >= 0; pads.offerGrab(p, on); $('tip' + p).classList.toggle('on', on); };
+function tick() {
+  if (view.state !== 'play' || S.won) return;
+  const ready = S.players.map((P) => P.m <= 1 && !P.zap), down = {};
+  const was = room.downWas;
+  Rules.step(S, [Input.read(0), Input.read(1)]);
+  ready.forEach((r, p) => { if (r || S.players[p].zap) Input.took(p); });
+  for (const p of room.plates) down[p.id] = Rules.pressed(S, p.id);
+  for (const id in down) if (!!was[id] !== down[id]) Sound[down[id] ? 'press' : 'release']();
+  room.downWas = down;
+  for (const e of S.events) { Sound[e.t]?.(); if (e.t === 'key' || e.t === 'unlock') { showKeys(); hintUntil = Math.min(hintUntil, now + 0.01); } if (e.t === 'won') win(); }
+  [0, 1].forEach(offer);
+}
+const KEY_SVG = (id) => `<svg viewBox="0 0 24 24" fill="none" stroke="${SIGN[id]}" stroke-width="3.4" stroke-linecap="round"><circle cx="8" cy="8" r="4.500"/><path d="M11.500 11.500 20 20m-3.500-3.500 2.500-2.500"/></svg>`;
+const showKeys = () => { $('keysHeld').innerHTML = S.taken.filter((id) => !S.opened.includes(id)).map(KEY_SVG).join(''); };
+function show(state) {
+  view.state = state; Input.clear();
+  for (const id of ['title', 'pause', 'done']) $(id).classList.toggle('on', id === state);
+  $('hud').classList.toggle('on', state === 'play'); if (state !== 'play') $('hint').classList.remove('on');
+  layout(); [0, 1].forEach(offer);
+  const first = { title: 'playBtn', pause: 'resumeBtn', done: 'nextBtn' }[state]; if (first) $(first).focus({ preventScroll: true }); else document.activeElement?.blur?.();
+}
+function startLevel(n) {
+  clearTimeout(doneTimer); picked = n; S = Rules.start(n); view.wonAt = 0; acc = 0; build(S); view.swoop = now;
+  $('lname').textContent = `${n + 1}. ${Rules.LEVELS[n].name}`; $('hint').textContent = Rules.LEVELS[n].hint; showKeys();
+  show('play'); $('hint').classList.add('on'); hintUntil = now + 7;
+}
+function win() {
+  view.wonAt = now || 0.001; Save.d.done[S.level] = true; Save.write();
+  const n = S.level; doneTimer = setTimeout(() => {
+    const lastOne = n === Rules.LEVELS.length - 1;
+    $('doneT').textContent = lastOne ? 'You escaped every cube!' : 'You got out!'; $('nextBtn').textContent = lastOne ? 'All levels' : 'Next cube'; $('levelsBtn').style.display = lastOne ? 'none' : ''; show('done');
+  }, 1500);
+}
+function title() {
+  clearTimeout(doneTimer); if (!unlocked(picked)) picked = 0;
+  view.wonAt = 0; S = Rules.start(picked); build(S); menu(); show('title');
+}
+const STAR = '<svg viewBox="0 0 24 24" fill="#ffc83d" stroke="#14213a" stroke-width="1.800" stroke-linejoin="round"><path d="m12 2 3 6.500 7 .8-5.200 4.800 1.400 7L12 17.600 5.800 21.100l1.400-7L2 9.300l7-.8z"/></svg>';
+function menu() {
+  document.documentElement.style.setProperty('--c1', COLOURS[Save.d.colours[0]]); document.documentElement.style.setProperty('--c2', COLOURS[Save.d.colours[1]]);
+  const NAMES = ['orange', 'blue', 'green', 'yellow', 'purple', 'pink'];
+  $('who').innerHTML = [0, 1].map((p) => `<div class="pl"><b>Player ${p + 1}</b><div class="sw">${COLOURS.map((c, i) => `<button data-p="${p}" data-i="${i}" aria-label="Player ${p + 1}: ${NAMES[i]}" class="${Save.d.colours[p] === i ? 'on' : ''}" ${Save.d.colours[1 - p] === i ? 'disabled' : ''} style="--c:${c}"><i></i></button>`).join('')}</div>
+    <div class="keys">${p ? '<kbd>↑</kbd> <kbd>←</kbd> <kbd>↓</kbd> <kbd>→</kbd> grab <kbd>Enter</kbd>' : '<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> grab <kbd>Space</kbd>'}</div></div>`).join('');
+  $('levels').innerHTML = Rules.LEVELS.map((L, n) => `<button class="lv ${n === picked ? 'on' : ''}" data-n="${n}" aria-label="Level ${n + 1}: ${L.name}" ${unlocked(n) ? '' : 'disabled'}>${n + 1}${Save.d.done[n] ? STAR : ''}</button>`).join('');
+  $('soundBtn').textContent = Save.d.sound ? 'Sound is on' : 'Sound is off';
+}
+$('who').onclick = (e) => { const b = e.target.closest('button'); if (!b || b.disabled) return; Save.d.colours[+b.dataset.p] = +b.dataset.i; Save.write(); build(S); menu(); };
+$('levels').onclick = (e) => { const b = e.target.closest('button'); if (!b || b.disabled) return; picked = +b.dataset.n; S = Rules.start(picked); build(S); menu(); };
+$('playBtn').onclick = () => startLevel(picked);
+$('pauseBtn').onclick = () => pause();
+$('resumeBtn').onclick = () => show('play');
+$('againBtn').onclick = $('replayBtn').onclick = () => startLevel(S.level);
+$('homeBtn').onclick = $('levelsBtn').onclick = () => { picked = S.level; title(); };
+$('nextBtn').onclick = () => { if (S.level === Rules.LEVELS.length - 1) { picked = 0; title(); } else startLevel(S.level + 1); };
+$('soundBtn').onclick = () => { Save.d.sound = !Save.d.sound; Save.write(); menu(); };
+function pause() { if (view.state !== 'play' || S.won) return; $('pauseHint').textContent = Rules.LEVELS[S.level].hint; show('pause'); }
+
+addEventListener('keydown', (e) => {
+  Sound.wake();
+  if (e.code === 'Escape') { if (!e.repeat) { if (view.state === 'pause') show('play'); else pause(); } return; }
+  if (view.state !== 'play') { if (e.repeat && (e.code === 'Enter' || e.code === 'Space')) e.preventDefault(); return; }   // a held grab key never presses a menu button
+  KEYS.forEach((K, p) => {
+    const k = K[e.code]; if (k === undefined) return; e.preventDefault();
+    if (view.touch && !pads.state.some((z) => z.dir != null)) { view.touch = false; layout(); }
+    if (k === 'grab') Input.grab[p].add(e.code); else if (!e.repeat) { Input.down[p] = Input.down[p].filter((d) => d !== k).concat(k); Input.tap[p] = k; }
+  });
+});
+addEventListener('keyup', (e) => KEYS.forEach((K, p) => { const k = K[e.code]; if (k === undefined) return; if (k === 'grab') Input.grab[p].delete(e.code); else Input.down[p] = Input.down[p].filter((d) => d !== k); }));
+addEventListener('pointerdown', (e) => { Sound.wake(); if (e.pointerType === 'touch' && !view.touch) { view.touch = true; layout(); } }, true);
+addEventListener('blur', () => { Input.clear(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+addEventListener('contextmenu', (e) => e.preventDefault());
+addEventListener('resize', layout); addEventListener('orientationchange', () => setTimeout(layout, 200));
+
+function frame(t) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.1, last ? t / 1000 - last : 0); last = t / 1000; now += dt;
+  if (!manual && view.state === 'play') { acc += dt; while (acc >= TICK) { acc -= TICK; tick(); } }
+  if (hintUntil && now > hintUntil) { hintUntil = 0; $('hint').classList.remove('on'); }
+  draw(S, manual || view.state !== 'play' ? 0 : acc / TICK, dt, now); aim(now); renderer.render(scene, camera);
+}
+document.fonts?.ready.then(() => { if (view.state === 'title') build(S); });      // the number on each head uses the page font
+title(); $('loading').remove(); requestAnimationFrame(frame);
+
+// for tests and tools: read the game, start a level, and run the clock by hand. Nothing here can move a player or win a level.
+window.__cc = {
+  Rules, start: startLevel, title, manual(on) { manual = on; acc = 0; }, step(n = 1) { for (let i = 0; i < n; i++) tick(); },
+  get state() { return JSON.parse(JSON.stringify(S)); }, get screen() { return view.state; }, get pads() { return pads.state; }, get touch() { return view.touch; }, get swooping() { return now - view.swoop < 1.2; },
+  get floor() { aim(view.swoop + 9); const b = box(corners()); aim(now); return b; },   // where the floor and the way out are on screen, once the camera has flown in
+};
+</script>
+<script>
+  setTimeout(() => { if (!window.__cc) document.getElementById('loading').textContent = 'Cube Cooperation needs the internet to load. Check the connection, then open it again.'; }, 15000);
+</script>
+</body>
+</html>
