@@ -459,6 +459,7 @@ async function runLeak(C) {
 const PORTAL_RUNS = 6;
 async function runPortals(C) {
   await C.open(); await C.send('HeapProfiler.enable');
+  await C.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 180, deviceScaleFactor: 1, mobile: false });
   await C.ev(`(() => { const N = window.__nd, P = window.__P = ${JSON.stringify(portalPath)}; N.manual(true); N.start('endless', { seed: P.seed }); })()`);
   const runs = [];
   for (let i = 0; i < PORTAL_RUNS; i++) {

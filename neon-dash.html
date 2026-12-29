@@ -608,7 +608,7 @@ class Endless extends Level {
     if (pick < 0.9 && d > 0.2) {                                                               // a tower, a spike pit, a taller tower
       this.plat(b + 0.25, b + 3, h); this.s(b + 3.25, 2); this.plat(b + 3.5, b + 7, h + 1.5);
       if (this.r() < 0.5) this.coin((b + 5) * TPB, h + 2.7);
-      return 9 + rest;
+      return 10 + rest;                                                                        // room to land a jump off the top
     }
     this.slab(b, b + 2, 4.4); this.s(b + 1.25, 2); return 4 + rest;                           // spikes under a beam: even a full hold fits
   }
