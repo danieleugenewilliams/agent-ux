@@ -134,7 +134,7 @@
   <h2 id="doneT">You got out!</h2>
   <div class="note" id="doneWait">Your friend picks what comes next.</div>
   <button class="big" id="nextBtn">Next cube</button>
-  <div class="row"><button class="btn" id="replayBtn">Play it again</button><button class="btn" id="levelsBtn">All levels</button></div>
+  <div class="row"><button class="btn" id="replayBtn">Play it again</button><button class="btn" id="levelsBtn">All levels</button><button class="btn" id="doneLeaveBtn">Leave</button></div>
 </div></div>
 
 <div id="two" class="screen"><div class="in" id="twoIn"></div></div>
@@ -980,7 +980,7 @@ function show(state) {
   const joined = !!Two.sid, leads = joined && Two.own;        // on two devices one of them picks the cube, starts again and goes on
   for (const id of ['againBtn', 'homeBtn', 'nextBtn', 'replayBtn']) $(id).classList.toggle('hide', joined && !leads);
   $('levelsBtn').classList.toggle('hide', joined && !leads);
-  $('leaveBtn').classList.toggle('hide', !joined); $('doneWait').classList.toggle('hide', !joined || leads); $('keysOne').classList.toggle('hide', joined); $('keysTwo').classList.toggle('hide', !joined);
+  $('leaveBtn').classList.toggle('hide', !joined); for (const id of ['doneWait', 'doneLeaveBtn']) $(id).classList.toggle('hide', !joined || leads); $('keysOne').classList.toggle('hide', joined); $('keysTwo').classList.toggle('hide', !joined);
   if (state === 'two') { Two.focus(); return; }
   const first = { title: 'playBtn', pause: 'resumeBtn', done: leads || !joined ? 'nextBtn' : null }[state]; if (first) $(first).focus({ preventScroll: true }); else document.activeElement?.blur?.();
 }
@@ -1019,7 +1019,7 @@ $('playBtn').onclick = () => startLevel(picked);
 $('pauseBtn').onclick = () => pause();
 $('resumeBtn').onclick = () => resume();
 $('twoBtn').onclick = () => Two.open();
-$('leaveBtn').onclick = () => Two.leave();
+$('leaveBtn').onclick = $('doneLeaveBtn').onclick = () => Two.leave();
 $('againBtn').onclick = $('replayBtn').onclick = () => startLevel(S.level);
 $('homeBtn').onclick = $('levelsBtn').onclick = () => { picked = S.level; title(); };
 $('nextBtn').onclick = () => { if (S.level === Rules.LEVELS.length - 1) { picked = 0; title(); } else startLevel(S.level + 1); };

@@ -104,7 +104,7 @@ async function device(name) {
   if (!tgt) throw new Error('Chrome did not start (' + chromeBin + ')');
   const ws = S.ws = new WebSocket(tgt.webSocketDebuggerUrl); await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
   let id = 0; const pend = new Map(), gone = { result: { exceptionDetails: { text: 'Chrome closed the connection' } } };
-  const C = { name, errs: [], sent: [], sockets: 0 };
+  const C = { name, errs: [], sent: [], sockets: 0, got: 0 };
   ws.onclose = () => { for (const f of pend.values()) f(gone); pend.clear(); };
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data), P = m.params;
@@ -113,6 +113,7 @@ async function device(name) {
     else if (m.method === 'Runtime.consoleAPICalled' && P.type === 'error') C.errs.push('console.error: ' + P.args.map((a) => a.value ?? a.description).join(' '));
     else if (m.method === 'Log.entryAdded' && P.entry.level === 'error' && !/favicon|\/ww\b/.test((P.entry.url || '') + P.entry.text)) C.errs.push('log: ' + P.entry.text + ' ' + (P.entry.url || ''));     // a dropped line is logged by Chrome itself
     else if (m.method === 'Network.webSocketCreated') C.sockets++;
+    else if (m.method === 'Network.webSocketFrameReceived') C.got++;
     else if (m.method === 'Network.webSocketFrameSent') C.sent.push(P.response.payloadData);
   };
   const send = C.send = (method, params = {}) => new Promise((r) => { if (ws.readyState !== 1) return r(gone); const i = ++id; pend.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
@@ -241,7 +242,7 @@ async function runLive(ok, A, B, R) {
   };
   const wrong = await live(0); ok('level 1 in real time: both get out, and both screens say so', !wrong && await A.on('done') && await B.on('done'), wrong ?? [await A.two(), await B.two()]);
   const seen = (C) => C.ev(`[...document.querySelectorAll('#done button, #pause button')].filter((b) => b.getClientRects().length).map((b) => b.id).join()`);
-  ok("what comes next is the leader's to pick; the follower is told so", /nextBtn/.test(await seen(A)) && (await seen(B)) === '' && /friend picks/.test(await B.text('#done')), [await seen(A), await seen(B)]);
+  ok("what comes next is the leader's to pick; the follower is told so, and can only leave", /nextBtn/.test(await seen(A)) && (await seen(B)) === 'doneLeaveBtn' && /friend picks/.test(await B.text('#done')), [await seen(A), await seen(B)]);
   await A.press('Enter'); ok('Next cube opens level 2 on both', await A.until('window.__cc.state.level === 1') && await B.until('window.__cc.state.level === 1') && await B.on('play'), [await A.two(), await B.two()]);
   for (const [C, D] of [[A, B], [B, A]]) {
     await C.press('Escape'); ok(`pause on the ${C.name}: the other is told`, await C.on('pause') && await D.on('rest'), [await A.two(), await B.two()]); await C.shot(`laptop-${C.name}-pause`); await D.shot(`laptop-${D.name}-rest`);
@@ -353,14 +354,17 @@ async function runJunk(ok, A, B, R) {
   const beatOn = setInterval(() => { if (h.readyState === 1) h.put(good()); }, 200);
   await must('the stand-in could not lead', B.on('play'), B); const show0 = pick(await B.state());
   const L = Rules.level(3), wall = L.tile.indexOf('#'), E = L.tile.indexOf('E'), ex = E % L.w, ey = Math.floor(E / L.w);
-  const bad = [...wreck, ...[{ lv: 9 }, { lv: -1 }, { lv: '3' }, { lv: 'constructor' }, { at: EVIL }, { at: 'done' }, { me: 2 }, { col: [0, 0] }, { col: [EVIL, 1] }, { col: [0, 99] }, { col: null }, { id: 0 }, { ep: -1 }, { run: 0 }, { s: null }, { s: 'x' }, { s: [] },
-    withS((s) => { s.players = []; }), withS((s) => { s.players[0].x = wall % L.w; s.players[0].y = Math.floor(wall / L.w); }), withS((s) => { s.players[0].x = 1e9; }), withS((s) => { s.players[1].y = '3'; }), withS((s) => { s.players[1].m = 99; }), withS((s) => { s.players[0].dir = 7; }), withS((s) => { s.players[0].zap = -4; }), withS((s) => { s.players[0].safe = wall; }), withS((s) => { s.players[0].safe = 1e6; }), withS((s) => { delete s.players[1].grip; }),
-    withS((s) => { s.blocks = []; }), withS((s) => { s.blocks[0] = null; }), withS((s) => { s.blocks[0].x += 4; }), withS((s) => { s.taken = [EVIL]; }), withS((s) => { s.taken = ['z']; }), withS((s) => { s.opened = ['k']; }), withS((s) => { s.taken = 'k'; }), withS((s) => { s.tick = -1; }), withS((s) => { s.tick = 1.5; }), withS((s) => { s.won = 1; }), withS((s) => { s.won = true; })].map((o) => ({ ...good(), ...o }))];
+  // the believable ones first (in a wall, a door open with no key, won from the start): one without a shape could stop a careless page, and hide the rest
+  const bad = [...wreck, ...[withS((s) => { s.players[0].x = wall % L.w; s.players[0].y = Math.floor(wall / L.w); }), withS((s) => { s.opened = [L.keys[0].id]; }), withS((s) => { s.won = true; }), { lv: 9 }, { lv: -1 }, { lv: '3' }, { lv: 'constructor' }, { at: EVIL }, { at: 'done' }, { me: 2 }, { col: [0, 0] }, { col: [EVIL, 1] }, { col: [0, 99] }, { col: null }, { id: 0 }, { ep: -1 }, { run: 0 }, { s: null }, { s: 'x' },
+    withS((s) => { s.players[0].x = 1e9; }), withS((s) => { s.players[1].y = '3'; }), withS((s) => { s.players[1].m = 99; }), withS((s) => { s.players[0].dir = 7; }), withS((s) => { s.players[0].zap = -4; }), withS((s) => { s.players[0].safe = wall; }), withS((s) => { s.players[0].safe = 1e6; }), withS((s) => { delete s.players[1].grip; }),
+    withS((s) => { s.blocks = []; }), withS((s) => { s.blocks[0] = null; }), withS((s) => { s.blocks[0].x += 4; }), withS((s) => { s.taken = [EVIL]; }), withS((s) => { s.taken = ['z']; }), withS((s) => { s.taken = 'k'; }), withS((s) => { s.tick = -1; }), withS((s) => { s.tick = 1.5; }), withS((s) => { s.won = 1; }), withS((s) => { s.players = []; }), { s: [] }].map((o) => ({ ...good(), ...o }))];
+  clearInterval(beatOn);                                      // nothing good comes in between to paint over a bad one: each is given two frames to show itself
+  const hello = { t: 'hi', g: 'cc', v: V, id: 77, own: true, ep: 1 };      // said again it changes nothing, but the line isn't quiet: the relay itself drops some of the junk
+  const frames = () => B.ev('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))');
   await B.ev(`(() => { const look = () => { const t = window.__cc.two; return JSON.stringify([{ ...window.__cc.state, events: 0 }, t.sid, t.me, t.col, t.run, t.at, t.lv, t.screen]); }, was = look(); window.odd = []; window.looking = setInterval(() => { const x = look(); if (x !== was && window.odd.length < 5) window.odd.push(x); }, 4); return true; })()`);
-  for (const m of bad) { h.put(m === null ? 'null' : typeof m === 'object' && m.t === 'st' ? { ...m, n: ++n } : m); await sleep(12); } h.put(good()); await sleep(300); const shown = await B.state(), odd = await B.ev('clearInterval(window.looking), window.odd');
+  for (const m of bad) { const got = B.got + 2; h.put(hello); h.put(m === null ? 'null' : typeof m === 'object' && m.t === 'st' ? { ...m, n: ++n } : m); for (let i = 0; i < 40 && B.got < got; i++) await sleep(10); await frames(); } const shown = await B.state(), odd = await B.ev('clearInterval(window.looking), window.odd');
   ok(`a follower drops ${bad.length} broken or impossible messages: same cube, same places the whole time, nothing put on the page`, !odd.length && pick(shown) === show0 && await B.where() === 'play' && await quiet(B), [odd, await B.two(), shown]);
   h.put({ ...good(withS((s) => { s.tick = 60; s.players[0].dir = 1; })) }); await B.until('window.__cc.state.tick === 60'); h.put({ ...good(withS((s) => { s.tick = 90; })), n: 2 }); h.put(good(withS((s) => { s.tick = 30; }))); await sleep(300); ok('  an old or repeated one never turns it back', (await B.state()).tick === 60, (await B.state()).tick);
-  clearInterval(beatOn);
   const winS = withS((s) => { s.tick = 5; s.won = true; for (const P of s.players) { P.x = P.px = ex; P.y = P.py = ey; P.m = P.zap = 0; } }), can = Rules.home({ ...T, ...winS.s });
   h.put(good({ ...winS, run: 2 })); ok('  a cube first seen when it is already won shows as won but is not saved', can && await B.until('window.__cc.state.won') && JSON.stringify(await B.save()) === before, [can, await B.two(), await B.save()]);
   ok('  the save is as it was, colours and all', JSON.stringify(await B.save()) === before, await B.save()); w.close(); h.close();
@@ -413,6 +417,7 @@ async function runTouch(ok, A, B, R) {
     up: async (s) => { await C.touch('touchEnd', []); if (s.grab) { const g = (await C.ev('window.__cc.pads'))[C === A ? 0 : 1].grab; if (g) { await C.touch('touchStart', [[5, ...mid(g)]]); await C.touch('touchEnd', []); } held.set(C, false); } } });
   await A.size(1024, 768, true); await B.size(390, 844, true);
   for (const n of [0, 3]) { await begin(A, B, n); const wrong = await play(A, B, [A, B], n, { hands: fingers, look: async () => { await A.shot(`touch-play-${n + 1}-tablet`); await B.shot(`touch-play-${n + 1}-phone`); } }); ok(`level ${n + 1} by touch alone, a tablet and a phone together: both get out`, !wrong && await A.on('done') && await B.on('done'), wrong ?? [await A.two(), await B.two()]); if (n === 0) await each('done', [A, B], ['done'], '#done'), await A.size(1024, 768, true), await B.size(390, 844, true); }
+  await B.tap('#doneLeaveBtn'); ok('  the one who follows can leave from there, and the other is told', await B.on('title') && await A.on('wait') && /Your friend left/.test(await A.text()), [await B.two(), await A.two()]);
 }
 
 async function main() {
