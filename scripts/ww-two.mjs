@@ -415,6 +415,9 @@ async function runRelay() {
 async function runTogether(CA, CB) {
   const out = [], ok = (name, pass, got) => { out.push({ name, pass: !!pass, got: pass ? undefined : got }); return !!pass; };
   const timed = (name, t, pass = true) => { out.push({ name, pass: !!(t.pass && pass), unjudged: !!(t.unjudged && pass), got: t.pass && pass ? undefined : t }); };
+  // #422: a wait here for the other page to get somewhere ends as soon as it has; none of them says how fast it must be, so a busy machine
+  // gets 15 s (they were 1.5 to 14). What has a time limit is timed for itself: the 200 ms checks, and noticing a silent line (12 s)
+  for (const C of [CA, CB]) { const until = C.until; C.until = (expr, ms, step) => until(expr, Math.max(ms ?? 0, 15000), step); }
   let R = await startRelay({ ttl: 30 });
   for (const C of [CA, CB]) await C.send('Page.addScriptToEvaluateOnNewDocument', { source: NOTES });
   await CA.open(R.base, 320, 240, false); await CB.open(R.base, 320, 240, false);
