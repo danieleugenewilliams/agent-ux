@@ -57,7 +57,7 @@
 // Every Chrome also checks there were no page errors.
 //
 // timing (#422): the 200 ms checks pass only on times really seen under 200 ms: 10 moves each way and a change each way. While they
-//   run the pages do everything but the WebGL drawing itself (in software that stands a page still for 0.1 to 1 s a frame, and it
+//   run (and through the rides after them) the pages do everything but the WebGL drawing itself (in software that stands a page still for 0.1 to 1 s a frame, and it
 //   isn't two-player code). Each page notes when it stood still, less the time its own code was running. A time of 200 ms or more is
 //     - slow two-player code, if it's still 200 or more without the pauses of either page that the message or the drawing had to
 //       wait for: a FAIL at once, never retried;
@@ -467,7 +467,6 @@ async function runTogether(CA, CB) {
   timed(`the host spells at level 1 (${rA.mode}) and changes into a horse (${rA.form}); the other screen shows the horse within ${LIMIT} ms: ${rA.say}`, rA.t, rA.mode === 'tiles' && rA.form === 'horse');
   const rB = await change(CB, CA, 'lion');
   timed(`at the same time the joiner spells at level 2 (${rB.mode}) and changes into a lion; the host sees it within ${LIMIT} ms: ${rB.say}`, rB.t, rB.mode === 'type' && rB.form === 'lion');
-  await drawing(CA, true); await drawing(CB, true);
   const lv = [await CA.ev('window.__ww.progress()'), await CB.ev('window.__ww.progress()')];
   ok(`each keeps their own profile, level and words (${lv[0].level}: ${Object.keys(lv[0].words).join(',')}; ${lv[1].level}: ${Object.keys(lv[1].words).join(',')})`, lv[0].level === 1 && lv[1].level === 2 && lv[0].who === idA && lv[1].who === idB && lv[0].words.horse && lv[1].words.lion && !lv[0].words.lion && !lv[1].words.horse, lv);
   await inPage(CB, `return become('human');`);
@@ -479,26 +478,28 @@ async function runTogether(CA, CB) {
   ok(`a meet on either adds the animal to both books (the host's giraffe: ${!!bookB}; the joiner's fish: ${!!bookA}), each saved in its own player's book`, bookA && bookB && savedA.includes('giraffe') && savedA.includes('fish') && savedB.includes('giraffe') && savedB.includes('fish'), { savedA, savedB });
 
   // ---- riding: horse, elephant, rhino (#315), dolphin
+  // waits (#422: not fixed sleeps) until C draws its friend at p, as form f
+  const catchUp = (C, p, f) => C.until(`(() => { const q = window.__ww.peer(); return q && q.shown && q.last.f === '${f}' && Math.hypot(q.shown.x - ${p.x}, q.shown.z - ${p.z}) < 0.1; })()`);
   const ride = async (form, where) => {
     if (where) { await CA.ev(`window.__ww.teleport(${where.x}, ${where.z}); window.__ww.settle()`); }
     const f = await inPage(CA, `return become('${form}').form;`);
     let s = await CA.ev('window.__ww.state()');
-    await CB.ev(`window.__ww.teleport(${s.x + 1.6}, ${s.z + 0.8}); window.__ww.settle(); window.__ww.step(1)`); await sleep(350);
+    await CB.ev(`window.__ww.teleport(${s.x + 1.6}, ${s.z + 0.8}); window.__ww.settle(); window.__ww.step(1)`); await catchUp(CB, s, form);
     await CB.ev('window.__ww.step(1)');
     const can = await CB.ev('window.__ww.ride()');
-    const m = await CB.ev('window.__ww.mount()'); await sleep(250);
+    const m = await CB.ev('window.__ww.mount()'); await CA.until('window.__ww.ride().carrying');
     const rA0 = await CA.ev('window.__ww.ride()'), b0 = await CB.ev('window.__ww.state()');
     // the animal walks (real time, small steps), the rider comes along
     await CA.ev(`window.__ww.face(${form === 'dolphin' ? 'window.__DOLPHIN_YAW' : 0})`);
     for (let k = 0; k < 24; k++) { await CA.ev('window.__ww.input({ y: -1 }); window.__ww.step(4)'); await sleep(35); }
-    await CA.ev('window.__ww.input({})'); await sleep(350); await CB.ev('window.__ww.step(1)');
-    const sa = await CA.ev('window.__ww.state()'), sb = await CB.ev('window.__ww.state()'), seenA = await CA.ev('window.__ww.peer()');
+    await CA.ev('window.__ww.input({})'); const sa = await CA.ev('window.__ww.state()'); await catchUp(CB, sa, form); await CB.ev('window.__ww.step(1)');
+    const sb = await CB.ev('window.__ww.state()'); await catchUp(CA, sb, 'human'); const seenA = await CA.ev('window.__ww.peer()');
     const seatY = sa.y + window_seat(form);
     const moved = hd(b0, sb), close = hd(sa, sb);
     ok(`${form}: the human can ride (RIDE offered: ${can.can}), mounts (${m}); the ${form}'s screen carries them (${rA0.carrying})`, f === form && can.can && m && rA0.carrying, { f, can, m, rA0 });
     ok(`${form}: the ${form} walks ${moved.toFixed(1)} m and the rider comes along, sitting on its back (${close.toFixed(2)} m from its middle, ${(sb.y - sa.y).toFixed(2)} m up${form === 'dolphin' ? ', head above the sea' : ''}); on the ${form}'s screen too (${hd(seenA.shown, sa).toFixed(2)} m)`,
       moved > 6 && close < 0.8 && Math.abs(sb.y - seatY) < 0.35 + (form === 'dolphin' ? 0.6 : 0) && hd(seenA.shown, sa) < 0.6 && seenA.rd && (form !== 'dolphin' || sb.y + 1.78 > 0.3), { sa, sb, seenA, moved, close });
-    const off = await CB.ev('window.__ww.dismount()'); await sleep(250);
+    const off = await CB.ev('window.__ww.dismount()'); await CA.until('!window.__ww.ride().carrying');
     const sb2 = await CB.ev('window.__ww.state()'), r2 = await CB.ev('window.__ww.ride()'), rA2 = await CA.ev('window.__ww.ride()');
     const safe = form === 'dolphin' ? sb2.y > -1.4 && sb2.y < -1.0 && !sb2.under : Math.abs(sb2.y - sb2.ground) < 0.05 && sb2.grounded;
     ok(`${form}: HOP OFF puts the rider down beside it (${hd(sb2, sa).toFixed(1)} m away, ${form === 'dolphin' ? 'paddling at the top' : 'on the ground'}: y ${sb2.y}), and the ${form} carries no one (${rA2.carrying})`, off && !r2.on && safe && hd(sb2, sa) > 0.8 && hd(sb2, sa) < 4 && !rA2.carrying, { sb2, r2, rA2 });
@@ -518,16 +519,18 @@ async function runTogether(CA, CB) {
   // a form change drops the rider safely: back on land, the host a horse with a rider, then human
   await CA.ev(`window.__ww.teleport(${sA.x}, ${sA.z}); window.__ww.settle()`); await inPage(CA, `return become('horse');`);
   let s = await CA.ev('window.__ww.state()');
-  await CB.ev(`window.__ww.teleport(${s.x + 1.6}, ${s.z + 0.8}); window.__ww.settle()`); await sleep(350); await CB.ev('window.__ww.step(1)');
-  const m2 = await CB.ev('window.__ww.mount()'); await sleep(250);
+  await CB.ev(`window.__ww.teleport(${s.x + 1.6}, ${s.z + 0.8}); window.__ww.settle()`); await catchUp(CB, s, 'horse'); await CB.ev('window.__ww.step(1)');
+  const m2 = await CB.ev('window.__ww.mount()'); await CA.until('window.__ww.ride().carrying');
   await inPage(CA, `return become('human');`);
   const dropped = await CB.until('!window.__ww.ride().on', 1500, 10);
   await CB.ev('window.__ww.step(2)');
   const sb3 = await CB.ev('window.__ww.state()'); s = await CA.ev('window.__ww.state()');
-  const carry = await CA.ev('window.__ww.ride().carrying');
+  await CA.until('!window.__ww.ride().carrying'); const carry = await CA.ev('window.__ww.ride().carrying');
   ok(`a form change drops the rider: the horse turns human, the rider is put down beside them on the ground (${hd(sb3, s).toFixed(1)} m away, ${(sb3.y - sb3.ground).toFixed(2)} m off the ground), no one carried`, m2 && dropped && sb3.grounded && Math.abs(sb3.y - sb3.ground) < 0.05 && hd(sb3, s) > 0.8 && hd(sb3, s) < 4 && !carry, { m2, sb3, s });
   const refuse = await CB.ev('window.__ww.mount()');
   ok(`a human can't ride a human (${refuse})`, refuse === false, refuse);
+
+  await drawing(CA, true); await drawing(CB, true);   // the rides above are read from the game's state; from here on it's all drawn again
 
   // ---- a race: the host starts it, the joiner wins
   await CA.ev('window.__ww.manual(false)'); await CB.ev('window.__ww.manual(false)');
@@ -537,7 +540,7 @@ async function runTogether(CA, CB) {
     gA && gB && gA.marker.x === gB.marker.x && gA.marker.z === gB.marker.z && gB.countdown > 1 && gA.goal && gB.goal && gA.chip && gB.chip && gA.frozen, { gA, gB });
   const frz = await CA.ev(`(() => { const s0 = window.__ww.state(); window.__ww.manual(true); window.__ww.input({ y: -1 }); window.__ww.step(30); window.__ww.input({}); const s1 = window.__ww.state(); window.__ww.manual(false); return Math.hypot(s1.x - s0.x, s1.z - s0.z); })()`);
   ok(`nobody can move during the countdown (moved ${frz.toFixed(2)} m)`, frz < 0.01, frz);
-  await sleep(3300);
+  for (const C of [CA, CB]) await C.until('!window.__ww.game().frozen');   // the countdown
   await CB.ev(`window.__ww.teleport(${gA.marker.x + 1}, ${gA.marker.z})`);
   const rsB = await CB.until('window.__ww.game().result', 2500), rsA = await CA.until('window.__ww.game().result', 2500);
   const gA2 = await CA.ev('window.__ww.game()'), gB2 = await CB.ev('window.__ww.game()');
@@ -549,7 +552,7 @@ async function runTogether(CA, CB) {
   await CB.ev('window.__ww.startGame("tag", 7)');
   const tA = await CA.until('window.__ww.game() && window.__ww.game().kind === "tag" ? window.__ww.game() : null'), tB = await CB.until('window.__ww.game() && window.__ww.game().kind === "tag" ? window.__ww.game() : null');
   ok(`TAG starts on both from the joiner's pause menu (asked of the host, the referee): the joiner is it (${tB?.meIt}), the host isn't (${tA?.meIt}); chips "${tA?.chip}" / "${tB?.chip}"`, tA && tB && tA.id === tB.id && tB.meIt === true && tA.meIt === false, { tA, tB });
-  await sleep(3200);
+  for (const C of [CA, CB]) await C.until('!window.__ww.game().frozen');
   s = await CA.ev('window.__ww.state()');
   await CB.ev(`window.__ww.teleport(${s.x + 0.6}, ${s.z})`);
   const passed = await CA.until('window.__ww.game().meIt === true ? window.__ww.game() : null', 2000), passedB = await CB.until('window.__ww.game().meIt === false ? window.__ww.game() : null', 2000);
