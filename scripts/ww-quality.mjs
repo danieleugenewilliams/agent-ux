@@ -7,8 +7,10 @@
 //   surfaces - the ground (grass, sand, the wet shore, snow), rock, bark, leaves and the water, each drawn alone at each level with the game's own mesh:
 //             the noise, normal and roughness maps are each switched off in turn, and the pixels must change where that effect should
 //             be on (EXPECT.surfaces) and nowhere else; on Low, without its noise, a surface is the plain one it always was
-//   swimmers - a shark, an octopus and a dolphin under the water, seen from the air by day: on Medium and High each stands out from the water
-//             around it (how much darker it makes it, against how much the water's own brightness varies there) nearly as well as on Low.
+//   swimmers - a shark, an octopus and a dolphin under the water, seen by a swimming player through the game's own default camera (by day and by
+//             night), from just over the water, and from 3, 8 and 12 m up: on Medium and High each stands out from the water around it
+//             (how much darker it makes it, against how much the water's own brightness varies there) nearly as well as on Low, and as
+//             much of it does: a shape the ripples break up fails.
 //             Everything is compared with Low in the same run, at fixed moments of the ripples, so it doesn't hang on the machine
 //   grade   - every place has its own sky by day and by night, the fog is always the sky's colour (it hides where the loaded world
 //             ends), nothing jumps on a walk across a border
@@ -46,8 +48,9 @@ const EXPECT = {
   // the least each effect changes a surface where it is on, in steps of 255 for a pixel, on average (0: that surface hasn't got it).
   // Low's water is plain, with no ripples. Shore is the wet sand at the water's edge; roughness shows most there
   surfaces: { grass: [4, 2, 0.15], sand: [4, 2, 0.15], shore: [3, 2, 1], snow: [2, 1, 0.4], rock: [4, 2, 0.15], bark: [4, 2, 0.15], leaf: [4, 2, 0.15], water: [4, 2, 0.4] },
-  // a swimmer seen from the air, against Low's: how much darker it makes the water, and that over how much the water varies (#421)
-  swimmers: { dark: 0.9, clear: 0.5 },
+  // a swimmer seen through the water, against Low's (#421): how much darker it makes the water, that over how much the water varies, and
+  // whole: how much of its shape is darker than all but the darkest twentieth of the water around it
+  swimmers: { dark: 0.9, clear: 0.5, whole: 0.8 },
   ratio: { 1: { low: 0.85, medium: 1, high: 1 }, 1.5: { low: 1.275, medium: 1.5, high: 1.5 }, 2: { low: 1.275, medium: 1.5, high: 2 } },
 };
 const HI = 'av,form,met,seed,t,v,w,x,y,z', ST = 'f,g,k,rd,s,t,x,y,yaw,z';   // every field of the two messages that say how a player is
@@ -175,34 +178,42 @@ const RUNS = {
 
   async swimmers(C, url) {
     await C.open(url);
-    const r = await C.ev(`(() => { ${SETUP} const T = W.THREE, Q = W.quality, U = Q.SURF_U, S = W.SPAWN, gl = W.renderer.getContext(), out = {};
+    const r = await C.ev(`(() => { ${SETUP} const T = W.THREE, Q = W.quality, U = Q.SURF_U, S = W.SPAWN, gl = W.renderer.getContext(), out = { seen: {} };
       const open = (x, z) => [0, 1, 2, 3, 4, 5, 6, 7].every((k) => [0, 6, 12].every((q) => { const h = W.heightAt(x + Math.cos(k * 0.785) * q, z + Math.sin(k * 0.785) * q); return h < -3 && h > -7; }));
       let p = null; for (let q = 0; q < 2600 && !p; q += 10) for (let k = 0, n = Math.max(1, q / 8); k < n && !p; k++) { const a = k / n * 6.2832, x = S.x + Math.cos(a) * q, z = S.z + Math.sin(a) * q; if (open(x, z)) p = { x, z }; }
-      W.become('eagle'); W.teleport(p.x, p.z, 20); W.settle(); W.P.y = 20; W.P.under = false; W.step(1); W.render();
-      const water = [...Q.Surf.meshes.water], keep = new Set([...water, ...Q.Surf.meshes.ground]); for (const o of W.scene.children) if (!o.isLight && !keep.has(o)) o.visible = false;
-      const sun = W.scene.children.find((o) => o.isDirectionalLight), toSun = Math.atan2(sun.position.x - sun.target.position.x, sun.position.z - sun.target.position.z);
+      // the game's own camera, as a swimming player has it when play starts: how high it is, how far behind and how it is tipped
+      W.teleport(p.x, p.z); W.look(0); W.step(60); W.render(); const swim = { up: W.camera.position.y - W.SEA, back: W.P.z - W.camera.position.z, pitch: W.cam.pitch, form: W.P.form, swimming: W.SEA - W.heightAt(W.P.x, W.P.z) > 1.25 };
+      const water = [...Q.Surf.meshes.water], keep = new Set([...water, ...Q.Surf.meshes.ground]), sun = W.scene.children.find((o) => o.isDirectionalLight);
       const cam = new T.PerspectiveCamera(W.camera.fov, innerWidth / innerHeight, 0.1, 300), pink = new T.MeshBasicMaterial({ color: 0xff00ff, fog: false, toneMapped: false });
+      // from the air it is in the middle of the view; from by the water it is 6 m past the player and a little to the side
+      const low = (up) => ({ up, d: swim.back + 6 * Math.cos(0.25), off: 6 * Math.sin(0.25), pitch: swim.pitch }), AIR = [{ up: 8, pitch: 0.5 }, { up: 12, pitch: 0.8 }], LOW = [low(0.5), low(swim.up), low(3)];
+      for (const time of ['day', 'night']) { if (time === 'night') { W.become('wolf'); W.step(130); W.power(); W.step(150); out.night = W.state().day; } else out.day = W.state().day;
+      W.become('eagle'); W.teleport(p.x, p.z, 20); W.settle(); W.P.y = 20; W.P.under = false; W.step(1); W.render();
+      for (const o of W.scene.children) if (!o.isLight && !keep.has(o)) o.visible = false;
+      const toSun = Math.atan2(sun.position.x - sun.target.position.x, sun.position.z - sun.target.position.z);
       for (const level of ['low', 'medium', 'high']) { Q.pick(level); const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
         const grab = () => { W.renderer.render(W.scene, cam); const b = new Uint8Array(w * h * 4), l = new Float32Array(w * h); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, b); for (let i = 0; i < l.length; i++) l[i] = 0.2126 * b[i * 4] + 0.7152 * b[i * 4 + 1] + 0.0722 * b[i * 4 + 2]; return [l, b]; };
-        for (const type of ['shark', 'octopus', 'dolphin']) for (const [up, pitch] of [[8, 0.5], [12, 0.8]]) for (const side of ['to the sun', 'from the sun']) {
-          const yaw = toSun + (side === 'to the sun' ? 0 : Math.PI), y = type === 'octopus' ? W.heightAt(p.x, p.z) : W.SEA - W.FORMS[type].cruise, d = (W.SEA + up - y) / Math.tan(pitch);
-          cam.position.set(p.x - Math.sin(yaw) * d, W.SEA + up, p.z - Math.cos(yaw) * d); cam.lookAt(p.x, y, p.z); cam.updateMatrixWorld();
+        for (const type of ['shark', 'octopus', 'dolphin']) for (const v of time === 'day' ? [...LOW, ...AIR] : [LOW[1]]) for (const side of ['to the sun', 'from the sun']) {
+          const yaw = toSun + (side === 'to the sun' ? 0 : Math.PI), y = type === 'octopus' ? W.heightAt(p.x, p.z) : W.SEA - W.FORMS[type].cruise, d = v.d ?? (W.SEA + v.up - y) / Math.tan(v.pitch), off = v.off || 0, sy = Math.sin(yaw), cy = Math.cos(yaw);
+          cam.position.set(p.x - sy * d - cy * off, W.SEA + v.up, p.z - cy * d + sy * off); cam.lookAt(cam.position.x + sy, cam.position.y - Math.tan(v.pitch), cam.position.z + cy); cam.updateMatrixWorld();
           const m = W.makeModel(type), parts = []; m.position.set(p.x, y, p.z); m.rotation.y = yaw + 1.9; W.scene.add(m); m.traverse((o) => { if (o.isMesh) parts.push([o, o.material]); });
           // where it is on the screen
           for (const [o] of parts) o.material = pink; water.forEach((o) => { o.visible = false; }); const spot = grab()[1]; water.forEach((o) => { o.visible = true; }); for (const [o, q] of parts) o.material = q;
           const on = new Uint8Array(w * h); let n = 0, x0 = w, x1 = 0, y0 = h, y1 = 0; for (let i = 0; i < on.length; i++) if (spot[i * 4] > 240 && spot[i * 4 + 1] < 15 && spot[i * 4 + 2] > 240) { on[i] = 1; n++; x0 = Math.min(x0, i % w); x1 = Math.max(x1, i % w); y0 = Math.min(y0, i / w | 0); y1 = Math.max(y1, i / w | 0); }
-          let dark = 0, vary = 0; const bw = x1 - x0 + 1, bh = y1 - y0 + 1, TIMES = [0, 3.3];
-          for (const t of TIMES) { U.uTime.value = t; m.visible = false; const [none] = grab(); m.visible = true; const [full] = grab(); let s = 0, ss = 0, c = 0, a = 0;
+          let dark = 0, vary = 0, whole = 0; const bw = x1 - x0 + 1, bh = y1 - y0 + 1, TIMES = [0, 3.3];
+          for (const t of TIMES) { U.uTime.value = t; m.visible = false; const [none] = grab(); m.visible = true; const [full] = grab(); const sea = [], it = []; let s = 0, ss = 0, a = 0;
             // the water around it, as far off as it is long and high
-            for (let q = Math.max(0, y0 - bh); q <= Math.min(h - 1, y1 + bh); q++) for (let x = Math.max(0, x0 - bw); x <= Math.min(w - 1, x1 + bw); x++) { const i = q * w + x; if (on[i]) a += none[i] - full[i]; else { s += none[i]; ss += none[i] ** 2; c++; } }
-            dark += a / n / TIMES.length; vary += Math.sqrt(Math.max(0, ss / c - (s / c) ** 2)) / TIMES.length; }
-          W.scene.remove(m); (out[type + ' from ' + up + ' m up, looking ' + side] ||= {})[level] = { dark: +dark.toFixed(1), vary: +vary.toFixed(1), clear: +(dark / Math.max(1, vary)).toFixed(2), px: n };
-        } }
-      return { out, day: W.state().day, p }; })()`);
-    ok('open water was found, by day', !!r.p && r.day === 1, r);
-    for (const [k, o] of Object.entries(r.out)) for (const l of ['medium', 'high']) {
-      const a = o[l], b = o.low;
-      ok(`${k}: on ${l} it is ${a.dark} darker in water that varies by ${a.vary} (${a.clear}); on Low ${b.dark} and ${b.vary} (${b.clear})`, a.px > 100 && b.px > 100 && a.dark >= b.dark * EXPECT.swimmers.dark && a.clear >= b.clear * EXPECT.swimmers.clear, o);
+            for (let q = Math.max(0, y0 - bh); q <= Math.min(h - 1, y1 + bh); q++) for (let x = Math.max(0, x0 - bw); x <= Math.min(w - 1, x1 + bw); x++) { const i = q * w + x; if (on[i]) { a += none[i] - full[i]; it.push(full[i]); } else { s += none[i]; ss += none[i] ** 2; sea.push(none[i]); } }
+            const c = sea.length, dim = Float32Array.from(sea).sort()[Math.floor(c / 20)];
+            dark += a / n / TIMES.length; vary += Math.sqrt(Math.max(0, ss / c - (s / c) ** 2)) / TIMES.length; whole += it.filter((l) => l < dim).length / n / TIMES.length; }
+          W.scene.remove(m); (out.seen[type + (v === LOW[1] ? ' from the swimming view by ' + time : ' from ' + v.up + ' m up') + ', looking ' + side] ||= {})[level] = { dark: +dark.toFixed(1), vary: +vary.toFixed(1), clear: +(dark / Math.max(1, vary)).toFixed(2), whole: +whole.toFixed(2), px: n };
+        } } }
+      return { ...out, swim, p }; })()`);
+    ok('open water was found, and it was looked at by day and by night', !!r.p && r.day === 1 && r.night === 0, r);
+    ok(`the swimming view is the game's own: ${r.swim.up.toFixed(1)} m up, ${r.swim.back.toFixed(1)} m behind, tipped ${r.swim.pitch}`, r.swim.form === 'human' && r.swim.swimming && r.swim.up > 1 && r.swim.up < 2.5 && r.swim.back > 3 && r.swim.pitch > 0.2 && r.swim.pitch < 0.5, r.swim);
+    for (const [k, o] of Object.entries(r.seen)) for (const l of ['medium', 'high']) {
+      const a = o[l], b = o.low, E = EXPECT.swimmers;
+      ok(`${k}: on ${l} it is ${a.dark} darker in water that varies by ${a.vary} (${a.clear}), ${Math.round(a.whole * 100)}% of it clear; on Low ${b.dark} and ${b.vary} (${b.clear}), ${Math.round(b.whole * 100)}%`, a.px > 100 && b.px > 100 && a.dark >= b.dark * E.dark && a.clear >= b.clear * E.clear && a.whole >= b.whole * E.whole, o);
     }
   },
 
