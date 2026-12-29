@@ -4,6 +4,9 @@
 //   levels  - the table's effects and values for Low, Medium and High are exactly the ones pinned here (EXPECT: a new effect adds a
 //             row there too), and what is really on at each level is read from the renderer, the lights and the drawn pixels, not from
 //             the table, on screens with 1, 1.5 and 2 pixels a point; changing level compiles no shader
+//   surfaces - the ground (grass, sand, the wet shore, snow), rock, bark, leaves and the water, each drawn alone at each level with the game's own mesh:
+//             the noise, normal and roughness maps are each switched off in turn, and the pixels must change where that effect should
+//             be on (EXPECT.surfaces) and nowhere else; on Low, without its noise, a surface is the plain one it always was
 //   grade   - every place has its own sky by day and by night, the fog is always the sky's colour (it hides where the loaded world
 //             ends), nothing jumps on a walk across a border
 //   auto    - Auto's rules, through the game's own frame loop on a made-up frame clock: slow, fast, borderline and mixed frames,
@@ -31,9 +34,15 @@ import { fileURLToPath } from 'node:url';
 const EXPECT = {
   table: {
     toneMapping: { low: 'film', medium: 'film', high: 'film' },
+    noise: { low: true, medium: true, high: true },
+    normals: { low: false, medium: true, high: true },
+    roughness: { low: false, medium: true, high: true },
     grade: { low: true, medium: true, high: true },
     sharpness: { low: { cap: 1.5, scale: 0.85 }, medium: { cap: 1.5, scale: 1 }, high: { cap: 2, scale: 1 } },
   },
+  // the least each effect changes a surface where it is on, in steps of 255 for a pixel, on average (0: that surface hasn't got it).
+  // Low's water is plain, with no ripples. Shore is the wet sand at the water's edge; roughness shows most there
+  surfaces: { grass: [4, 2, 0.15], sand: [4, 2, 0.15], shore: [3, 2, 1], snow: [2, 1, 0.4], rock: [4, 2, 0.15], bark: [4, 2, 0.15], leaf: [4, 2, 0.15], water: [4, 2, 0.4] },
   ratio: { 1: { low: 0.85, medium: 1, high: 1 }, 1.5: { low: 1.275, medium: 1.5, high: 1.5 }, 2: { low: 1.275, medium: 1.5, high: 2 } },
 };
 const HI = 'av,form,met,seed,t,v,w,x,y,z', ST = 'f,g,k,rd,s,t,x,y,yaw,z';   // every field of the two messages that say how a player is
@@ -116,6 +125,46 @@ const RUNS = {
           a.level === l && a.tone === EXPECT.table.toneMapping[l] && toned === (EXPECT.table.toneMapping[l] === 'film') && graded === EXPECT.table.grade[l] && Math.abs(a.ratio - want) < 0.005 && Math.abs(a.hr - want) < 0.005 && a.compiled === 0, a);
       }
       ok(`the picture still fills the screen at ${dpr}x`, same(r.css, r.win), r);
+    }
+  },
+
+  async surfaces(C, url) {
+    await C.open(url);
+    const r = await C.ev(`(() => { ${SETUP} const T = W.THREE, Q = W.quality, U = Q.SURF_U, S = W.SPAWN, gl = W.renderer.getContext(), out = {};
+      const near = (b, lo = 2, hi = 99) => { for (let q = 0; q < 2600; q += 20) for (let k = 0, n = Math.max(1, q / 10); k < n; k++) { const a = k / n * 6.2832, x = S.x + Math.cos(a) * q, z = S.z + Math.sin(a) * q, h = W.heightAt(x, z); if ((!b || W.biomeAt(x, z) === b) && h > lo && h < hi) return { x, z }; } };
+      const at = { grass: near('forest'), sand: near('desert'), snow: near('snow'), shore: near(null, 0.2, 0.5), water: near('water', -99, -2) }, prop = { rock: ['rock', 0.7, 2.6], bark: ['jtree', 2, 2.2], leaf: ['oak', 3.4, 5] };
+      // one mesh alone: a camera of its own, and everything else hidden
+      const cam = new T.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 200);
+      const grab = () => { W.renderer.render(W.scene, cam); const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, b = new Uint8Array(w * h * 4); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, b); return b; };
+      // on average how far apart two pictures are, over the pixels the surface covers
+      const apart = (a, b, on) => { let s = 0, n = 0, most = 0; for (let i = 0; i < a.length; i += 4) if (on[i / 4]) { const d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])); s += d; n++; if (d > most) most = d; } return [+(s / Math.max(1, n)).toFixed(3), most, n]; };
+      for (const level of ['low', 'medium', 'high']) { Q.pick(level); out[level] = {};
+        for (const k of ['grass', 'sand', 'shore', 'snow', 'water', 'rock', 'bark', 'leaf']) {
+          const p = prop[k] ? at.grass : at[k]; W.become(k === 'water' ? 'eagle' : 'human'); W.teleport(p.x, p.z, k === 'water' ? 20 : undefined); W.settle(); if (k === 'water') { W.P.y = 20; W.P.under = false; W.step(1); } W.render();   // (over the water, not under it: there the fog hides it)
+          let mine, own = null;
+          if (prop[k]) { const [name, y, d] = prop[k], P = W.PROPS[name]; own = new T.InstancedMesh(P.geometry, P.material, 1); own.setMatrixAt(0, new T.Matrix4().makeTranslation(p.x, 60, p.z)); own.frustumCulled = false; W.scene.add(own); mine = [own]; cam.position.set(p.x + d * 0.6, 60 + y, p.z + d * 0.8); cam.lookAt(p.x, 60 + y, p.z); }
+          else { mine = [...Q.Surf.meshes[k === 'water' ? 'water' : 'ground']]; const h = k === 'water' ? 0 : W.heightAt(p.x, p.z); cam.position.set(p.x, h + 5, p.z); cam.lookAt(p.x + (k === 'shore' ? 1 : 5), h, p.z + 2); }
+          cam.updateMatrixWorld();
+          const seen = W.scene.children.map((o) => [o, o.visible]); for (const [o] of seen) if (!o.isLight && !mine.includes(o)) o.visible = false;
+          const full = grab(), vis = mine.map((m) => m.visible); mine.forEach((m) => { m.visible = false; }); const bare = grab(); mine.forEach((m, i) => { m.visible = vis[i]; });
+          const on = new Uint8Array(full.length / 4); for (let i = 0; i < on.length; i++) on[i] = [0, 1, 2].some((j) => Math.abs(full[i * 4 + j] - bare[i * 4 + j]) > 2) ? 1 : 0;
+          const o = out[level][k] = { kind: mine[0].material.type, same: apart(full, grab(), on)[1] };
+          for (const u of ['uNoise', 'uNormal', 'uRough']) { const v = U[u].value; U[u].value = 0; o[u] = apart(full, grab(), on); U[u].value = v; }
+          // without its noise, next to the material it had before #400's surfaces
+          const v = U.uNoise.value, was = mine.map((m) => m.material); U.uNoise.value = 0; const none = grab();
+          const old = new T.MeshLambertMaterial(k === 'water' ? { color: 0x4fd0e0, transparent: true, opacity: 0.72, side: T.DoubleSide, depthWrite: false, forceSinglePass: true } : { vertexColors: true }); old.onBeforeCompile = k === 'water' ? Q.Surf.mats.water.low.onBeforeCompile : W.MAT.onBeforeCompile;
+          mine.forEach((m) => { m.material = old; }); o.plain = apart(none, grab(), on); mine.forEach((m, i) => { m.material = was[i]; }); U.uNoise.value = v; old.dispose();
+          for (const [q, x] of seen) q.visible = x; if (own) { W.scene.remove(own); own.dispose(); }
+        } }
+      return out; })()`);
+    const round = ['bark', 'leaf'];
+    for (const [level, all] of Object.entries(r)) for (const [k, o] of Object.entries(all)) {
+      const got = [['noise', o.uNoise], ['normals', o.uNormal], ['roughness', o.uRough]], bad = got.filter(([e, v], i) => { const least = EXPECT.table[e][level] && !(k === 'water' && level === 'low') ? EXPECT.surfaces[k][i] : 0; return least ? !(v[0] >= least) : v[1] > 0; });
+      ok(`${k} on ${level}: ${got.map(([e, v]) => `${e} ${v[1] ? v[0].toFixed(2) : 'off'}`).join(', ')}`, bad.length === 0 && o.same === 0 && o.uNoise[2] > 20000, { wrong: bad.map((b) => b[0]), ...o });
+      // (a trunk and a tree's crown are round: Low lights them at the corners, so there the light alone is a little apart)
+      if (level !== 'low') ok(`${k} on ${level} has the material that catches the light, and it shows`, o.kind === 'MeshStandardMaterial' && o.plain[0] > 1, o);
+      else if (round.includes(k)) ok(`${k} on low has the plain material`, o.kind === 'MeshLambertMaterial', o);
+      else ok(`${k} on low is otherwise the plain surface it was (at most ${o.plain[1]} of 255 apart)`, o.kind === 'MeshLambertMaterial' && o.plain[1] <= 2, o);
     }
   },
 
