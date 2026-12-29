@@ -264,7 +264,7 @@ async function runTouch(C) {
       const bits = [F, g.pads[0].zone, g.pads[1].zone, g.pause, g.hint], clash = []; bits.forEach((a, i) => { if (!inside(a)) clash.push(['off screen', i, a]); bits.slice(i + 1).forEach((b, j) => { if (!apart(a, b)) clash.push([i, i + 1 + j, a, b]); }); });
       ok(`${at}: level ${n + 1}: the controls cover neither the room (a square is ${(F.w / loadRules().level(n).w).toFixed(0)} px) nor each other`, !clash.length && Math.min(g.pause.w, g.pause.h) >= 44 && F.w > 250, clash.length ? clash : { F, pause: g.pause });
     }
-    await C.tap('#pauseBtn'); ok(`${at}: a tap on pause opens the menu, with every button on screen`, await C.ev(`window.__cc.screen === 'pause' && [...document.querySelectorAll('#pause button')].every((b) => { const r = b.getBoundingClientRect(); return r.y >= 0 && r.x >= 0 && r.bottom <= innerHeight && r.right <= innerWidth && r.height >= 44; })`), null); await C.shot(`touch-${at}-pause`);
+    await C.tap('#pauseBtn'); ok(`${at}: a tap on pause opens the menu, with every button on screen`, await C.ev(`window.__cc.screen === 'pause' && ((all) => all.map((b) => b.id).join() === 'resumeBtn,againBtn,soundBtn,homeBtn' && all.every((b) => { const r = b.getBoundingClientRect(); return r.y >= 0 && r.x >= 0 && r.bottom <= innerHeight && r.right <= innerWidth && r.height >= 44; }))([...document.querySelectorAll('#pause button')].filter((b) => b.getClientRects().length))`), null); await C.shot(`touch-${at}-pause`);
   }
   return out;
 }
