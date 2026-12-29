@@ -18,6 +18,16 @@
 //   next      - finishing Spider's Web shows NEXT LEVEL, and it starts Platformer
 //   demo      - with Platformer picked, the menu demo solves it and plays it (Sprocket shows in THE FOUNDRY) to the finish
 //   leak      - 30 restarts (the R key) of every level, a race and Endless leave the count of geometries on the GPU flat (#395)
+// Endless part (#397: Endless has robot sections; `same`, above, compares its courses with a base from before that only up to
+// their first robot portal):
+//   courses   - on several seeds, 2000 beats each (past beat 1800, where the difficulty tops out): each portal cycle has a robot
+//               section, it holds something a tap can't clear, and the solver plays the whole course, robot in each robot section and cube after
+//               it. The solver gets no orbs, as their shields would carry it through a death; its run is then replayed on the
+//               real course, orbs and all
+//   windows   - the first and the last robot section of each seed, from the cube before it to the cube after it: no robot press
+//               has a timing window under 100 ms
+//   portals   - in Chrome: a run through two full cycles of portals, restarted with the R key, draws every world, shows Sprocket
+//               in THE FOUNDRY, and the counts of geometries, textures, programs, scene objects and JS heap don't pile up
 //
 // The kid pilot: for each jump, flip or teleport in the solver's run, the press lands around the middle of its timing window
 // with a normal error (sd 30 ms, then 50 ms as a stress run). A robot jump that works at full height is held to the cap and
@@ -27,7 +37,8 @@
 //
 // Usage:
 //   node scripts/nd-platformer.mjs                       # every part
-//   node scripts/nd-platformer.mjs --part node|browser   # one part
+//   node scripts/nd-platformer.mjs --part node|endless|browser   # one part
+//   node scripts/nd-platformer.mjs --part endless --seeds 1,2   # Endless on other seeds
 //   node scripts/nd-platformer.mjs path.html --base <git ref> --json
 // Chrome: CHROME=/path, else Playwright's chrome-headless-shell, else Google Chrome / Chromium. Node 22+.
 // Exit 0 only if every check passes with no page errors; 1 on a failed check; 2 if a run could not finish.
@@ -41,15 +52,16 @@ import { fileURLToPath } from 'node:url';
 
 const RUN_TIMEOUT_MS = 5 * 60 * 1000;
 const args = process.argv.slice(2);
-let json = false, target = null, base = 'origin/main'; const parts = [];
+let json = false, target = null, base = 'origin/main', seeds = null; const parts = [];
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--json') json = true;
   else if (args[i] === '--part') parts.push(args[++i]);
   else if (args[i] === '--base') base = args[++i];
+  else if (args[i] === '--seeds') seeds = args[++i].split(',').map(Number);
   else if (args[i] === '-h' || args[i] === '--help') { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\nimport ')[0]); process.exit(0); }
   else target = args[i];
 }
-const doNode = !parts.length || parts.includes('node'), doBrowser = !parts.length || parts.includes('browser');
+const doNode = !parts.length || parts.includes('node'), doBrowser = !parts.length || parts.includes('browser'), doEndless = !parts.length || parts.includes('endless');
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const page = path.resolve(target ?? path.join(repo, 'neon-dash.html'));
 const all = [], unfinished = [];
@@ -64,7 +76,7 @@ function loadGame(html, name) {
   if (a < 0 || b < 0 || c < 0 || d < 0) throw new Error('could not find the sim and solver in ' + name);
   const dc = html.match(/\nconst demoCap = .*\n/);   // the menu demo's search size (the page's own line; none before #393)
   const src = html.slice(a, b) + '\n' + html.slice(c, d) + (dc ? dc[0] : '\nconst demoCap = () => 80;\n') + `
-;globalThis.__G = { demoCap, TPB, SIM_HZ, DT, JUMP_H, MODES, LEVELS, Level, Endless, newSim, simKey, advance, search, searchGen, solve, STEPS_PER_DECISION,
+;globalThis.__G = { demoCap, TPB, SIM_HZ, DT, JUMP_H, MODES, LEVELS, Level, Endless, SPEED, newSim, simKey, advance, search, searchGen, solve, STEPS_PER_DECISION,
   robot: typeof ROBOT_V === 'undefined' ? null : { ROBOT_V, ROBOT_HOP_H, ROBOT_BOOST_T, ROBOT_MAX_H } };`;
   const ctx = vm.createContext({ performance, Math, Map, Set, JSON, console });
   vm.runInContext(src, ctx, { filename: name });
@@ -228,10 +240,90 @@ async function nodePart() {
     }
     for (const seed of [1, 42, 393, 123456789]) {
       const e0 = new g0.Endless(seed), e1 = new g.Endless(seed); e0.ensure(3000); e1.ensure(3000);
-      check(`Endless seed ${seed}: the same course as ${base} (${e1.objs.length} objects)`, JSON.stringify(e0.objs) === JSON.stringify(e1.objs) && JSON.stringify(e0.portals) === JSON.stringify(e1.portals), null);
+      // a base from before #397 has no robot in Endless: there the courses part at the first robot portal
+      const isRobot = p => g.MODES[p.m] === 'robot', to = e0.portals.some(isRobot) ? Infinity : e1.portals.find(isRobot)?.x ?? Infinity, upTo = e => JSON.stringify(e.objs.filter(o => o.x < to));
+      check(`Endless seed ${seed}: the same course as ${base}${to < Infinity ? ` up to its first robot portal, at beat ${to / g.TPB}` : ''} (${e1.objs.filter(o => o.x < to).length} objects)`, upTo(e0) === upTo(e1), null);
     }
   }
   log(`  node part: ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+}
+
+// ============================================================== endless part
+const E_SEEDS = seeds ?? [1, 42, 393, 2024, 123456789], E_BEATS = 2000, E_MIN_MS = 100, E_PORTAL_SEED = 42;
+const stepAt = (g, beat) => Math.ceil(beat * g.TPB / g.SPEED * g.SIM_HZ);
+// An Endless course with its orbs left out (the obstacles and the random draws stay the same).
+function noOrbs(g, seed, beats) { const e = new g.Endless(seed); e.orb = () => null; e.ensure(beats * g.TPB); return e; }
+const robotSections = (g, e, beats) => e.portals.flatMap((p, i) => g.MODES[p.m] === 'robot' && p.x < beats * g.TPB ? [{ from: p.x / g.TPB, next: e.portals[i + 1], to: e.portals[i + 1]?.x / g.TPB }] : []);
+// Solve a course in legs that end a beat past each portal into or out of the robot: the robot's holds need a wider search.
+function solveCourse(g, e, beats) {
+  const cuts = []; for (const s of robotSections(g, e, beats)) cuts.push([s.from + 1, 160], [s.to + 1, 500]);
+  const legs = [...cuts.filter(c => c[0] < beats), [beats, cuts.find(c => c[0] >= beats)?.[1] ?? 160]];
+  let s = g.newSim(e), out = []; s.ev = null;
+  for (const [to, cap] of legs) {
+    const r = g.search(e, s, stepAt(g, to), cap); if (!r.ok) return { ok: false, path: out, beat: +(r.far / g.TPB).toFixed(1) };
+    for (const c of r.path) { s = g.advance(s, c, e); out.push(c); }
+  }
+  return { ok: true, path: out, beat: +(s.x / g.TPB).toFixed(1) };
+}
+// One robot section as a level of its own: from after the last obstacle that starts over 6 beats before it, to 8 beats past it.
+function sectionLevel(g, e, sec) {
+  const a = Math.floor(sec.from) - 6, x0 = a * g.TPB, x1 = (sec.to + 8) * g.TPB, lv = new g.Level('section', `robot section at beat ${sec.from}`, '', '');
+  for (const o of e.objs) {
+    if (o.x < x0 + 2 || o.x >= x1 || o.t === 'coin') continue;
+    if (o.t === 'portal') lv.portal((o.x - x0) / g.TPB, g.MODES[o.m]); else lv.add({ ...o, x: o.x - x0 });
+  }
+  return { lv: lv.finish(sec.to + 8 - a), from: sec.from - a, to: sec.to - a };
+}
+// Two robot patterns back to back at full difficulty (d = 1), picked by their draw in robotChunk, as a level of their own.
+const PATTERNS = { hops: 0.1, tower: 0.3, wide: 0.5, stairs: 0.7, pit: 0.8, beam: 0.95 };
+function pairLevel(g, A, B) {
+  const e = new g.Endless(1); let b = 9; e.robotN = 5; e.portal(6, 'robot');
+  for (const k of [A, B]) { let first = true; e.r = () => first ? (first = false, PATTERNS[k]) : 0.99; b += e.robotChunk(b, 1); }   // (0.99: no coins)
+  e.portal(b + 1, 'cube'); e.run(b + 4, 's.'); e.finish(b + 10); e.endless = false; return e;
+}
+let portalPath = null;   // for the browser: a run through two cycles of portals
+function endlessPart() {
+  log('endless: robot sections');
+  const t0 = Date.now(), g = loadGame(fs.readFileSync(page, 'utf8'), page), smallest = [], cubes = [];
+  for (const seed of E_SEEDS) {
+    const e = noOrbs(g, seed, E_BEATS + 200), secs = robotSections(g, e, E_BEATS), modes = e.portals.filter(p => p.x < E_BEATS * g.TPB).map(p => g.MODES[p.m]);
+    const others = modes.filter(m => m !== 'cube' && m !== 'robot').length;
+    if (!check(`seed ${seed}: ${secs.length} robot sections in ${E_BEATS} beats (${modes.length} portals), the first at beat ${secs[0]?.from}, one for every three of the other worlds`,
+      secs.length >= 5 && Math.abs(others / 3 - secs.length) <= 1, modes)) continue;
+    check(`seed ${seed}: every robot section is followed by a cube portal, ${Math.min(...secs.map(s => s.to - s.from))}-${Math.max(...secs.map(s => s.to - s.from))} beats on`,
+      secs.every(s => s.next && g.MODES[s.next.m] === 'cube' && s.to - s.from >= 20 && s.to - s.from <= 48), secs);
+    const r = solveCourse(g, e, E_BEATS);
+    // the same presses on the real course
+    const real = new g.Endless(seed); let s = g.newSim(real); s.ev = null; const seen = new Map(), wrong = [];
+    for (const c of r.path) {
+      real.ensure(s.x); s = g.advance(s, c, real); if (s.dead) break;
+      const b = s.x / g.TPB, want = g.MODES[real.modeAt(s.x)], m = g.MODES[s.mode]; if (m !== want) wrong.push([+b.toFixed(1), m, want]);
+      if (m === 'robot') { const k = secs.findIndex(q => b >= q.from && b < q.to); seen.set(k, (seen.get(k) || 0) + 1); }
+    }
+    const entered = secs.filter((q, i) => seen.get(i)).length, inside = secs.filter(q => q.from < E_BEATS).length;
+    check(`seed ${seed}: the solver plays ${E_BEATS} beats with no orbs (beat ${r.beat}), and the same run survives the real course; ${entered} of ${inside} robot sections played as the robot and left as the cube`,
+      r.ok && !s.dead && !wrong.length && entered === inside && !seen.has(-1), { ...r, path: r.path.length, dead: s.dead, wrong: wrong.slice(0, 5) });
+    const full = secs.filter(q => q.to + 8 < E_BEATS);
+    const tapped = full.filter(q => tapOnly(g, sectionLevel(g, e, q).lv, 160).ok);
+    check(`seed ${seed}: a robot that only taps can't get through any of its ${full.length} full robot sections`, full.length && !tapped.length, tapped.map(q => q.from));
+    for (const q of [full[0], full[full.length - 1]]) {
+      const { lv, from, to } = sectionLevel(g, e, q), w = g.solve(lv, { windows: true });
+      const rw = (w.windows || []).filter(x => x.mode === 'robot'), mn = rw.length ? Math.min(...rw.map(x => x.ms)) : null, at = rw.find(x => x.ms === mn);
+      cubes.push(...(w.windows || []).filter(x => x.mode === 'cube' && (x.beat < from || x.beat > to)).map(x => x.ms));
+      if (mn !== null) smallest.push(mn);
+      check(`seed ${seed}, the robot section at beat ${q.from}: ${rw.length} presses, smallest window ${mn} ms (beat ${at && +(at.beat - from + q.from).toFixed(2)}), at least ${E_MIN_MS}`, w.ok && mn !== null && mn >= E_MIN_MS, { ok: w.ok, far: w.far, rw });
+    }
+  }
+  // the pit ends on the tallest tower, and a jump off its top lands late: whatever comes next must leave room for it
+  if (typeof g.Endless.prototype.robotChunk === 'function') for (const k of Object.keys(PATTERNS)) {
+    const w = g.solve(pairLevel(g, 'pit', k), { windows: true }), ms = (w.windows || []).filter(x => x.mode === 'robot').map(x => x.ms), mn = ms.length ? Math.min(...ms) : null;
+    check(`the pit, then ${k}, at full difficulty: smallest window ${mn} ms, at least ${E_MIN_MS}`, w.ok && mn !== null && mn >= E_MIN_MS, w.windows);
+  }
+  log(`    smallest robot window ${Math.min(...smallest)} ms; smallest cube window just before or after a robot section ${Math.min(...cubes)} ms`);
+  const e = noOrbs(g, E_PORTAL_SEED, 700), secs = robotSections(g, e, 700);
+  if (secs.length >= 2) { const r = solveCourse(g, e, secs[1].to + 4); if (r.ok) portalPath = { seed: E_PORTAL_SEED, path: r.path, portals: e.portals.filter(p => p.x <= secs[1].to * g.TPB).map(p => p.x), modes: e.portals.filter(p => p.x <= secs[1].to * g.TPB).map(p => p.m), half: e.portals.findIndex(p => p.x === secs[0].next.x) }; }
+  check(`a run through two cycles of portals for the browser (${portalPath?.portals.length} portals, seed ${E_PORTAL_SEED})`, !!portalPath, secs);
+  log(`  endless part: ${((Date.now() - t0) / 1000).toFixed(0)} s`);
 }
 
 // ============================================================== browser part
@@ -287,7 +379,7 @@ async function kill(S) {
 }
 process.on('exit', () => { killSync(shared); closeServer(); });
 for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(sig, () => { kill(shared).finally(() => { closeServer(); process.exit(code); }); });
-const HARD_TIMEOUT_MS = 30 * 60 * 1000;
+const HARD_TIMEOUT_MS = 60 * 60 * 1000;   // node and endless take about 20 minutes each on a busy machine
 setTimeout(() => { console.error(`hard timeout: over ${HARD_TIMEOUT_MS / 60000} min; closing Chrome`); kill(shared).finally(() => { closeServer(); process.exit(2); }); }, HARD_TIMEOUT_MS).unref();
 
 async function connect(S) {
@@ -386,10 +478,49 @@ async function runLeak(C) {
   }
 }
 
-async function browserPart() {
+// portals: Endless played through two cycles of portals by the solver's run, then restarted with R and played again. (R draws a
+// new random seed: Math.random is pinned during the key press so the same course comes back.) Everything is counted after
+// each portal: the second cycle and the later runs may add no more than the few shapes (SLACK) that are drawn late.
+const PORTAL_RUNS = 6;
+async function runPortals(C) {
+  await C.open(); await C.send('HeapProfiler.enable');
+  await C.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 180, deviceScaleFactor: 1, mobile: false });
+  await C.ev(`(() => { const N = window.__nd, P = window.__P = ${JSON.stringify(portalPath)}; N.manual(true); N.start('endless', { seed: P.seed }); })()`);
+  const runs = [];
+  for (let i = 0; i < PORTAL_RUNS; i++) {
+    const r = await C.ev(`(async () => { const N = window.__nd, G = N.Game, P = window.__P, I = N.renderer.info, out = []; let bad = null;
+      if (${i}) { const was = G.run, rnd = Math.random; Math.random = () => (P.seed + 0.5) / 1e9; try { dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyR' })); dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyR' })); } finally { Math.random = rnd; } if (G.run === was || G.run.kind !== 'endless') bad = 'R did not restart Endless'; }
+      G.run.autoPath = P.path; const scene = G.players[0].vis.g.parent;
+      for (let k = 0; k < P.portals.length; k++) {
+        const x = P.portals[k]; N.goto(x - 6); N.frames(2); N.goto(x + 2); N.frames(20);
+        const p = G.players[0], v = G.views[0]; if (p.sim.dead) { bad = 'died before portal ' + k; break; }
+        if (G.run.lv.portals[k].x !== x) { bad = 'another course'; break; }
+        const vis = [p.vis.cube, p.vis.ship, p.vis.ball, p.vis.spider, p.vis.robot].map(o => o.visible);
+        out.push({ mode: p.sim.mode, world: v.world, shown: vis.indexOf(true), one: vis.filter(Boolean).length === 1, geos: I.memory.geometries, tex: I.memory.textures, prog: I.programs.length, kids: scene.children.length });
+        if (k % 4 === 3) await new Promise(r => setTimeout(r, 0));
+      }
+      return { bad, out }; })()`);
+    await C.send('HeapProfiler.collectGarbage');
+    const m = await C.send('Runtime.getHeapUsage'); r.heap = +(m.result.usedSize / 1048576).toFixed(2); runs.push(r);
+  }
+  const bad = runs.map(r => r.bad).filter(Boolean), one = runs[0].out, n = portalPath.portals.length;
+  check(`${PORTAL_RUNS} Endless runs go through all ${n} portals, the right player and world after each (modes ${one.map(o => o.mode).join('')})`,
+    !bad.length && runs.every(r => r.out.length === n && r.out.every((o, k) => o.mode === portalPath.modes[k] && o.world === o.mode && o.shown === o.mode && o.one)), { bad, one });
+  if (bad.length) return;
+  const h = portalPath.half, max = (a, k) => Math.max(...a.map(o => o[k]));
+  for (const [k, name] of [['geos', 'geometries'], ['tex', 'textures'], ['prog', 'programs']]) {
+    const c1 = max(one.slice(0, h + 1), k), c2 = max(one.slice(h + 1), k), later = runs.slice(1).map(r => max(r.out, k));
+    check(`${name}: ${c1} at most in the first cycle of portals, ${c2} in the second; the ${PORTAL_RUNS - 1} runs after it ${later.join(', ')}`, c2 <= c1 + SLACK && Math.max(...later) <= c2 + SLACK, runs.map(r => r.out.map(o => o[k])));
+  }
+  const kids = runs.map(r => r.out[n - 1].kids);
+  check(`objects in the scene at the last portal, run by run: ${kids.join(', ')}`, Math.max(...kids) - kids[0] <= SLACK, runs.map(r => r.out.map(o => o.kids)));
+  log(`    JS heap after each run, garbage collected: ${runs.map(r => r.heap).join(', ')} MB`);
+}
+
+async function browserPart(list) {
   await serve();
   const bin = findChrome();
-  for (const [name, fn] of [['next', runNext], ['demo', runDemo], ['leak', runLeak]]) {
+  for (const [name, fn] of list) {
     log(`browser: ${name}`);
     const S = launch(bin); const t0 = Date.now(); let timer;
     try {
@@ -406,7 +537,8 @@ async function browserPart() {
 let code = 2;
 try {
   if (doNode) await nodePart();
-  if (doBrowser) await browserPart();
+  if (doEndless) { endlessPart(); if (portalPath) await browserPart([['portals', runPortals]]); }
+  if (doBrowser) await browserPart([['next', runNext], ['demo', runDemo], ['leak', runLeak]]);
   const failed = all.filter((r) => !r.pass);
   if (json) console.log(JSON.stringify({ page, base, checks: all, failed: failed.length, unfinished }, null, 1));
   else console.log(`${page}\n${all.length - failed.length}/${all.length} checks pass${unfinished.length ? `, ${unfinished.length} run(s) did not finish` : ''}: ${failed.length || unfinished.length ? 'FAIL' : 'PASS'}`);
