@@ -724,7 +724,9 @@ function teleport(s, lv) {
 // measures how wide each timing window is. Used by tests and the menu demo.
 // ===========================================================================
 const STEPS_PER_DECISION = 4;   // decisions 60 times a second
-function simKey(s) { return Math.round(s.y * 16) + '|' + Math.round(s.vy * 2) + '|' + s.mode + '|' + s.grav + '|' + (s.ground ? 1 : 0) + '|' + (s.hold ? 1 : 0) + (s.mode === 4 ? '|' + Math.round(s.rt * SIM_HZ / STEPS_PER_DECISION) : ''); }
+// The ship's speed needs finer buckets than one decision of thrust changes it by (19/60 = 0.32). In 0.5 buckets, "just left
+// the floor" and "already climbing" shared a key, the first was kept every time, and the search's ship never took off.
+function simKey(s) { return Math.round(s.y * 16) + '|' + Math.round(s.vy * (s.mode === 1 ? 4 : 2)) + '|' + s.mode + '|' + s.grav + '|' + (s.ground ? 1 : 0) + '|' + (s.hold ? 1 : 0) + (s.mode === 4 ? '|' + Math.round(s.rt * SIM_HZ / STEPS_PER_DECISION) : ''); }
 function advance(s, held, lv) { const n = { ...s, ev: null }; for (let k = 0; k < STEPS_PER_DECISION; k++) { simStep(n, held, lv); if (n.dead || n.done) break; } return n; }
 // Breadth-first: every decision, expand each distinct state with "pressed"
 // and "not pressed", keeping one state per (height, speed, mode) bucket. As the
