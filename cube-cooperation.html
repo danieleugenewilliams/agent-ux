@@ -23,7 +23,7 @@
   .screen.on { display: flex; }
   .screen > .in { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 18px; text-align: center; }
   #title { background: rgba(20,33,58,.62); }
-  #pause, #done { background: rgba(20,33,58,.72); }
+  #pause, #done, #two { background: rgba(20,33,58,.72); }
   h1 { margin: 0; font-size: clamp(38px, 8.4vmin, 84px); line-height: .95; font-weight: 900; letter-spacing: -.02em; }
   h1 span { display: block; } h1 span + span { color: var(--go); }
   h2 { margin: 0; font-size: clamp(32px, 7vmin, 60px); line-height: 1; font-weight: 900; }
@@ -51,6 +51,19 @@
     .screen > .in { gap: 10px; } #title h1 { font-size: 34px; } #title h1 span { display: inline; }
     .pl { padding: 6px 12px 8px; } .pl b { margin-bottom: 2px; } .lv { width: 50px; height: 50px; } .big { min-height: 52px; font-size: 22px; } .keys { margin-top: 4px; }
   }
+
+  /* two devices: the pictures, the keypad, who is who */
+  .pics { display: flex; gap: 10px; justify-content: center; }
+  .pics span, .pic { display: grid; place-items: center; width: 64px; height: 64px; padding: 0; border-radius: 14px; background: var(--paper); }
+  .pics svg, .pic svg { width: 44px; height: 44px; }
+  .pics .slot { width: 54px; height: 54px; background: none; border: 3px dashed #8fa0c8; } .pics .slot.full { background: var(--paper); border: 0; } .pics .slot svg { width: 38px; height: 38px; }
+  .keypad { display: grid; grid-template-columns: repeat(4, 64px); gap: 10px; }
+  .note { max-width: 30em; text-wrap: balance; } .note.err { color: #ffd0c4; } .note:empty { display: none; }
+  .chip { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 14px; background: rgba(20,33,58,.78); } .chip i { width: 24px; height: 24px; border-radius: 7px; background: var(--c); }
+  .chip.me { outline: 3px solid #fff; }
+  #two .lv.on { background: var(--paper); color: var(--ink); }
+  .hide { display: none !important; }
+  @media (max-height: 460px) { .keypad { grid-template-columns: repeat(8, 54px); gap: 8px; } .pic { width: 54px; height: 54px; } .pics span { width: 54px; height: 54px; } }
 
   /* in play */
   #hud { position: fixed; z-index: 10; display: none; pointer-events: none; align-items: center; justify-content: space-between; gap: 8px; }
@@ -97,7 +110,7 @@
   <h1><span>Cube</span> <span>Cooperation</span></h1>
   <div class="who" id="who"></div>
   <div class="levels" id="levels"></div>
-  <button class="big" id="playBtn">Play</button>
+  <div class="row"><button class="big" id="playBtn">Play</button><button class="btn" id="twoBtn">On two devices</button></div>
 </div></div>
 
 <div id="hud">
@@ -111,16 +124,20 @@
 <div id="pause" class="screen"><div class="in">
   <h2>Paused</h2>
   <div id="pauseHint"></div>
-  <div class="keys"><b>Player 1</b> <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> grab <kbd>Space</kbd> &nbsp; <b>Player 2</b> <kbd>↑</kbd> <kbd>←</kbd> <kbd>↓</kbd> <kbd>→</kbd> grab <kbd>Enter</kbd></div>
+  <div class="keys" id="keysTwo"><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> or arrows to move, <kbd>Space</kbd> or <kbd>Enter</kbd> to grab</div>
+  <div class="keys" id="keysOne"><b>Player 1</b> <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> grab <kbd>Space</kbd> &nbsp; <b>Player 2</b> <kbd>↑</kbd> <kbd>←</kbd> <kbd>↓</kbd> <kbd>→</kbd> grab <kbd>Enter</kbd></div>
   <button class="big" id="resumeBtn">Keep playing</button>
-  <div class="row"><button class="btn" id="againBtn">Restart level</button><button class="btn" id="soundBtn"></button><button class="btn" id="homeBtn">All levels</button></div>
+  <div class="row"><button class="btn" id="againBtn">Restart level</button><button class="btn" id="soundBtn"></button><button class="btn" id="homeBtn">All levels</button><button class="btn" id="leaveBtn">Leave</button></div>
 </div></div>
 
 <div id="done" class="screen"><div class="in">
   <h2 id="doneT">You got out!</h2>
+  <div class="note" id="doneWait">Your friend picks what comes next.</div>
   <button class="big" id="nextBtn">Next cube</button>
   <div class="row"><button class="btn" id="replayBtn">Play it again</button><button class="btn" id="levelsBtn">All levels</button></div>
 </div></div>
+
+<div id="two" class="screen"><div class="in" id="twoIn"></div></div>
 
 <script id="cube-rules">
 /* ===========================================================================
@@ -332,6 +349,7 @@ TwoPads: the on-screen controls for two players on one screen (issue #404).
 Family Knockout's TouchPad owns the whole screen for one player; here each player has a zone of their own, and every finger (pointerId)
 belongs to the zone it came down in until it lifts, so two people can steer at the same time.
   const pads = TwoPads.create();      pads.place([rect1, rect2])   put the zones there; null hides them
+  a rect with solo: true is a device with one player on it: the same places for the thumbs whichever player that is
   pads.read(p) -> { dir, grab }       dir is 0 up, 1 right, 2 down, 3 left or null; a quick flick still counts as one move
   pads.offerGrab(p, bool)             shows GRAB only while there is a block to grab. Tap it to take hold, tap again to let go.
 =========================================================================== */
@@ -376,13 +394,14 @@ const TwoPads = (() => {
           Object.assign(P.el.style, { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px' });
           // tall zone (screen on its side): grab above the stick. Wide or square zone (screen upright): grab in the top outer corner
           const tall = r.h > r.w * 1.35;
-          P.home = tall ? { x: r.w / 2, y: r.h - 82 } : { x: p === 0 ? Math.max(70, r.w * 0.36) : Math.min(r.w - 70, r.w * 0.64), y: r.h - 72 };
-          P.gpos = tall ? { x: r.w / 2, y: r.h - 200 } : { x: p === 0 ? r.w - 46 : 46, y: 48 };
+          P.home = tall ? { x: r.w / 2, y: r.h - 82 } : { x: p === 0 || r.solo ? Math.max(70, r.w * 0.36) : Math.min(r.w - 70, r.w * 0.64), y: r.h - 72 };
+          P.gpos = tall ? { x: r.w / 2, y: r.h - 200 } : { x: p === 0 || r.solo ? r.w - 46 : 46, y: 48 };
           P.grab.style.left = P.gpos.x + 'px'; P.grab.style.top = P.gpos.y + 'px';
           P.letGo();
         });
       },
       read(p) { return { dir: pads[p].tap ?? pads[p].dir, grab: pads[p].held }; },
+      tap(p) { return pads[p].tap; },
       took(p) { pads[p].tap = null; },
       offerGrab(p, on) { const P = pads[p]; if (P.offer === on) return; P.offer = on; P.grab.classList.toggle('on', on); if (!on) { P.held = false; P.grab.classList.remove('held'); } },
       clear() { pads.forEach((P) => { P.letGo(); P.tap = null; P.held = false; P.grab.classList.remove('held'); }); },
@@ -464,13 +483,14 @@ const blockTex = canvasTex(128, 128, (g) => {
   for (let i = 0; i < 4; i++) { g.save(); g.translate(64, 64); g.rotate(i * Math.PI / 2); g.beginPath(); g.moveTo(0, -44); g.lineTo(15, -25); g.lineTo(-15, -25); g.fill(); g.restore(); }
 });
 const numTex = (n, col) => canvasTex(128, 128, (g) => { g.fillStyle = col; g.fillRect(0, 0, 128, 128); g.fillStyle = '#fff'; g.font = '900 92px Rubik, system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(n, 64, 70); });
+const youTex = (col) => canvasTex(208, 128, (g) => { g.fillStyle = '#14213a'; g.beginPath(); g.roundRect(8, 4, 192, 80, 24); g.fill(); g.beginPath(); g.moveTo(74, 80); g.lineTo(134, 80); g.lineTo(104, 124); g.fill(); g.lineWidth = 8; g.strokeStyle = col; g.beginPath(); g.roundRect(10, 6, 188, 76, 22); g.stroke(); g.fillStyle = '#fff'; g.font = '900 60px Rubik, system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('YOU', 104, 47); });
 const skyTex = canvasTex(128, 128, (g) => { const G = g.createLinearGradient(0, 0, 0, 128); G.addColorStop(0, '#6fd0ff'); G.addColorStop(0.7, '#e8fbff'); G.addColorStop(0.71, '#8ed36a'); G.addColorStop(1, '#5fb04a'); g.fillStyle = G; g.fillRect(0, 0, 128, 128); g.fillStyle = '#fff'; for (const [x, y, r] of [[34, 40, 11], [48, 36, 14], [62, 42, 10], [92, 24, 8], [102, 22, 10]]) { g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); } g.fillStyle = '#ffe37a'; });
 
 const mat = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.75, ...o });
 const mesh = (geo, m, x = 0, y = 0, z = 0, cast = true) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.castShadow = cast; o.receiveShadow = true; return o; };
 
 function makeBuddy(p) {                                       // a cube-shaped friend with a big number on top
-  const G = new THREE.Group(), body = new THREE.Group(), col = COLOURS[Save.d.colours[p]], skin = mat(col, { roughness: 0.5 });
+  const G = new THREE.Group(), body = new THREE.Group(), col = colourOf(p), skin = mat(col, { roughness: 0.5 });
   body.add(mesh(new RoundedBoxGeometry(0.62, 0.6, 0.58, 4, 0.14), skin, 0, 0.42, 0));
   const num = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.36), new THREE.MeshStandardMaterial({ map: numTex(p + 1, col), roughness: 0.6 }));
   num.rotation.x = -Math.PI / 2; num.position.y = 0.722; G.userData.num = num; body.add(num);
@@ -489,10 +509,11 @@ function makeKey(id) {
   G.scale.setScalar(1.15); return G;
 }
 
+const colourOf = (p) => COLOURS[(Two.col ?? Save.d.colours)[p]];        // on two devices both use the colours of the device that started
 let room = null;                                              // everything built for the level on show
 const WALL = 0.6;                                             // inner walls are low, so nobody gets lost behind one
 function build(S) {
-  if (room) { scene.remove(room.g); room.g.traverse((o) => { if (o.isMesh || o.isPoints) { o.geometry.dispose(); for (const m of [].concat(o.material)) m.dispose(); } }); for (const b of room.buddies) b.userData.num.material.map.dispose(); room.floorTex.dispose(); room.wallTex.dispose(); }
+  if (room) { scene.remove(room.g); room.g.traverse((o) => { if (o.isMesh || o.isPoints) { o.geometry.dispose(); for (const m of [].concat(o.material)) m.dispose(); } }); for (const b of room.buddies) b.userData.num.material.map.dispose(); room.you?.material.map.dispose(); room.floorTex.dispose(); room.wallTex.dispose(); }
   const L = Rules.level(S.level), N = L.w, g = new THREE.Group(), hue = HUES[S.level], X = (i) => i % N - (N - 1) / 2, Z = (i) => Math.floor(i / N) - (N - 1) / 2;
   scene.background = new THREE.Color(hue).multiplyScalar(0.16);
   const floorTex = tileTex.clone(); floorTex.wrapS = floorTex.wrapT = THREE.RepeatWrapping; floorTex.repeat.set(N, N);
@@ -534,12 +555,15 @@ function build(S) {
   });
   const buddies = S.players.map((_, p) => { const b = makeBuddy(p); g.add(b); return b; });
   buddies.forEach((b) => { b.userData.spread = 0; b.userData.yaw = 0; b.rotation.y = 0; });
+  // on two devices: a YOU sign over this device's own player
+  let you = null;
+  if (Two.at === 'play') { you = new THREE.Mesh(new THREE.PlaneGeometry(0.98, 0.6), new THREE.MeshBasicMaterial({ map: youTex(colourOf(Two.me)), transparent: true, depthTest: false })); you.rotation.x = -1.05; you.renderOrder = 9; g.add(you); }
   // confetti for the end
   const n = 160, geo = new THREE.BufferGeometry(), pos = new Float32Array(n * 3), cols = new Float32Array(n * 3), vel = [];
   for (let i = 0; i < n; i++) { const c = new THREE.Color(COLOURS[i % 6]); cols.set([c.r, c.g, c.b], i * 3); pos.set([ex, 1.6, -H + 0.4], i * 3); const a = i * 2.399, v = 1.2 + (i % 7) * 0.45; vel.push([Math.cos(a) * v, 3.5 + (i % 5) * 0.9, 1.5 + Math.abs(Math.sin(a)) * v * 1.2]); }
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
   const confetti = new THREE.Points(geo, new THREE.PointsMaterial({ size: 0.17, vertexColors: true })); confetti.visible = false; confetti.frustumCulled = false; g.add(confetti);
-  scene.add(g); room = { g, N, L, ex, plates, doors, keys, blocks, lasers, buddies, mats, confetti, vel, floorTex, wallTex, downWas: {} };
+  scene.add(g); room = { g, N, L, ex, plates, doors, keys, blocks, lasers, buddies, mats, confetti, vel, floorTex, wallTex, you, downWas: {} };
 }
 
 const ease = (now, to, dt, rate) => now + (to - now) * (1 - Math.exp(-rate * dt));
@@ -569,6 +593,7 @@ function draw(S, alpha, dt, time) {
     const walk = P.m > 0 ? Math.sin(t * Math.PI) : 0; u.body.position.y = walk * 0.07; u.feet.forEach((f, i) => { f.position.z = 0.03 + (P.m > 0 ? Math.sin((t + i) * Math.PI) * (i ? 1 : -1) * 0.1 : 0); });
     u.hands.forEach((h, i) => h.position.set((i ? 1 : -1) * (P.grip ? 0.24 : 0.36), 0.36, ease(h.position.z, P.grip ? 0.4 : 0.06, dt, 16)));
   });
+  if (room.you) { const b = room.buddies[Two.me]; room.you.position.set(b.position.x, 1.05 + b.position.y + (calm ? 0 : Math.sin(time * 4) * 0.05), b.position.z - 0.35); room.you.visible = b.visible && !view.wonAt; }
   for (const z of room.lasers) {
     const on = Rules.lit(z.z, S.tick), soon = !on && Rules.lit(z.z, S.tick + 24), cells = Rules.beam(S, z.z), sx = z.x + z.dx * 0.2;
     // up to the front of whatever stops it; a player in the way doesn't
@@ -590,8 +615,12 @@ const LOOK = new THREE.Vector3(0, Math.sin(1.05), Math.cos(1.05));      // from 
 function layout() {
   const W = innerWidth, H = innerHeight, cs = getComputedStyle(probe), [st, sr, sb, sl] = ['Top', 'Right', 'Bottom', 'Left'].map((k) => parseFloat(cs['padding' + k]) || 0);
   document.documentElement.classList.toggle('touch', view.touch);
-  const playing = view.state === 'play', withPads = view.touch && view.state !== 'title', bar = 54; let R, zones = null, hud;
-  if (withPads && W > H) {
+  const playing = view.state === 'play', withPads = view.touch && view.state !== 'title', bar = 54, solo = Two.at === 'play'; let R, zones = null, hud;
+  if (withPads && solo) {                                     // this device has one player: one stick, always in the same place
+    const cw = Math.max(118, Math.min(230, W * 0.19)), bh = Math.max(200, Math.min(330, H * 0.27)), up = W <= H, z = up ? { x: sl, y: H - sb - bh, w: W - sl - sr, h: bh, solo } : { x: sl, y: st, w: cw, h: H - st - sb, solo };
+    zones = [0, 1].map((p) => (p === Two.me ? z : null));
+    R = up ? { x: sl + 4, y: st + bar, w: W - sl - sr - 8, h: H - st - sb - bar - bh - 4 } : { x: sl + cw + 4, y: st + bar, w: W - sl - sr - cw - 8, h: H - st - sb - bar - 4 }; hud = { x: R.x + 8, w: R.w - 16 };
+  } else if (withPads && W > H) {
     const cw = Math.max(118, Math.min(230, W * 0.19)); zones = [{ x: sl, y: st, w: cw, h: H - st - sb }, { x: W - sr - cw, y: st, w: cw, h: H - st - sb }];
     R = { x: sl + cw + 4, y: st + bar, w: W - sl - sr - 2 * cw - 8, h: H - st - sb - bar - 4 }; hud = { x: R.x + 4, w: R.w - 8 };
   } else if (withPads) {
@@ -619,7 +648,7 @@ const box = (c) => ({ x0: Math.min(...c.map((p) => p[0])), x1: Math.max(...c.map
 const bounds = (d) => { camera.position.copy(LOOK).multiplyScalar(d); camera.lookAt(0, 0, 0); return box(corners()); };
 function aim(time) {
   const W = innerWidth, H = innerHeight;
-  if (view.state === 'title') {                               // the cube seen from outside, turning a little
+  if (view.state === 'title' || (view.state === 'two' && Two.at !== 'play')) {   // the cube seen from outside, turning a little
     const a = calm ? 0.35 : Math.sin(time * 0.25) * 0.5, d = room.N * (W > H ? 2.9 : 4.4); camera.clearViewOffset();
     camera.position.set(Math.sin(a) * d * 0.9, room.N * 0.5 + d * 0.33, Math.cos(a) * d * 0.9); camera.lookAt(0, room.N * 0.45, 0); return;
   }
@@ -632,23 +661,312 @@ function aim(time) {
 const KEYS = [{ KeyW: 0, KeyD: 1, KeyS: 2, KeyA: 3, Space: 'grab', KeyE: 'grab' }, { ArrowUp: 0, ArrowRight: 1, ArrowDown: 2, ArrowLeft: 3, Enter: 'grab', Slash: 'grab', ShiftRight: 'grab' }];
 const Input = {
   down: [[], []], tap: [null, null], grab: [new Set(), new Set()],
-  read(p) { const t = pads.read(p), d = this.down[p]; return { dir: this.tap[p] ?? d[d.length - 1] ?? t.dir, grab: this.grab[p].size > 0 || t.grab }; },
-  took(p) { this.tap[p] = null; pads.took(p); },
+  // on two devices the friend's input comes over the line, and only the device that runs the rules ever asks for it
+  read(p) { return Two.at === 'play' && p !== Two.me ? Two.friendInput() : this.mine(p); },
+  mine(p) { const t = pads.read(p), d = this.down[p]; return { dir: this.tap[p] ?? d[d.length - 1] ?? t.dir, grab: this.grab[p].size > 0 || t.grab }; },
+  took(p) { if (Two.at === 'play' && p !== Two.me) { if (Two.friend) Two.friend.tap = null; return; } this.tap[p] = null; pads.took(p); },
+  takeTap(p) { const t = this.tap[p] ?? pads.tap(p); this.took(p); return t; },
   clear() { this.down = [[], []]; this.tap = [null, null]; this.grab = [new Set(), new Set()]; pads.clear(); },
 };
 
+/* ---- two devices, joined together (#404 part 2) ------------------------------------------------------------------------------
+The room, the 4 pictures and the home game server (scripts/ww-relay.mjs) are Wild World's; so is Net, the only thing that talks to it.
+One device LEADS (Two.own): it runs Rules.step, picks the cube, starts again and goes on. The other FOLLOWS: it sends what its own
+player presses and shows the state it is sent; it never runs the rules, so the two can't disagree.
+  leader   -> { t:'st', n, id, ep, me, col, run, at, lv, stop, s }   the whole game, 30 times a second (a lost one doesn't matter)
+  follower -> { t:'st', n, run, d, g, k, kd, stop }                  direction held, grab, and the k-th quick press (kd: which way)
+  both     -> { t:'hi', g, v, id, own, ep }                          once on meeting;  { t:'bye' } on leaving
+Whoever starts leads as Player 1. The follower always holds the newest state, so if the leader's page is closed or reloaded the one
+who stayed leads from there and whoever joins with the pictures gets the free player. id names the puzzle, ep counts such changes.
+Nothing here carries a name or any words, and nothing received is used before every part of it is checked (clean). */
+const TWO_WHY = 'Two devices works at home: ask a parent to start the game server';
+const TWO = { hz: 30, silent: 8000, asleep: 30000, hello: 6000, retry: 2000, fulls: 15, behind: 4, max: 4096 };
+const HomeTransport = {
+  // The server marks Wild World's and Robot Battle's pages with WW_RELAY, not this one. So any http page may try, and only when
+  // somebody taps Host or Join; the https copy on GitHub Pages and an opened file explain instead and never make a request.
+  available() { return location.protocol === 'http:' && typeof WebSocket === 'function'; },
+  connect(onMsg, onClose) {
+    return new Promise((res, rej) => {
+      let ws, opened = false;
+      try { ws = new WebSocket('ws://' + location.host + '/ww'); } catch (e) { rej(e); return; }
+      ws.onopen = () => { opened = true; res({ send: (m) => { if (ws.readyState === 1) ws.send(JSON.stringify(m)); }, close: () => { ws.onclose = null; try { ws.close(); } catch {} } }); };
+      ws.onmessage = (e) => { if (typeof e.data !== 'string' || e.data.length > TWO.max) return; let m = null; try { m = JSON.parse(e.data); } catch {} if (m && typeof m === 'object' && typeof m.t === 'string') onMsg(m); };
+      ws.onerror = () => {};
+      ws.onclose = () => { if (!opened) rej(new Error('closed')); else onClose(); };
+    });
+  },
+};
+const WIRE = ['room', 'peer-join', 'peer-left', 'err', 'hi', 'st', 'bye'];     // all that may come off the line; 'lost' and 'fail' are only ever this page's own
+const Net = {
+  link: null, gen: 0, code: null, you: 0, heardAt: 0, reached: false,
+  async open() {
+    if (this.link) return this.link;
+    const gen = ++this.gen;
+    try {
+      const link = await HomeTransport.connect((m) => { if (gen === this.gen) this.receive(m); }, () => { if (gen === this.gen) this.lost(); });
+      if (gen !== this.gen) { link.close(); return null; }
+      this.reached = true; this.heardAt = performance.now(); return this.link = link;
+    } catch { if (gen === this.gen) Two.onFail(); return null; }
+  },
+  async host() { (await this.open())?.send({ t: 'host' }); },
+  async join(code) { (await this.open())?.send({ t: 'join', code }); },
+  send(m) { this.link?.send(m); },
+  hangUp() { this.gen++; this.link?.close(); this.link = null; },
+  close() { this.link?.send({ t: 'leave' }); this.hangUp(); this.code = null; },
+  lost() { this.hangUp(); Two.onLost(); },
+  receive(m) {
+    if (!WIRE.includes(m.t)) return;
+    this.heardAt = performance.now();
+    if (m.t === 'room') { if (!Array.isArray(m.code) || m.code.length !== 4 || !m.code.every((c) => int(c, 0, 7))) return; this.code = m.code.slice(); this.you = m.you === 1 ? 1 : 0; Two.onRoom(m.peers > 1); }
+    else if (m.t === 'peer-join') Two.meet(true);
+    else if (m.t === 'peer-left') Two.onLeft();
+    else if (m.t === 'err') { this.hangUp(); Two.onErr(m.why); }
+    else if (m.t === 'hi') Two.onHi(m);
+    else if (m.t === 'st') Two.onSt(m);
+    else if (m.t === 'bye') { if (Two.friend) Two.friend.bye = true; }
+  },
+};
+const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+// two pages only play together if their rules and levels are the same, letter for letter, and they speak the same messages
+const PAGE_V = (() => { let h = 0x811c9dc5; for (const c of '1' + $('cube-rules').textContent) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193); return (h >>> 0).toString(36); })();
+// a state off the line, made again piece by piece from checked numbers; null if any part of it can't be true in level n
+function clean(s, n) {
+  if (!s || typeof s !== 'object' || !int(n, 0, Rules.LEVELS.length - 1)) return null;
+  const L = Rules.level(n), ids = L.keys.map((k) => k.id), floor = (x, y) => int(x, 0, L.w - 1) && int(y, 0, L.h - 1) && L.tile[y * L.w + x] !== '#';
+  const body = (o, far) => (o && typeof o === 'object' && floor(o.x, o.y) && floor(o.px, o.py) && int(o.m, 0, Rules.MOVE) && (far || Math.abs(o.x - o.px) + Math.abs(o.y - o.py) <= 1) ? { x: o.x, y: o.y, px: o.px, py: o.py, m: o.m } : null);
+  const some = (a, of) => (Array.isArray(a) && a.length <= of.length && a.every((k) => typeof k === 'string' && of.includes(k)) && new Set(a).size === a.length ? a.slice() : null);
+  if (!int(s.tick, 0, 1e9) || typeof s.won !== 'boolean' || !Array.isArray(s.players) || s.players.length !== 2 || !Array.isArray(s.blocks) || s.blocks.length !== L.blocks.length) return null;
+  const taken = some(s.taken, ids), opened = taken && some(s.opened, taken); if (!opened) return null;
+  const players = s.players.map((P) => { const b = body(P, true); return b && int(P.dir, 0, 3) && int(P.zap, 0, 36) && int(P.safe, 0, L.tile.length - 1) && L.tile[P.safe] !== '#' && typeof P.grip === 'boolean' ? { ...b, dir: P.dir, zap: P.zap, safe: P.safe, grip: P.grip } : null; });
+  const blocks = s.blocks.map((b) => body(b, false));
+  if (players.includes(null) || blocks.includes(null)) return null;
+  const S = { level: n, tick: s.tick, won: s.won, taken, opened, blocks, players, events: [] };
+  return S.won && !(Rules.home(S) && players.every((P) => P.m === 0 && !P.zap)) ? null : S;
+}
+// a room code is 4 of these pictures
+const PICS = [['cube', '<path fill="#c98a4b" d="M12 2 21 7v10l-9 5-9-5V7z"/><path fill="#f0c58c" d="m12 2 9 5-9 5-9-5z"/><path fill="#8a5526" d="M12 12v10l-9-5V7z"/>'],
+  ['key', '<path fill="none" stroke="#d99a00" stroke-width="3.200" stroke-linecap="round" d="M11 11 20.500 20.500M16 16l3-3"/><circle cx="8" cy="8" r="4.500" fill="none" stroke="#d99a00" stroke-width="3.200"/>'],
+  ['star', '<path fill="#8a4dff" d="m12 1.800 3.100 6.700 7.300.9-5.400 5 1.400 7.200L12 18l-6.400 3.600L7 14.400l-5.400-5 7.300-.9z"/>'],
+  ['heart', '<path fill="#e83a5a" d="M12 21C4 15 2 11.500 2 8a5 5 0 0 1 10-1.500A5 5 0 0 1 22 8c0 3.500-2 7-10 13z"/>'],
+  ['moon', '<path fill="#3f74d8" d="M20.500 15.500A9.500 9.500 0 1 1 10 2.300a8 8 0 0 0 10.500 13.200z"/>'],
+  ['sun', '<circle cx="12" cy="12" r="5" fill="#ff9a1f"/><path stroke="#ff9a1f" stroke-width="2.600" stroke-linecap="round" d="M12 1.800v2.400M12 19.800v2.400M1.800 12h2.400M19.800 12h2.400M4.800 4.800l1.600 1.600M17.600 17.600l1.600 1.600M4.800 19.200l1.600-1.600M17.600 6.400l1.600-1.600"/>'],
+  ['tree', '<path fill="#8a5526" d="M10.300 16h3.400v6h-3.400z"/><path fill="#1f9d55" d="M12 1.500 20 12h-3l4 5.500H3L7 12H4z"/>'],
+  ['fish', '<path fill="#1aa6b8" d="M2 12c4-7 11-7 15-2l5-4v12l-5-4C13 19 6 19 2 12z"/><circle cx="7" cy="11" r="1.300" fill="#fff"/>']];
+const pic = (i) => `<svg viewBox="0 0 24 24" role="img" aria-label="${PICS[i][0]}">${PICS[i][1]}</svg>`;
+const Two = {
+  page: 'off', entry: [], msg: '', hosting: false,                            // the panel: off (Host or Join) | join | connecting | (joined) wait, back, pick, rest
+  sid: 0, ep: 0, own: false, me: 0, col: null, run: 0, at: null, lv: 0,       // the puzzle being shared; sid 0: none. at: null | 'pick' | 'play'
+  code: null, friend: null, paused: false, over: false, saw: -1, left: false, away: false, tries: 0, fulls: 0, n: 0, taps: 0, tapDir: 0, queue: [], clock: 0, timer: 0, wait: 0, lastPulse: 0,
+  follows() { return this.at === 'play' && !this.own; },
+
+  // ---- starting, joining, leaving
+  open() { this.page = 'off'; this.msg = HomeTransport.available() ? '' : TWO_WHY; this.draw(); show('two'); },
+  host() { if (!HomeTransport.available()) return this.open(); this.hosting = true; this.page = 'connecting'; this.msg = ''; this.draw(); this.focus(); Net.close(); Net.host(); },
+  joinPage(msg = '') { if (!HomeTransport.available()) return this.open(); this.page = 'join'; this.entry = []; this.msg = msg; this.draw(); show('two'); },
+  tapKey(i) {
+    if (this.page !== 'join' || this.entry.length >= 4 || !int(i, 0, 7)) return;
+    this.entry.push(i); this.msg = '';
+    if (this.entry.length === 4) { this.code = this.entry.slice(); this.hosting = false; this.page = 'connecting'; Net.close(); Net.join(this.code); }
+    this.draw(); this.focus();
+  },
+  back() { if (this.sid && this.page !== 'join') return; if (this.page === 'join' && !this.sid) return this.open(); this.leave(); },
+  bye() { if (this.friend) Net.send({ t: 'bye' }); },
+  leave() { this.end(); title(); },
+  end(msg = '') {                                             // no longer joined, and nothing kept of it
+    this.bye(); Net.close(); clearInterval(this.timer); clearTimeout(this.wait); clearTimeout(doneTimer);
+    if (this.at) picked = this.lv;
+    Object.assign(this, { page: 'off', msg, sid: 0, ep: 0, own: false, me: 0, col: null, run: 0, at: null, code: null, friend: null, paused: false, over: false, saw: -1, left: false, away: false, tries: 0, fulls: 0, queue: [], timer: 0, wait: 0 });
+    if (msg) { title(); this.draw(); show('two'); }
+  },
+  found() { Object.assign(this, { sid: 1 + Math.floor(Math.random() * 2 ** 40), ep: 1, own: true, me: 0, col: Save.d.colours.slice(), run: 0, at: 'pick', lv: unlocked(picked) ? picked : 0 }); },
+
+  // ---- the room
+  onRoom(full) {
+    clearTimeout(this.wait); this.code = Net.code; this.away = false; this.tries = this.fulls = 0;
+    if (this.hosting && !this.sid) this.found();             // pictures of a room its host has just dropped out of: wait there with nothing, so the host's cube wins
+    clearInterval(this.timer); this.lastPulse = performance.now(); this.timer = setInterval(() => this.pulse(), 1000 / TWO.hz);
+    this.page = 'joined'; this.msg = '';
+    if (full) this.meet(false); else this.sync();
+  },
+  meet(stayed) {                                              // both are in the room: each says hi, and nothing else counts until then
+    this.friend = { stayed, hi: false, since: performance.now(), n: -1, run: -1, stop: false, d: null, g: false, k: null, tap: null, heard: 0, bye: false };
+    this.left = false; this.msg = '';
+    Net.send({ t: 'hi', g: 'cc', v: PAGE_V, id: this.sid, own: this.own, ep: this.ep });
+    this.sync();
+  },
+  onHi(m) {
+    const F = this.friend; if (!F || F.hi) return;
+    if (m.g !== 'cc') return this.refuse('That is a different game. Open Cube Cooperation on both.');
+    if (m.v !== PAGE_V || !int(m.id, 0, 2 ** 41) || !int(m.ep, 0, 1e6) || typeof m.own !== 'boolean') return this.refuse('Your two devices have different copies of the game. Refresh the page on both.');
+    F.hi = true; F.heard = performance.now();
+    // who leads? The same puzzle: whoever led it last. Otherwise whoever has a puzzle, and first of all the one who was here already
+    const lead = this.sid && m.id === this.sid ? (this.own !== m.own ? this.own : this.ep !== m.ep ? this.ep > m.ep : Net.you === 0) : this.sid && m.id ? F.stayed : this.sid || m.id ? !!this.sid : F.stayed;
+    if (lead) {
+      if (!this.sid) this.found();
+      if (!this.own) { this.own = true; this.ep++; if (this.at === 'play' && this.queue.length) { S = this.queue[this.queue.length - 1]; this.queue = []; if (S.won && !view.wonAt) win(this.saw === this.run); } }
+    } else {
+      if (m.id !== this.sid) { Object.assign(this, { sid: 0, at: null, saw: -1, over: false, paused: false }); clearTimeout(doneTimer); }
+      this.own = false;
+    }
+    acc = 0; this.pulse(); this.sync(true);
+  },
+  // the other device can't play this game with us. The one who was here keeps the puzzle and goes on waiting
+  refuse(msg) { if (!this.friend.stayed) return this.end(msg); this.friend = null; this.msg = msg; this.sync(); },
+  onLeft() { if (!this.friend) return; this.left = this.friend.bye; this.friend = null; this.msg = ''; this.sync(true); },
+  // the line dropped: keep the puzzle and keep trying the same room
+  onLost() { this.friend = null; clearInterval(this.timer); this.timer = 0; if (!this.sid) return this.end('The game server stopped. Try again.'); this.away = true; this.sync(true); this.again(300); },
+  again(ms = TWO.retry) { clearTimeout(this.wait); this.wait = setTimeout(() => { this.tries++; Net.hangUp(); Net.join(this.code); this.draw(); }, ms); },
+  onFail() { if (this.away) this.again(); else { this.page = 'off'; this.msg = Net.reached ? 'Could not reach the game server. Is it still running?' : TWO_WHY; this.draw(); this.focus(); } },
+  onErr(why) {
+    // coming back: our own old line can hold the seat for a while ('full'), and a server started again has forgotten the room
+    if (this.away) {
+      if (why === 'nocode') { if (this.own) { Net.host(); return; } this.away = false; this.joinPage('Your friend has new pictures now. Tap them to carry on.'); return; }
+      if (why !== 'full' || ++this.fulls < TWO.fulls) { this.again(); return; }
+      this.end('That game has two players already'); return;
+    }
+    if (why === 'full') this.joinPage('That game has two players already'); else if (why === 'nocode') this.joinPage('No game has those pictures. Try again!');
+    else { this.page = 'off'; this.msg = 'The game server is busy. Try again soon.'; this.draw(); this.focus(); }
+  },
+  seen() { if (!document.hidden && this.away) this.again(0); this.pulse(); },          // the page was put away, or is back
+
+  // ---- playing: what the leader decides
+  begin(n) { if (!this.own) return; Object.assign(this, { at: 'play', lv: n, run: this.run + 1, paused: false, over: false }); this.letGo(); enter(n, Rules.start(n)); this.pulse(); },
+  pick(n) { if (!this.own) return; clearTimeout(doneTimer); Object.assign(this, { at: 'pick', lv: n, run: this.run + 1, paused: false, over: false }); this.look(); this.pulse(); this.sync(); },
+  look() { picked = this.lv; view.wonAt = 0; S = Rules.start(this.lv); paint(); build(S); },             // the cube from outside
+  stop(on) { this.paused = on; this.letGo(); this.sync(); this.pulse(); },
+  letGo() { const F = this.friend; if (F) { F.d = F.tap = null; F.g = false; } },
+  friendInput() {                                             // a quick press waits its turn; a held key only counts while word of it is fresh
+    const F = this.friend; if (!F?.hi || F.stop) return { dir: null, grab: false };
+    const fresh = performance.now() - F.heard < 1000; return { dir: F.tap ?? (fresh ? F.d : null), grab: F.g && (fresh || F.tap != null) };
+  },
+
+  // 30 times a second: say how it is here, and notice a line that has gone quiet
+  pulse() {
+    const F = this.friend, t = performance.now(), late = t - this.lastPulse > 2000; this.lastPulse = t;
+    if (!F) return;
+    if (late) { Net.heardAt = t; F.since = t; }               // it was this page that slept, not the friend
+    if (!F.hi) { if (t - F.since > TWO.hello) { if (this.sid && !F.stayed) Net.lost(); else this.refuse('That didn\'t work. Refresh the page on both devices.'); } return; }
+    if (t - Net.heardAt > (F.stop ? TWO.asleep : TWO.silent)) { Net.lost(); return; }
+    const stop = this.paused || document.hidden;
+    if (this.own) { const s = this.at === 'play' ? { ...S, events: undefined, level: undefined } : null; Net.send({ t: 'st', n: ++this.n, id: this.sid, ep: this.ep, me: this.me, col: this.col, run: this.run, at: this.at, lv: this.lv, stop, s }); return; }
+    let I = { dir: null, grab: false };
+    if (this.at === 'play' && view.state === 'play') { const k = Input.takeTap(this.me); if (k != null) { this.taps++; this.tapDir = k; } I = Input.mine(this.me); }
+    Net.send({ t: 'st', n: ++this.n, run: this.run, d: I.dir, g: I.grab, k: this.taps, kd: this.tapDir, stop });
+  },
+  onSt(m) {
+    const F = this.friend; if (!F?.hi || !int(m.n, 0, 2 ** 48) || (F.n >= 0 && (m.n <= F.n || m.n > F.n + 1e5)) || typeof m.stop !== 'boolean' || !int(m.run, 0, 1e9)) return;
+    if (this.own) {                                           // the friend's presses, and only presses
+      if (!(m.d === null || int(m.d, 0, 3)) || typeof m.g !== 'boolean' || !int(m.k, 0, 2 ** 48) || !int(m.kd, 0, 3)) return;
+      F.n = m.n; F.heard = performance.now(); const was = F.stop; F.stop = m.stop;
+      const now = m.run === this.run && this.at === 'play';   // a press meant for the last cube doesn't count in this one
+      F.d = now ? m.d : null; F.g = now && m.g; if (F.k !== null && m.k !== F.k && now) F.tap = m.kd; F.k = m.k;
+      if (was !== F.stop) { this.letGo(); this.sync(); }
+      return;
+    }
+    if (!int(m.id, 1, 2 ** 41) || !int(m.ep, 1, 1e6) || !int(m.me, 0, 1) || !Array.isArray(m.col) || m.col.length !== 2 || !m.col.every((c) => int(c, 0, COLOURS.length - 1)) || m.col[0] === m.col[1]
+      || m.run < F.run || !['pick', 'play'].includes(m.at) || !int(m.lv, 0, Rules.LEVELS.length - 1)) return;
+    const s = m.at === 'play' ? clean(m.s, m.lv) : null; if (m.at === 'play' && !s) return;
+    const fresh = m.id !== this.sid || m.run !== this.run || m.at !== this.at || m.lv !== this.lv || 1 - m.me !== this.me, last = this.queue[this.queue.length - 1];
+    if (!fresh && s && last && s.tick < last.tick) return;    // older than what is here already
+    if (m.id !== this.sid) this.saw = -1;
+    const stopped = F.stop; F.n = m.n; F.run = m.run; F.heard = performance.now(); F.stop = m.stop;
+    Object.assign(this, { sid: m.id, ep: m.ep, me: 1 - m.me, col: m.col.slice(), run: m.run, at: m.at, lv: m.lv });
+    if (s && !s.won) this.saw = m.run;                        // a win is only saved here if this device saw the cube before it was won
+    if (fresh) {
+      this.over = false; clearTimeout(doneTimer);
+      if (s) { this.paused = false; this.queue = [s]; this.clock = s.tick; paint(); enter(m.lv, s); if (s.won) win(this.saw === m.run); } else { this.queue = []; this.look(); this.sync(true); }
+      return;
+    }
+    if (s) { if (last && s.tick === last.tick) this.queue.pop(); this.queue.push(s); if (this.queue.length > 60) this.queue.shift(); const off = s.tick - TWO.behind - this.clock; this.clock += Math.abs(off) > 24 ? off : off * 0.1; }
+    if (stopped !== F.stop) this.sync();
+  },
+  // the follower's screen: a few ticks behind the newest state, so there is nearly always a next one to slide to
+  watch(dt) {
+    const Q = this.queue; if (!Q.length) return;
+    const end = Q[Q.length - 1], still = end.won || this.friend?.stop || !this.friend || this.paused;
+    this.clock = Math.min(this.clock + dt / TICK, end.tick + (still ? 0 : 6));
+    let k = 0; while (k + 1 < Q.length && Q[k + 1].tick <= this.clock) k++;
+    if (k) Q.splice(0, k);
+    if (S === Q[0]) return;
+    const was = S; S = Q[0]; plateSounds();
+    if (S.taken.length > was.taken.length) Sound.key(); if (S.opened.length > was.opened.length) Sound.unlock();
+    if (S.taken.length !== was.taken.length || S.opened.length !== was.opened.length) { showKeys(); hintUntil = Math.min(hintUntil, now + 0.01); }
+    if (S.players.some((P, p) => P.zap > was.players[p].zap)) Sound.zap(); if (S.blocks.some((b, i) => b.x !== was.blocks[i].x || b.y !== was.blocks[i].y)) Sound.push();
+    if (S.won && !view.wonAt) { Sound.won(); win(this.saw === this.run); }
+    [0, 1].forEach(offer);
+  },
+  ahead() { return Math.max(0, Math.min(12, this.clock - S.tick)); },
+
+  // ---- which screen this device should be on. The only place that decides it while joined
+  where() {
+    if (this.page !== 'joined') return 'two:' + this.page;
+    if (this.away) return 'two:back';
+    if (!this.friend?.hi || !this.at) return this.friend ? 'two:connecting' : 'two:wait';
+    if (this.at === 'pick') return 'two:pick';
+    if (this.over) return 'done';
+    if (S.won) return 'play';
+    return this.paused ? 'pause' : this.friend.stop ? 'two:rest' : 'play';
+  },
+  sync(always = false) {
+    const [state, sub] = this.where().split(':'); this.sub = sub || null;
+    if (state === 'two') this.draw();
+    if (always || view.state !== state) { if (state === 'pause') $('pauseHint').textContent = Rules.LEVELS[S.level].hint; show(state); } else if (state === 'two') this.focus();
+  },
+  draw() {
+    const sub = this.page === 'joined' ? this.where().split(':')[1] : this.page, b = (a, t, cls = 'btn') => `<button class="${cls}" data-a="${a}">${t}</button>`, note = (t, cls = '') => `<div class="note ${cls}">${t}</div>`;
+    if (!sub) return;
+    const msg = `<div class="note err" role="status">${this.msg}</div>`, code = () => `<div class="pics" id="code">${(this.code || []).map((i) => `<span>${pic(i)}</span>`).join('')}</div>`;      // msg is only ever one of this page's own sentences
+    const chip = (p, t) => `<span class="chip ${p === this.me ? 'me' : ''}" style="--c:${colourOf(p)}"><i></i>${t}: Player ${p + 1}</span>`, who = () => `<div class="row">${chip(this.me, 'You')}${chip(1 - this.me, 'Your friend')}</div>`;
+    const html = {
+      off: () => `<h2>On two devices</h2>${msg}<div class="row">${b('host', 'Host', 'big')}${b('join', 'Join', 'big')}</div>${note('One of you taps Host. The other taps Join.')}${b('x', 'Back')}`,
+      join: () => `<h2>Tap your friend's pictures</h2><div class="pics">${[0, 1, 2, 3].map((i) => (this.entry[i] != null ? `<span class="slot full">${pic(this.entry[i])}</span>` : '<span class="slot"></span>')).join('')}</div>${msg}<div class="keypad">${PICS.map((P, i) => `<button class="pic" data-a="key" data-i="${i}" aria-label="${P[0]}">${pic(i)}</button>`).join('')}</div><div class="row">${b('del', 'Undo')}${this.sid ? b('leave', 'Leave') : b('x', 'Back')}</div>`,
+      connecting: () => `<h2>Finding the game…</h2>${b('leave', 'Cancel')}`,
+      wait: () => `<h2>${this.at !== 'play' ? 'Waiting for your friend' : this.left ? 'Your friend left' : 'Your friend dropped out'}</h2>${this.at === 'play' ? note('Your cube is safe. They can come back to it.') : ''}${note(this.at === 'play' ? 'To come back they tap On two devices, Join, then these pictures:' : 'On the other device tap On two devices, Join, then these pictures:')}${code()}${msg}${b('leave', 'Leave')}`,
+      back: () => `<h2>Getting back together…</h2>${note(this.tries > 4 ? 'Is the game server still running? Your cube is safe.' : 'Your cube is safe.')}${b('leave', 'Leave')}`,
+      pick: () => `<h2>You're together!</h2>${who()}<div class="levels">${Rules.LEVELS.map((L, n) => `<button class="lv ${n === this.lv ? 'on' : ''}" data-a="lv" data-i="${n}" aria-label="Level ${n + 1}: ${L.name}" ${this.own && (unlocked(n) || n === this.lv) ? '' : 'disabled'}>${n + 1}${this.own && Save.d.done[n] ? STAR : ''}</button>`).join('')}</div>${this.own ? `<div class="row">${b('play', 'Play', 'big')}${b('leave', 'Leave')}</div>` : note('Your friend picks the cube.') + b('leave', 'Leave')}`,
+      rest: () => `<h2>Your friend paused</h2>${note('The game goes on when they come back.')}${b('leave', 'Leave')}`,
+    }[sub]();
+    if (html === this.html) return;
+    const f = document.activeElement?.closest?.('#twoIn button'), at = f && [f.dataset.a, f.dataset.i];
+    $('twoIn').innerHTML = html; this.html = html; this.kept = sub === this.drawn ? at : null; this.drawn = sub;
+  },
+  // the button that had the keyboard's focus keeps it through a redraw; on a new page the main one gets it. Leave and Cancel never
+  // do: a page can change in the middle of a game, and the grab key would press them
+  focus() {
+    if ($('twoIn').contains(document.activeElement)) return;
+    const all = [...$('twoIn').querySelectorAll('button:not(:disabled)')], k = this.kept; this.kept = null;
+    ((k && all.find((b) => b.dataset.a === k[0] && b.dataset.i === k[1])) || all.find((b) => ['play', 'host', 'key'].includes(b.dataset.a)))?.focus({ preventScroll: true });
+  },
+  act(a, i) {
+    if (a === 'host') this.host(); else if (a === 'join') this.joinPage(); else if (a === 'key') this.tapKey(i); else if (a === 'del') { this.entry.pop(); this.msg = ''; this.draw(); this.focus(); }
+    else if (a === 'x') { if (this.page === 'join') this.open(); else this.leave(); } else if (a === 'leave') this.leave();
+    else if (this.own && this.at === 'pick') { if (a === 'play') this.begin(this.lv); else if (a === 'lv' && (unlocked(i) || i === this.lv)) { this.lv = i; this.look(); this.draw(); this.focus(); this.pulse(); } }
+  },
+  key(e) { const d = /^(?:Digit|Numpad)([1-8])$/.exec(e.code); if (this.page !== 'join') return; if (d) this.tapKey(+d[1] - 1); else if (e.code === 'Backspace') this.act('del'); },
+  // for the tests: read only
+  status() {
+    const F = this.friend;
+    return { page: this.page, screen: view.state !== 'two' ? view.state : this.page === 'joined' ? this.sub : this.page, msg: this.msg, code: this.code, sid: this.sid, own: this.own, me: this.me, at: this.at, lv: this.lv, run: this.run, ep: this.ep, away: this.away, tries: this.tries, paused: this.paused, taps: this.taps, col: this.col,
+      friend: F ? { hi: F.hi, stop: F.stop, d: F.d, g: F.g, k: F.k, tap: F.tap, n: F.n } : null };
+  },
+};
+$('two').onclick = (e) => { const b = e.target.closest('button'); if (b && !b.disabled) Two.act(b.dataset.a, +b.dataset.i); };
+
 // ---- the game: one state, moved on by Rules.step at 60 ticks a second
 let S = Rules.start(0), manual = false, acc = 0, last = 0, now = 0, picked = 0, hintUntil = 0, doneTimer = 0;
-const offer = (p) => { const on = view.state === 'play' && !S.won && Rules.blockBeside(S, p) >= 0; pads.offerGrab(p, on); $('tip' + p).classList.toggle('on', on); };
-function tick() {
-  if (view.state !== 'play' || S.won) return;
-  const ready = S.players.map((P) => P.m <= 1 && !P.zap), down = {};
-  const was = room.downWas;
-  Rules.step(S, [Input.read(0), Input.read(1)]);
-  ready.forEach((r, p) => { if (r || S.players[p].zap) Input.took(p); });
+const offer = (p) => { const on = view.state === 'play' && !S.won && (Two.at !== 'play' || p === Two.me) && Rules.blockBeside(S, p) >= 0; pads.offerGrab(p, on); $('tip' + p).classList.toggle('on', on); };
+function plateSounds() {
+  const was = room.downWas, down = {};
   for (const p of room.plates) down[p.id] = Rules.pressed(S, p.id);
   for (const id in down) if (!!was[id] !== down[id]) Sound[down[id] ? 'press' : 'release']();
   room.downWas = down;
+}
+function tick() {
+  if (view.state !== 'play' || S.won || Two.follows()) return;           // on two devices only one of them runs the rules
+  const ready = S.players.map((P) => P.m <= 1 && !P.zap);
+  Rules.step(S, [Input.read(0), Input.read(1)]);
+  ready.forEach((r, p) => { if (r || S.players[p].zap) Input.took(p); });
+  plateSounds();
   for (const e of S.events) { Sound[e.t]?.(); if (e.t === 'key' || e.t === 'unlock') { showKeys(); hintUntil = Math.min(hintUntil, now + 0.01); } if (e.t === 'won') win(); }
   [0, 1].forEach(offer);
 }
@@ -656,30 +974,39 @@ const KEY_SVG = (id) => `<svg viewBox="0 0 24 24" fill="none" stroke="${SIGN[id]
 const showKeys = () => { $('keysHeld').innerHTML = S.taken.filter((id) => !S.opened.includes(id)).map(KEY_SVG).join(''); };
 function show(state) {
   view.state = state; Input.clear();
-  for (const id of ['title', 'pause', 'done']) $(id).classList.toggle('on', id === state);
+  for (const id of ['title', 'pause', 'done', 'two']) $(id).classList.toggle('on', id === state);
   $('hud').classList.toggle('on', state === 'play'); if (state !== 'play') $('hint').classList.remove('on');
   layout(); [0, 1].forEach(offer);
-  const first = { title: 'playBtn', pause: 'resumeBtn', done: 'nextBtn' }[state]; if (first) $(first).focus({ preventScroll: true }); else document.activeElement?.blur?.();
+  const joined = !!Two.sid, leads = joined && Two.own;        // on two devices one of them picks the cube, starts again and goes on
+  for (const id of ['againBtn', 'homeBtn', 'nextBtn', 'replayBtn']) $(id).classList.toggle('hide', joined && !leads);
+  $('levelsBtn').classList.toggle('hide', joined && !leads);
+  $('leaveBtn').classList.toggle('hide', !joined); $('doneWait').classList.toggle('hide', !joined || leads); $('keysOne').classList.toggle('hide', joined); $('keysTwo').classList.toggle('hide', !joined);
+  if (state === 'two') { Two.focus(); return; }
+  const first = { title: 'playBtn', pause: 'resumeBtn', done: leads || !joined ? 'nextBtn' : null }[state]; if (first) $(first).focus({ preventScroll: true }); else document.activeElement?.blur?.();
 }
-function startLevel(n) {
-  clearTimeout(doneTimer); picked = n; S = Rules.start(n); view.wonAt = 0; acc = 0; build(S); view.swoop = now;
+function startLevel(n) { if (Two.sid) Two.begin(n); else enter(n, Rules.start(n)); }
+function enter(n, state) {
+  clearTimeout(doneTimer); picked = n; S = state; view.wonAt = 0; acc = 0; build(S); view.swoop = now;
   $('lname').textContent = `${n + 1}. ${Rules.LEVELS[n].name}`; $('hint').textContent = Rules.LEVELS[n].hint; showKeys();
-  show('play'); $('hint').classList.add('on'); hintUntil = now + 7;
+  if (Two.sid) Two.sync(true); else show('play');
+  $('hint').classList.toggle('on', view.state === 'play'); hintUntil = now + 7;
 }
-function win() {
-  view.wonAt = now || 0.001; Save.d.done[S.level] = true; Save.write();
+function win(save = true) {
+  view.wonAt = now || 0.001; if (save) { Save.d.done[S.level] = true; Save.write(); }
   const n = S.level; doneTimer = setTimeout(() => {
     const lastOne = n === Rules.LEVELS.length - 1;
-    $('doneT').textContent = lastOne ? 'You escaped every cube!' : 'You got out!'; $('nextBtn').textContent = lastOne ? 'All levels' : 'Next cube'; $('levelsBtn').style.display = lastOne ? 'none' : ''; show('done');
+    $('doneT').textContent = lastOne ? 'You escaped every cube!' : 'You got out!'; $('nextBtn').textContent = lastOne ? 'All levels' : 'Next cube'; $('levelsBtn').style.display = lastOne ? 'none' : ''; if (Two.sid) { Two.over = true; Two.sync(); } else show('done');
   }, 1500);
 }
 function title() {
+  if (Two.sid) { Two.pick(S.level); return; }                   // still joined: choose the next cube together
   clearTimeout(doneTimer); if (!unlocked(picked)) picked = 0;
   view.wonAt = 0; S = Rules.start(picked); build(S); menu(); show('title');
 }
 const STAR = '<svg viewBox="0 0 24 24" fill="#ffc83d" stroke="#14213a" stroke-width="1.800" stroke-linejoin="round"><path d="m12 2 3 6.500 7 .8-5.200 4.800 1.400 7L12 17.600 5.800 21.100l1.400-7L2 9.300l7-.8z"/></svg>';
+const paint = () => [0, 1].forEach((p) => document.documentElement.style.setProperty('--c' + (p + 1), colourOf(p)));
 function menu() {
-  document.documentElement.style.setProperty('--c1', COLOURS[Save.d.colours[0]]); document.documentElement.style.setProperty('--c2', COLOURS[Save.d.colours[1]]);
+  paint();
   const NAMES = ['orange', 'blue', 'green', 'yellow', 'purple', 'pink'];
   $('who').innerHTML = [0, 1].map((p) => `<div class="pl"><b>Player ${p + 1}</b><div class="sw">${COLOURS.map((c, i) => `<button data-p="${p}" data-i="${i}" aria-label="Player ${p + 1}: ${NAMES[i]}" class="${Save.d.colours[p] === i ? 'on' : ''}" ${Save.d.colours[1 - p] === i ? 'disabled' : ''} style="--c:${c}"><i></i></button>`).join('')}</div>
     <div class="keys">${p ? '<kbd>↑</kbd> <kbd>←</kbd> <kbd>↓</kbd> <kbd>→</kbd> grab <kbd>Enter</kbd>' : '<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> grab <kbd>Space</kbd>'}</div></div>`).join('');
@@ -690,27 +1017,33 @@ $('who').onclick = (e) => { const b = e.target.closest('button'); if (!b || b.di
 $('levels').onclick = (e) => { const b = e.target.closest('button'); if (!b || b.disabled) return; picked = +b.dataset.n; S = Rules.start(picked); build(S); menu(); };
 $('playBtn').onclick = () => startLevel(picked);
 $('pauseBtn').onclick = () => pause();
-$('resumeBtn').onclick = () => show('play');
+$('resumeBtn').onclick = () => resume();
+$('twoBtn').onclick = () => Two.open();
+$('leaveBtn').onclick = () => Two.leave();
 $('againBtn').onclick = $('replayBtn').onclick = () => startLevel(S.level);
 $('homeBtn').onclick = $('levelsBtn').onclick = () => { picked = S.level; title(); };
 $('nextBtn').onclick = () => { if (S.level === Rules.LEVELS.length - 1) { picked = 0; title(); } else startLevel(S.level + 1); };
 $('soundBtn').onclick = () => { Save.d.sound = !Save.d.sound; Save.write(); menu(); };
-function pause() { if (view.state !== 'play' || S.won) return; $('pauseHint').textContent = Rules.LEVELS[S.level].hint; show('pause'); }
+function pause() { if (view.state !== 'play' || S.won) return; $('pauseHint').textContent = Rules.LEVELS[S.level].hint; if (Two.sid) Two.stop(true); else show('pause'); }
+function resume() { if (Two.sid) Two.stop(false); else show('play'); }
 
+const whose = (p) => (Two.at === 'play' ? Two.me : p);                       // on two devices both sets of keys move this device's own player
 addEventListener('keydown', (e) => {
   Sound.wake();
-  if (e.code === 'Escape') { if (!e.repeat) { if (view.state === 'pause') show('play'); else pause(); } return; }
+  if (e.code === 'Escape') { if (!e.repeat) { if (view.state === 'pause') resume(); else if (view.state === 'two') Two.back(); else pause(); } return; }
+  if (view.state === 'two') Two.key(e);
   if (view.state !== 'play') { if (e.repeat && (e.code === 'Enter' || e.code === 'Space')) e.preventDefault(); return; }   // a held grab key never presses a menu button
-  KEYS.forEach((K, p) => {
-    const k = K[e.code]; if (k === undefined) return; e.preventDefault();
+  KEYS.forEach((K, q) => {
+    const k = K[e.code], p = whose(q); if (k === undefined) return; e.preventDefault();
     if (view.touch && !pads.state.some((z) => z.dir != null)) { view.touch = false; layout(); }
     if (k === 'grab') Input.grab[p].add(e.code); else if (!e.repeat) { Input.down[p] = Input.down[p].filter((d) => d !== k).concat(k); Input.tap[p] = k; }
   });
 });
-addEventListener('keyup', (e) => KEYS.forEach((K, p) => { const k = K[e.code]; if (k === undefined) return; if (k === 'grab') Input.grab[p].delete(e.code); else Input.down[p] = Input.down[p].filter((d) => d !== k); }));
+addEventListener('keyup', (e) => KEYS.forEach((K, q) => { const k = K[e.code], p = whose(q); if (k === undefined) return; if (k === 'grab') Input.grab[p].delete(e.code); else Input.down[p] = Input.down[p].filter((d) => d !== k); }));
 addEventListener('pointerdown', (e) => { Sound.wake(); if (e.pointerType === 'touch' && !view.touch) { view.touch = true; layout(); } }, true);
 addEventListener('blur', () => { Input.clear(); });
-document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); Two.seen(); });
+addEventListener('pagehide', () => Two.bye());
 addEventListener('contextmenu', (e) => e.preventDefault());
 addEventListener('resize', layout); addEventListener('orientationchange', () => setTimeout(layout, 200));
 
@@ -719,15 +1052,16 @@ function frame(t) {
   const dt = Math.min(0.1, last ? t / 1000 - last : 0); last = t / 1000; now += dt;
   if (!manual && view.state === 'play') { acc += dt; while (acc >= TICK) { acc -= TICK; tick(); } }
   if (hintUntil && now > hintUntil) { hintUntil = 0; $('hint').classList.remove('on'); }
-  draw(S, manual || view.state !== 'play' ? 0 : acc / TICK, dt, now); aim(now); renderer.render(scene, camera);
+  if (Two.follows()) Two.watch(dt);
+  draw(S, Two.follows() ? Two.ahead() : manual || view.state !== 'play' ? 0 : acc / TICK, dt, now); aim(now); renderer.render(scene, camera);
 }
-document.fonts?.ready.then(() => { if (view.state === 'title') build(S); });      // the number on each head uses the page font
+document.fonts?.ready.then(() => { if (view.state === 'title' || view.state === 'two') build(S); });      // the number on each head uses the page font
 title(); $('loading').remove(); requestAnimationFrame(frame);
 
 // for tests and tools: read the game, start a level, and run the clock by hand. Nothing here can move a player or win a level.
 window.__cc = {
   Rules, start: startLevel, title, manual(on) { manual = on; acc = 0; }, step(n = 1) { for (let i = 0; i < n; i++) tick(); },
-  get state() { return JSON.parse(JSON.stringify(S)); }, get screen() { return view.state; }, get pads() { return pads.state; }, get touch() { return view.touch; }, get swooping() { return now - view.swoop < 1.2; },
+  get state() { return JSON.parse(JSON.stringify(S)); }, get two() { return Two.status(); }, get screen() { return view.state; }, get pads() { return pads.state; }, get touch() { return view.touch; }, get swooping() { return now - view.swoop < 1.2; },
   get floor() { aim(view.swoop + 9); const b = box(corners()); aim(now); return b; },   // where the floor and the way out are on screen, once the camera has flown in
 };
 </script>
