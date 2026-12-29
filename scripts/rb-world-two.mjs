@@ -267,13 +267,32 @@ async function run(ms, f) {
     await sleep(25);
   }
 }
+// #399: a wait on something the two pages must tell each other. run() draws both pages each round, and after a draw here
+// (software GL) a page can stand still for 0.2 s or more, for seconds on a loaded machine: it can't send or answer meanwhile, so
+// a wait of 3 s could end after one or two rounds. Here a round is the same 4 ticks and the game's own per-frame two-player work
+// (Two.frame: an ask kept 4 s, a silent line dropped), without the draw; both pages are drawn once, when f() is met. It gives up
+// (falsy, as run does) only once ms have gone by and WAIT.rounds rounds have been played, or at WAIT.cap ms whatever the rounds.
+// WAIT.last says what the wait came to, for a failure message
+const WAIT = { rounds: 40, cap: 30000, last: null };
+async function wait(ms, f) {
+  const t0 = Date.now(); let v;
+  for (let n = 1; ; n++) {
+    await Promise.all([A, B].map((C) => C.js(`G.paused || R.step(4); T.frame(4 / 60); const m = G.humans[0]?.mech; if (m && !window.__hurts) m.health = m.maxHealth; return 1;`)));
+    v = await f(); const t = Date.now() - t0; WAIT.last = { met: !!v, rounds: n, ms: t };
+    if (v) { await Promise.all([A, B].map((C) => C.js('R.render(); return 1;'))); return v; }
+    if (t > WAIT.cap || (t > ms && n >= WAIT.rounds)) return v;
+    await sleep(25);
+  }
+}
+// what each page has of robot n, and what is still on its way (for a failure message)
+const whereIs = async (n) => { const [host, joiner] = await Promise.all([A, B].map((C) => C.js(`const r = pup('${n}'), P = T.peer; return { net: T.status().net, has: r ? { own: !r.net, state: r.state, health: Math.round(r.health) } : null, asked: T.wants.has('${n}'), toSend: P ? [...(P.fly?.m.l || []), ...P.q].map((o) => o.e) : null };`))); return { host, joiner, wait: WAIT.last }; };
 const together = () => Promise.all([A.st(), B.st()]).then(([a, b]) => a.net === 'together' && b.net === 'together' && a.peer?.hi && b.peer?.hi && a.peer.m && b.peer.m);
 async function meet(x = 60, z = 60) {
   await Promise.all([A.world('tester'), B.world('robo')]);
   await A.js(`R.worldGo(${x}, ${z}); return 1;`); await B.js(`R.worldGo(${x} + 300, ${z}); return 1;`);
-  await A.js(`T.host(); return 1;`); await run(5000, async () => (await A.st()).code);
+  await A.js(`T.host(); return 1;`); await wait(5000, async () => (await A.st()).code);
   const code = (await A.st()).code; await B.js(`T.join(${JSON.stringify(code)}); return 1;`);
-  if (!(await run(8000, together))) throw new Error('the two pages did not get together: ' + JSON.stringify([await A.st(), await B.st()]).slice(0, 600));
+  if (!(await wait(8000, together))) throw new Error('the two pages did not get together: ' + JSON.stringify([await A.st(), await B.st()]).slice(0, 600));
   await run(400); return code;
 }
 // the world's own robots near are cleared off both pages (a quiet field), as if swept
@@ -395,28 +414,28 @@ const RUNS = {
       const at = await A.js(`const p = m0().pos; return [p.x, p.z];`);
       await B.js(`R.worldGo(${at[0]} + 6, ${at[1]}); return 1;`);
       const own = await A.js(`const L = [].concat(R.spawn('${y}', ${at[0]} + 14, ${at[1]} + 14)); return L.map((r) => r.id);`);
-      const got = await run(4000, async () => { const b = await B.st(), l = b.peer.puppets.filter((r) => r.type === y); return l.length ? l : null; });
-      if (!got) { bad.push([y, 'not seen', (await A.st()).own.map((r) => r.type)]); await quiet(); continue; }
+      const got = await wait(4000, async () => { const b = await B.st(), l = b.peer.puppets.filter((r) => r.type === y); return l.length ? l : null; });
+      if (!got) { bad.push([y, 'not seen', (await A.st()).own.map((r) => r.type), WAIT.last]); await quiet(); continue; }
       await run(500);
       const a = await A.st(), b = await B.st(); const pos = b.peer.puppets.every((p) => { const o = a.own.find((q) => q.nid === p.nid); return !o || Math.hypot(o.x - p.x, o.z - p.z) < 3.5; });
       const nid = b.peer.puppets.find((r) => r.type === y)?.nid; const own1 = a.own.find((q) => q.nid === nid);
       if (!pos) bad.push([y, 'apart']);
       // hit from the friend's page
       await B.js(`const r = pup('${nid}'); if (r) { r.under = false; R.damage(r.id, 7, 'gun'); } return 1;`);
-      const h = await run(2500, async () => { const q = (await A.st()).own.find((r) => r.nid === nid); return q && q.health < own1.health - 1; }); if (!h) bad.push([y, 'hit not felt', own1, (await A.st()).own.find((q) => q.nid === nid)]);
+      const h = await wait(2500, async () => { const q = (await A.st()).own.find((r) => r.nid === nid); return q && q.health < own1.health - 1; }); if (!h) bad.push([y, 'hit not felt', own1, (await A.st()).own.find((q) => q.nid === nid), WAIT.last]);
       // beaten by its owner: down on both, at the same place; then asked for and taken apart by the friend
       await A.js(`const r = G.robots.find((q) => q.nid === '${nid}'); if (r) { r.under = false; R.damage(r.id, 1e7, 'gun'); } return 1;`);
-      const dn = await run(3000, async () => (await B.st()).peer.puppets.find((r) => r.nid === nid)?.state === 'down'); if (!dn) { bad.push([y, 'not down on B']); }
+      const dn = await wait(3000, async () => (await B.st()).peer.puppets.find((r) => r.nid === nid)?.state === 'down'); if (!dn) { bad.push([y, 'not down on B', await whereIs(nid)]); }
       else {
         const res = await B.js(`const r = pup('${nid}'); let c = null; for (const o of [2.5, 5, 7]) { R.teleport(0, r.pos.x + o, r.pos.z); c = R.choose(r.id, 'fix'); if (c.ok || c.why === 'asked') break; } return { ok: c.ok, why: c.why };`);
         if (res.why !== 'asked') bad.push([y, 'not asked for', res]);
-        const mine = await run(3000, async () => { const b2 = await B.st(); return b2.own.find((r) => r.nid === nid) && (await A.st()).peer.puppets.find((r) => r.nid === nid); });
-        if (!mine) bad.push([y, 'not handed over']); else {
+        const mine = await wait(3000, async () => { const b2 = await B.st(); return b2.own.find((r) => r.nid === nid) && (await A.st()).peer.puppets.find((r) => r.nid === nid); });
+        if (!mine) bad.push([y, 'not handed over', await whereIs(nid)]); else {
           const f = await B.js(`const r = pup('${nid}'); return { board: !!r.wires, rep: G.humans[0].repair?.kind || null, ui: R.state().ui || null, st: r.state };`);
           if (!f.board || f.rep !== 'fix') bad.push([y, 'no fix opened', f]);
           const solved = await B.js(`const r = pup('${nid}'); let s = false, e = null; try { s = solve(r.id); } catch (x) { e = String(x); } return { s, e, left: G.robots.includes(r), squad: G.squad.includes(r) };`);
           if (!solved.s) bad.push([y, 'not solved', solved]);
-          const gone = await run(3000, async () => !(await A.st()).peer.puppets.some((r) => r.nid === nid) && !(await A.st()).own.some((r) => r.nid === nid)); if (!gone) bad.push([y, 'still on the owner']);
+          const gone = await wait(3000, async () => !(await A.st()).peer.puppets.some((r) => r.nid === nid) && !(await A.st()).own.some((r) => r.nid === nid)); if (!gone) bad.push([y, 'still on the owner', await whereIs(nid)]);
         }
       }
       await B.js(`for (const r of [...G.squad]) R.sendHome(r.id), R.sendHome(r.id); return 1;`); await A.js(`R.leaveFix(); return 1;`); await quiet();
@@ -424,9 +443,9 @@ const RUNS = {
     ok(`every robot type (${types.length}): drawn on both, hit from the friend's page, down on both, handed over, fixed by the friend, gone from the owner`, bad.length === 0, bad);
     // both at one robot
     let at = await A.js(`const p = m0().pos; return [p.x, p.z];`); await B.js(`R.worldGo(${at[0]} + 6, ${at[1]}); return 1;`);
-    let id = await A.js(`return R.spawn('charger', ${at[0]} + 3, ${at[1]} + 2).id;`); let nid = await run(4000, async () => (await B.st()).peer.puppets.find((r) => r.type === 'charger')?.nid);
-    await A.js(`R.damage(${id}, 1e7, 'gun'); return 1;`); await run(2500, async () => (await B.st()).peer.puppets.find((r) => r.nid === nid)?.state === 'down');
-    const ca = await A.js(`const r = G.robots.find((q) => q.id === ${id}); R.teleport(0, r.pos.x + 3, r.pos.z); const c = R.choose(${id}, 'fix'); return c.ok;`); const seen = await run(2000, async () => (await B.st()).peer.puppets.find((r) => r.nid === nid)?.fixing);
+    let id = await A.js(`return R.spawn('charger', ${at[0]} + 3, ${at[1]} + 2).id;`); let nid = await wait(4000, async () => (await B.st()).peer.puppets.find((r) => r.type === 'charger')?.nid);
+    await A.js(`R.damage(${id}, 1e7, 'gun'); return 1;`); await wait(2500, async () => (await B.st()).peer.puppets.find((r) => r.nid === nid)?.state === 'down');
+    const ca = await A.js(`const r = G.robots.find((q) => q.id === ${id}); R.teleport(0, r.pos.x + 3, r.pos.z); const c = R.choose(${id}, 'fix'); return c.ok;`); const seen = await wait(2000, async () => (await B.st()).peer.puppets.find((r) => r.nid === nid)?.fixing);
     const busy = await B.js(`const r = pup('${nid}'); R.teleport(0, r.pos.x - 3, r.pos.z); const c = R.choose(r.id, 'fix'); return c.why;`); await run(700);
     const still = await A.js(`return G.humans[0].repair?.r.id === ${id};`);
     ok('one is fixing it: the friend sees that and cannot take it', ca && seen && busy === 'busy' && still, { ca, seen, busy, still });
@@ -898,32 +917,35 @@ const RUNS = {
     const h7 = await bring2(A), j7 = await bring2(B);
     if (!h7 || !j7) throw new Error('a page did not bring out the two chargers (#308): ' + JSON.stringify({ h7, j7 }));
     await B.js(`R.damage(${j7[0]}, 1e7, 'gun'); const r = G.robots.find((q) => q.id === ${j7[0]}); r.downT = 300; return 1;`);
-    await B.js(`T.join(${JSON.stringify(code)}); return 1;`); const back7 = !!(await run(8000, together));
+    await B.js(`T.join(${JSON.stringify(code)}); return 1;`); const back7 = !!(await wait(8000, together));
     const keyed7 = (C) => C.js(`return G.robots.filter((q) => q.wkey === '${key7}').map((q) => ({ id: q.id, own: !q.net, nid: q.nid, state: q.state, twin: q.twTwin || null }));`);
     const h7n = h7.map((id) => '0:' + id);
     // paired: the joiner's beaten one has a twin (one of the host's two), and the other host charger is drawn here
     const paired7 = (b) => { const j = b.find((q) => q.id === j7[0]); return b.length === 2 && j?.own && j.state === 'down' && h7n.includes(j.twin) && b.some((q) => !q.own && q.nid !== j.twin && h7n.includes(q.nid)); };
-    await run(8000, async () => paired7(await keyed7(B))); await run(1000);
+    await wait(8000, async () => paired7(await keyed7(B))); const w7 = { paired: WAIT.last }; await run(1000);
     const b7 = await keyed7(B), twin7 = b7.find((q) => q.id === j7[0])?.twin, other7 = h7n.find((n) => n !== twin7);
     // the beaten one reboots, as one does when nobody fixes it
     await B.js(`const r = G.robots.find((q) => q.id === ${j7[0]}); if (r) r.downT = 0.2; return 1;`);
-    const up7 = !!(await run(6000, async () => B.js(`const r = G.robots.find((q) => q.id === ${j7[0]}); return !!r && r.state === 'glitched';`)));
+    const up7 = !!(await wait(6000, async () => B.js(`const r = G.robots.find((q) => q.id === ${j7[0]}); return !!r && r.state === 'glitched';`))); w7.up = WAIT.last;
     const kept7 = await B.js(`const r = G.robots.find((q) => q.id === ${j7[0]}); return r ? T.keeps(r) : null;`);
     // the drawn host charger out of the joiner's reach (its puppet lapses there), then back: the host tells of it again
     const far7 = await A.js(`const r = G.robots.find((q) => q.nid === '${other7}' && !q.net), p = T.peer.m.pos; if (!r) return null; const at = [r.pos.x, r.pos.z];
       r.pos.x = p.x + 320; r.pos.z = p.z; r.home = { x: r.pos.x, z: r.pos.z }; return at;`);
     const pup7 = b7.find((q) => q.nid === other7)?.id;
-    let lapsed7 = !!(await run(5000, async () => !(await keyed7(B)).some((q) => q.nid === other7 && q.id === pup7)));
+    let lapsed7 = !!(await wait(5000, async () => !(await keyed7(B)).some((q) => q.nid === other7 && q.id === pup7))); w7.lapsed = WAIT.last;
     const f7 = Wire.frames.length;
     await A.js(`const r = G.robots.find((q) => q.nid === '${other7}' && !q.net); if (r && ${JSON.stringify(far7)}) { r.pos.x = ${far7?.[0] ?? 0}; r.pos.z = ${far7?.[1] ?? 0}; r.home = { x: ${at7.x}, z: ${at7.z} }; } return 1;`);
-    const told7 = !!(await run(8000, async () => Wire.frames.slice(f7).some((f) => f.includes('"e":"new"') && f.includes(`"n":"${other7}"`))));
+    const told7 = !!(await wait(8000, async () => Wire.frames.slice(f7).some((f) => f.includes('"e":"new"') && f.includes(`"n":"${other7}"`))));
+    w7.told = WAIT.last;
+    // (#399: told is the word sent; it's drawn once it has come through)
+    await wait(8000, async () => (await keyed7(B)).some((q) => !q.own && q.nid === other7)); w7.drawn = WAIT.last;
     await run(6000);   // (and a while after: the bug left the twin shown nowhere for good)
     const b7r = await keyed7(B), a7r = await keyed7(A);
     lapsed7 ||= b7r.some((q) => q.nid === other7 && q.id !== pup7);   // (its puppet made anew: it lapsed between two looks)
     ok("two chargers both pages brought out, the joiner's beaten one paired, then it reboots and the host's other charger is told of again: the rebooted one stays (it still has its twin), and the joiner sees 2 chargers for the host's 2, the twin never drawn",
       back7 && paired7(b7) && up7 && kept7 === false && !!far7 && lapsed7 && told7 && b7r.length === 2 && b7r.some((q) => q.id === j7[0] && q.own && q.state === 'glitched' && q.twin === twin7)
         && b7r.some((q) => !q.own && q.nid === other7) && !b7r.some((q) => q.nid === twin7) && a7r.length === 2 && a7r.every((q) => q.own),
-      { h7, j7, back7, b7, twin7, other7, pup7, up7, kept7, far7, lapsed7, told7, b7r, a7r });
+      { h7, j7, back7, b7, twin7, other7, pup7, up7, kept7, far7, lapsed7, told7, b7r, a7r, w7 });
     // then the twin goes (as the sweep takes it) and the chunk brings a charger out again under a new nid: the pair is let go, so
     // the rebooted one (kept no more) goes, and the new one is drawn here
     const n7 = await A.js(`const o = G.robots.find((q) => q.nid === '${twin7}' && !q.net); if (!o) return null; T.unlist(o); G.robots.includes(o) && T.away(o);
@@ -931,12 +953,14 @@ const RUNS = {
       const L = W.live.get('${key7}'); if (L) L.push(r); else W.live.set('${key7}', [r]); return { id: r.id, nid: T.nid(r) };`);
     if (!n7) throw new Error("the host's page didn't take the twin and bring out a new charger (#308): " + JSON.stringify({ twin7 }));
     const f8b = Wire.frames.length;
-    const told8b = !!(await run(8000, async () => Wire.frames.slice(f8b).some((f) => f.includes('"e":"new"') && f.includes(`"n":"${n7.nid}"`))));
+    const told8b = !!(await wait(8000, async () => Wire.frames.slice(f8b).some((f) => f.includes('"e":"new"') && f.includes(`"n":"${n7.nid}"`)))), w8 = { told: WAIT.last };
+    const only8 = (b) => b.length === 2 && b.every((q) => !q.own) && b.some((q) => q.nid === other7) && b.some((q) => q.nid === n7.nid);
+    await wait(8000, async () => only8(await keyed7(B))); w8.drawn = WAIT.last;   // (#399: come through, then still so a while after)
     await run(2000);
     const b7s = await keyed7(B), a7s = await keyed7(A);
     ok("and when its twin goes (swept, a new charger brought out under the key), the rebooted one goes with it: the joiner draws the host's 2, once each",
       told8b && b7s.length === 2 && b7s.every((q) => !q.own) && b7s.some((q) => q.nid === other7) && b7s.some((q) => q.nid === n7.nid) && !b7s.some((q) => q.id === j7[0]) && a7s.length === 2 && a7s.every((q) => q.own),
-      { n7, told8b, b7s, a7s });
+      { n7, told8b, b7s, a7s, w8 });
   },
   async looks(ok) {
     // #316: on both pages, every geometry disposed from here on (three.js quietly uploads a disposed one again if it's still drawn,
