@@ -1,0 +1,234 @@
+#!/usr/bin/env node
+// Wild World's quality levels (#400): what each level turns on, how Auto picks one, and that a level stays on its own device.
+//
+//   levels  - the table's effects and values for Low, Medium and High are exactly the ones pinned here (EXPECT: a new effect adds a
+//             row there too), and what is really on at each level is read from the renderer, the lights and the drawn pixels, not from
+//             the table, on screens with 1, 1.5 and 2 pixels a point; changing level compiles no shader
+//   grade   - every place has its own sky by day and by night, the fog is always the sky's colour (it hides where the loaded world
+//             ends), nothing jumps on a walk across a border
+//   auto    - Auto's rules, through the game's own frame loop on a made-up frame clock: slow, fast, borderline and mixed frames,
+//             loading, stalls, a hidden tab, up only on the title or in a menu, a too-slow level left alone for a day
+//   storage - nothing stored, blocked storage and junk; its own key only: every other saved byte is untouched, Backup leaves it out
+//   menu    - the pause menu's button by touch and by keyboard, and all its buttons on screen at sizes the other suites don't cover;
+//             the frame-time readout is only there with ?perf, and takes no touch
+//   two     - two devices through the home relay, on Low and High: neither changes the other's, and no message either sends says
+//             anything about it (the fields of 'hi' and 'st' are pinned)
+//
+// Headless Chromes (muted, not detached, killed with their profiles deleted on every way out, and after 10 minutes at most), a static
+// server and the relay, both on 127.0.0.1 at a free port and closed on every way out. The page tested is this folder's own.
+//
+// Usage:  node scripts/ww-quality.mjs [--run levels]   (repeatable)
+// Chrome: CHROME=/path, else Google Chrome / Chromium. Node 22+.
+// Exit 0 only if every check passes with no page errors; 1 on a failed check; 2 if the run could not finish.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import { fileURLToPath } from 'node:url';
+
+// what each level turns on. ratio: the 3D picture's pixels for each screen pixel at 1, 1.5 and 2 pixels a point
+const EXPECT = {
+  table: {
+    toneMapping: { low: 'film', medium: 'film', high: 'film' },
+    grade: { low: true, medium: true, high: true },
+    sharpness: { low: { cap: 1.5, scale: 0.85 }, medium: { cap: 1.5, scale: 1 }, high: { cap: 2, scale: 1 } },
+  },
+  ratio: { 1: { low: 0.85, medium: 1, high: 1 }, 1.5: { low: 1.275, medium: 1.5, high: 1.5 }, 2: { low: 1.275, medium: 1.5, high: 2 } },
+};
+const HI = 'av,form,met,seed,t,v,w,x,y,z', ST = 'f,g,k,rd,s,t,x,y,yaw,z';   // every field of the two messages that say how a player is
+
+const args = process.argv.slice(2), picked = args.flatMap((a, i) => (a === '--run' ? [args[i + 1]] : []));
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function findChrome() {
+  for (const p of [process.env.CHROME, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser']) if (p && fs.existsSync(p)) return p;
+  throw new Error('no Chrome found: set CHROME=/path/to/chrome');
+}
+const chromes = new Set(); let server = null, relay = null;
+function stop(c) { chromes.delete(c); try { c.ws?.close(); } catch {} try { c.proc.kill('SIGKILL'); } catch {} try { fs.rmSync(c.prof, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); } catch {} }
+function cleanup() { for (const c of [...chromes]) stop(c); try { relay?.kill('SIGKILL'); } catch {} try { server?.closeAllConnections(); server?.close(); } catch {} }
+process.on('exit', cleanup);
+for (const [s, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(s, () => process.exit(code));
+for (const e of ['uncaughtException', 'unhandledRejection']) process.on(e, (x) => { console.error('check could not finish: ' + (x?.stack || x)); process.exit(2); });
+setTimeout(() => { console.error('hard timeout: over 10 min'); process.exit(2); }, 10 * 60 * 1000).unref();
+
+async function launch() {
+  const prof = fs.mkdtempSync(path.join(os.tmpdir(), 'ww-quality-'));
+  const proc = spawn(findChrome(), ['--headless=new', '--mute-audio', '--remote-debugging-port=0', '--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--no-first-run', '--no-default-browser-check',
+    '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--window-size=900,600', '--user-data-dir=' + prof, 'about:blank'], { stdio: 'ignore' });
+  const C = { proc, prof, ws: null, errs: [], sent: [] }; chromes.add(C); let t = null;
+  for (let i = 0; i < 150 && !t; i++) { try { const port = parseInt(fs.readFileSync(path.join(prof, 'DevToolsActivePort'), 'utf8'), 10); t = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((x) => x.type === 'page'); } catch {} if (!t) await sleep(200); }
+  if (!t) throw new Error('Chrome did not start');
+  C.ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise((r, j) => { C.ws.onopen = r; C.ws.onerror = () => j(new Error('no DevTools socket')); });
+  let id = 0; const pend = new Map();
+  C.ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id) { pend.get(m.id)?.(m); pend.delete(m.id); }
+    else if (m.method === 'Runtime.exceptionThrown') C.errs.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+    else if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') C.errs.push(m.params.args.map((a) => a.value ?? a.description).join(' '));
+    else if (m.method === 'Network.webSocketFrameSent') C.sent.push(m.params.response.payloadData); };
+  C.send = (method, params = {}) => new Promise((r) => { const i = ++id; pend.set(i, r); C.ws.send(JSON.stringify({ id: i, method, params })); });
+  C.ev = async (x) => { const v = (await C.send('Runtime.evaluate', { expression: x, returnByValue: true, awaitPromise: true })).result; if (v?.exceptionDetails) throw new Error(v.exceptionDetails.exception?.description || v.exceptionDetails.text); return v?.result?.value; };
+  C.until = async (x, ms = 15000) => { for (const t0 = Date.now(); Date.now() - t0 < ms;) { const v = await C.ev(x).catch(() => null); if (v) return v; await sleep(100); } return null; };
+  for (const d of ['Runtime', 'Page', 'Network']) await C.send(d + '.enable');
+  let early = null;
+  // open the page: pre is a script run before the page's own; fresh clears what is stored first
+  C.open = async (url, { dpr = 1, w = 900, h = 600, pre = '', fresh = true, touch = false } = {}) => {
+    if (early) await C.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: early }); early = null;
+    if (fresh) await C.send('Storage.clearDataForOrigin', { origin: new URL(url).origin, storageTypes: 'local_storage' });
+    if (pre) early = (await C.send('Page.addScriptToEvaluateOnNewDocument', { source: `if (location.protocol === 'http:') { ${pre} }` })).result.identifier;
+    await C.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: dpr, mobile: touch }); await C.send('Emulation.setTouchEmulationEnabled', { enabled: touch, maxTouchPoints: touch ? 5 : 1 });
+    await C.send('Page.navigate', { url: 'about:blank' }); await sleep(50); await C.send('Page.navigate', { url });
+    if (!await C.until('document.readyState === "complete" && !!window.__ww', 30000)) throw new Error('the page did not load: ' + C.errs.join(' | '));
+  };
+  C.key = async (key, code, n) => { for (const type of ['keyDown', 'keyUp']) await C.send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: n, ...(type === 'keyDown' && key === 'Enter' ? { text: '\r' } : {}) }); };
+  return C;
+}
+async function serve() {
+  server = http.createServer((q, r) => { if (new URL(q.url, 'http://x').pathname !== '/wild-world.html') { r.writeHead(404); r.end(); return; } r.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' }); r.end(fs.readFileSync(path.join(repo, 'wild-world.html'))); });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r)); return `http://127.0.0.1:${server.address().port}/wild-world.html`;
+}
+
+let failed = 0, n = 0;
+const ok = (name, pass, got) => { n++; if (!pass) failed++; console.log(`${pass ? 'ok  ' : 'FAIL'}  ${name}${pass ? '' : '  got ' + JSON.stringify(got)}`); };
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const SETUP = 'const W = __ww; W.spelling(false); W.manual(true); W.start(); W.closeOverlay();';
+// the game's own loop on a made-up clock: __run([gaps in ms]) runs a frame after each (all of it but the drawing, which only takes time)
+const CLOCK = `(() => { let q = [], now = 1000; window.requestAnimationFrame = (f) => { q.push(f); return q.length; }; window.__run = (gaps) => { __ww.renderer.render = () => {}; for (const g of gaps) { now += g; const l = q; q = []; for (const f of l) f(now); } return __ww.quality.status(); };
+  window.__for = (ms, gap) => { const o = []; for (let t = 0; t < ms; t += gap) o.push(gap); return __run(o); }; })();`;
+
+const RUNS = {
+  async levels(C, url) {
+    for (const [dpr, start] of [[2, 'low'], [2, 'medium'], [2, 'high'], [1.5, 'auto'], [1, 'auto']]) {   // start: the level the page opens on, as saved
+      await C.open(url, { dpr, pre: `localStorage.setItem('wildworld.graphics', '{"pick":"${start}"}');` });
+      const r = await C.ev(`(() => { ${SETUP} W.step(1);
+        const Q = W.quality, T = W.THREE, gl = W.renderer.getContext(), px = new Uint8Array(4), out = {}, table = {};
+        for (const e of Q.EFFECTS) table[e.id] = Object.fromEntries(Q.LEVELS.map((l) => [l, e[l]]));
+        // a white square twice as bright as the screen can show, over the whole view: tone mapped it is a soft white, else it is clipped
+        const mat = new T.MeshBasicMaterial({ color: new T.Color(2, 2, 2), fog: false, depthTest: false }), sq = new T.Mesh(new T.PlaneGeometry(9, 9), mat); sq.renderOrder = 99;
+        const read = () => { gl.readPixels(gl.drawingBufferWidth >> 1, gl.drawingBufferHeight >> 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return [...px].slice(0, 3); };
+        sq.position.set(0, 0, -1); W.camera.add(sq); W.scene.add(W.camera); W.render(); sq.visible = false; let programs = null;
+        for (const l of [Q.status().level, 'low', 'medium', 'high', 'low', 'high', 'medium']) { if (l !== Q.status().level) Q.pick(l); W.render(); const plain = W.info().programs; programs ??= plain; const s = Q.status(); sq.visible = true; W.render(); const bright = read(); sq.visible = false;
+          (out[l] ||= []).push({ level: s.level, tone: s.toneMapping, bright, ratio: +(s.width / innerWidth).toFixed(3), hr: +(s.height / innerHeight).toFixed(3), sun: s.sun, fill: s.fill, sky: s.sky, compiled: plain - programs }); }
+        return { table, out, css: [W.renderer.domElement.clientWidth, W.renderer.domElement.clientHeight], win: [innerWidth, innerHeight] }; })()`);
+      if (start === 'low') ok('the table: ' + Object.keys(EXPECT.table).join(', ') + ' at the values pinned here, and nothing else', same(r.table, EXPECT.table), r.table);
+      for (const l of ['low', 'medium', 'high']) for (const [i, a] of r.out[l].entries()) {
+        const want = EXPECT.ratio[dpr][l], toned = a.bright.every((v) => v >= 235 && v <= 250), graded = a.sun[0] > 1.2 && a.fill[0] !== 1 && a.sky[0] !== 0.2747;
+        if (i === 0 || !(toned && graded && a.compiled === 0)) ok(`${l} at ${dpr}x (page opened on ${start}): really on: tone mapping (a too-bright white is drawn ${a.bright[0]}, not 255), the grade in the lights and sky, ${want} pixels a point; nothing compiled`,
+          a.level === l && a.tone === EXPECT.table.toneMapping[l] && toned === (EXPECT.table.toneMapping[l] === 'film') && graded === EXPECT.table.grade[l] && Math.abs(a.ratio - want) < 0.005 && Math.abs(a.hr - want) < 0.005 && a.compiled === 0, a);
+      }
+      ok(`the picture still fills the screen at ${dpr}x`, same(r.css, r.win), r);
+    }
+  },
+
+  async grade(C, url) {
+    await C.open(url);
+    const r = await C.ev(`(() => { ${SETUP} const Q = W.quality, gl = W.renderer.getContext(), px = new Uint8Array(4), S = W.SPAWN, out = { day: {}, night: {} }, fog = [];
+      const find = (b) => { for (let q = 0; q < 2600; q += 20) for (let k = 0; k < Math.max(1, q / 10); k++) { const a = k / Math.max(1, q / 10 | 0) * 6.2832, x = S.x + Math.cos(a) * q, z = S.z + Math.sin(a) * q; if (W.biomeAt(x, z) === b && [0, 1, 2, 3, 4, 5, 6, 7].every((i) => W.biomeAt(x + Math.cos(i * 0.785) * 45, z + Math.sin(i * 0.785) * 45) === b)) return { x, z }; } return null; };
+      const at = Object.fromEntries(W.BIOMES.map((b) => [b, find(b)]));
+      W.become('eagle');
+      for (const t of ['day', 'night']) { if (t === 'night') { W.become('wolf'); W.power(); const mid = []; for (let i = 0; i < 130; i++) { W.step(1); mid.push(Q.status().sky); } out.turn = Math.max(...mid.slice(1).map((c, i) => Math.max(...c.map((v, j) => Math.abs(v - mid[i][j]))))); W.become('eagle'); }
+        for (const b of W.BIOMES) { if (!at[b]) continue; W.teleport(at[b].x, at[b].z, 30); W.look(0, -0.9); W.settle(); W.P.y = 30; W.render(); const s = Q.status(); gl.readPixels(gl.drawingBufferWidth >> 1, gl.drawingBufferHeight - 2, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+          const want = s.sky.map((v) => Math.round(255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055))); out[t][b] = { sky: s.sky, drawn: [...px].slice(0, 3), want, sun: s.sun }; fog.push(JSON.stringify(s.sky) === JSON.stringify(s.fog)); } }
+      // a walk (half a metre a step) from the middle of one place to the middle of the next, by night
+      let jump = 0; const A = at.farm, B = at.snow, len = Math.hypot(B.x - A.x, B.z - A.z); let last = null, seen = new Set();
+      for (let d = 0; d < len; d += 0.5) { W.teleport(A.x + (B.x - A.x) * d / len, A.z + (B.z - A.z) * d / len, 30); W.P.y = 30; W.step(0); const s = Q.status(), v = [...s.sky, ...s.sun, ...s.fill, ...s.bounce]; seen.add(W.biomeAt(W.P.x, W.P.z)); if (last) jump = Math.max(jump, ...v.map((q, i) => Math.abs(q - last[i]))); last = v; }
+      return { out, fog: fog.every(Boolean), n: fog.length, found: W.BIOMES.filter((b) => at[b]), jump, crossed: [...seen] }; })()`);
+    ok('every place was found: ' + r.found.join(', '), r.found.length === 7, r.found);
+    for (const t of ['day', 'night']) {
+      const skies = Object.values(r.out[t]).map((q) => q.want.join()), far = Object.values(r.out[t]).every((q) => q.drawn.every((v, i) => Math.abs(v - q.want[i]) <= 2));
+      ok(`by ${t} every place has its own sky (${new Set(skies).size} colours), and it is the colour drawn`, new Set(skies).size === 7 && far, r.out[t]);
+    }
+    ok('night is darker than day in every place', Object.keys(r.out.day).every((b) => r.out.night[b].want.reduce((a, v) => a + v) < r.out.day[b].want.reduce((a, v) => a + v) * 0.75), r.out);
+    ok(`the fog is the sky's colour everywhere (${r.n} places)`, r.fog, r.n);
+    ok(`walking across a border (${r.crossed.join(', ')}) no colour jumps (at most ${r.jump.toFixed(3)} a step), nor as night falls (${r.out.turn.toFixed(3)} a tick)`, r.crossed.length > 1 && r.jump < 0.05 && r.out.turn < 0.05, [r.jump, r.out.turn, r.crossed]);
+  },
+
+  async auto(C, url) {
+    const T = async (name, run, want, opt = {}) => { await C.open(url, { pre: CLOCK + (opt.pre || ''), fresh: opt.fresh !== false }); const s = await C.ev(run); ok(name, want(s), s); return s; };
+    const play = '__run([16, 16]); __ww.manual(false); __ww.start();';
+    await T('a new device starts on Auto at Medium', '__run([16, 16])', (s) => s.pick === 'auto' && s.level === 'medium');
+    await T('60 frames a second on the title: up to High, once', '__for(30000, 16.7)', (s) => s.level === 'high' && s.changes === 1);
+    await T('60 frames a second in play: no change', play + '__for(60000, 16.7)', (s) => s.level === 'medium' && s.changes === 0);
+    await T('then the pause menu opens: now it goes up', play + '__for(20000, 16.7); __ww.openPause(); __for(100, 16.7)', (s) => s.level === 'high' && s.changes === 1);
+    await T('30 frames a second in play: down to Low', play + '__for(20000, 33.3)', (s) => s.level === 'low' && s.changes === 1);
+    await T('4 frames a second counts too', play + '__for(30000, 250)', (s) => s.level === 'low' && s.changes === 1);
+    await T('one slow window is not enough', play + '__for(4000, 16.7); __for(3000, 33.3); __for(20000, 16.7)', (s) => s.level === 'medium' && s.changes === 0);
+    await T('50 frames a second: neither slow nor fast, so it stays', '__for(60000, 20)', (s) => s.level === 'medium' && s.changes === 0);
+    await T('a fast middle with one slow frame in five is not fast', '__run(Array.from({ length: 3000 }, (_, i) => i % 5 ? 16.7 : 30))', (s) => s.level === 'medium' && s.changes === 0);
+    await T('slow frames only while loading (the first 3 s): no change', '__for(2900, 100); __for(3500, 16.7)', (s) => s.level === 'medium' && s.changes === 0);
+    await T('stalls over a second never count', '__run(Array(60).fill(1500))', (s) => s.level === 'medium' && s.changes === 0);
+    await T('a tab hidden and shown every 2 s is never judged', `for (let i = 0; i < 20; i++) { __for(2000, 40); document.dispatchEvent(new Event('visibilitychange')); } __run([16])`, (s) => s.level === 'medium' && s.changes === 0);
+    await T('High too slow: back to Medium, and never up again however fast the title is', '__for(20000, 16.7); __for(9000, 40); __for(120000, 16.7)', (s) => s.level === 'medium' && s.changes === 2 && s.tooSlow === 'high');
+    await T('fast then slow for ten minutes, over and over: it settles, at most one change up and two down', 'for (let i = 0; i < 30; i++) { __for(10000, 16.7); __for(10000, 30); } __run([16])', (s) => s.changes <= 3 && s.level === 'low');
+    await T('the next visit starts where Auto left off, with no new try at it', '__for(60000, 16.7)', (s) => s.level === 'low' && s.changes === 0 && s.tooSlow === 'medium', { fresh: false });
+    await T('a day later it tries again', '__for(60000, 16.7)', (s) => s.changes > 0 && s.level === 'high', { fresh: false, pre: 'const N = Date.now; Date.now = () => N() + 25 * 3600 * 1000;' });
+    await T('a picked level is never changed by Auto', `__run([16, 16]); __ww.quality.pick('high'); __for(60000, 60)`, (s) => s.pick === 'high' && s.level === 'high' && s.changes === 1);
+    await T('and is there on the next visit', '__for(20000, 60)', (s) => s.pick === 'high' && s.level === 'high' && s.changes === 0, { fresh: false });
+  },
+
+  async storage(C, url) {
+    const KEY = 'wildworld.graphics', all = `JSON.stringify(Object.fromEntries(Object.keys(localStorage).sort().map((k) => [k, localStorage.getItem(k)])))`;
+    // a player with animals, then only the level changes
+    await C.open(url); await C.ev(`(() => { ${SETUP} W.addProfile('Max', 'star', '#ffd23f', 1); W.profile(W.profiles()[0].id); W.meet('horse'); W.meet('wolf'); W.become('horse'); W.step(60); return 1; })()`); await C.ev('__ww.openPause()');
+    const a = JSON.parse(await C.ev(all)); await C.ev(`__ww.quality.pick('low'); __ww.quality.pick('high')`); const b = JSON.parse(await C.ev(all)), saved = JSON.parse(b[KEY]); delete a[KEY]; delete b[KEY];
+    ok(`picking a level writes only its own key (${KEY}); ${Object.keys(a).length} others are the same byte for byte`, saved.pick === 'high' && Object.keys(a).length >= 3 && same(a, b), { a, b });
+    ok('Backup says nothing about it', !/graphics|quality|tooSlow/i.test(await C.ev('JSON.stringify(__ww.backup())')), 0);
+    await C.open(url, { fresh: false }); let s = await C.ev('__ww.quality.status()');
+    const met = await C.ev('__ww.state().met.length'); ok('after a reload: still High, and the player and animals are still there', s.level === 'high' && s.pick === 'high' && met >= 2, { s, met });
+    // junk: each is Auto at a real level, with no page error
+    for (const j of ['{', 'null', '7', '"high"', '[]', '{}', '{"pick":"ultra","auto":"none"}', '{"pick":["high"],"auto":{"a":1},"tooSlow":"low","tooSlowAt":"x"}', '{"pick":"__proto__","auto":"constructor"}', '{"pick":"auto","auto":"high","tooSlow":"high","tooSlowAt":9e15}']) {
+      await C.open(url, { pre: `localStorage.setItem('${KEY}', ${JSON.stringify(j)});` }); s = await C.ev('__ww.quality.status()');
+      ok(`junk stored (${j}): Auto, at ${s.level}`, s.pick === 'auto' && s.level === (j.includes('9e15') ? 'high' : 'medium') && s.tooSlow === null, s);
+    }
+    await C.open(url, { pre: `Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('blocked', 'SecurityError'); } });` });
+    s = await C.ev(`__ww.quality.pick('low')`); ok('storage blocked: the game starts, and a pick works until the page closes', s.pick === 'low' && s.level === 'low', s);
+    await C.open(url, { pre: `Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); };` });
+    s = await C.ev(`__ww.quality.pick('high')`); ok('storage full: the same', s.pick === 'high' && s.level === 'high', s);
+  },
+
+  async menu(C, url) {
+    const label = `document.getElementById('pGfxBtn').textContent.trim()`;
+    await C.open(url); await C.ev(`(() => { ${SETUP} W.openPause(); return 1; })()`); const seen = [await C.ev(label)];
+    for (let i = 0; i < 12 && await C.ev('document.activeElement.id') !== 'pGfxBtn'; i++) await C.key('Tab', 'Tab', 9);
+    const levels = []; for (let i = 0; i < 4; i++) { await C.key('Enter', 'Enter', 13); await sleep(60); seen.push(await C.ev(label)); levels.push(await C.ev('__ww.quality.status().level')); }
+    ok('by keyboard: ' + seen.join(' > '), same(seen, ['AUTO', 'HIGH', 'MEDIUM', 'LOW', 'AUTO'].map((x) => 'GRAPHICS: ' + x)) && same(levels.slice(0, 3), ['high', 'medium', 'low']), { seen, levels });
+    ok('it opens no other menu and keeps the pause menu up', await C.ev('__ww.state().overlay') === 'pause', 0);
+    ok('no readout without ?perf', await C.ev(`!document.getElementById('perfBox')`), 0);
+    for (const size of ['320x568', '360x640', '480x320', '568x320', '600x340', '640x480', '900x500', '1024x600', '1024x601', '1280x700']) for (const both of [false, true]) {   // as an animal (BE HUMAN shows); the longest label
+      const [w, h] = size.split('x').map(Number); await C.open(url, { w, h, touch: true });
+      const r = await C.ev(`(() => { ${SETUP} W.become('horse'); W.quality.pick('medium'); W.openPause(); if (${both}) { for (const i of ['pRaceBtn', 'pTagBtn']) document.getElementById(i).style.display = ''; document.getElementById('pWhoBtn').style.display = 'none'; }
+        const b = [...document.querySelectorAll('#pause .big')].filter((e) => e.getClientRects().length).map((e) => { const q = e.getBoundingClientRect(); return { id: e.id, l: q.left, t: q.top, r: q.right, b: q.bottom, over: e.scrollWidth > e.clientWidth + 1 }; });
+        return { b, bad: b.filter((q) => q.l < 0 || q.t < 0 || q.r > innerWidth || q.b > innerHeight || q.b - q.t < 44 || q.over).map((q) => q.id), hit: b.some((p, i) => b.some((q, j) => j > i && p.l < q.r && q.l < p.r && p.t < q.b && q.t < p.b)) }; })()`);
+      ok(`${size}${both ? ' together' : ''}: all ${r.b.length} pause buttons on screen, at least 44 px, words inside, none overlapping`, r.b.length === (both ? 8 : 7) && !r.bad.length && !r.hit, r);
+      if (size === '360x640' && !both) { const g = r.b.find((q) => q.id === 'pGfxBtn'), p = [{ x: (g.l + g.r) / 2, y: (g.t + g.b) / 2 }]; await C.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: p }); await C.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await sleep(120);
+        const s = await C.ev('__ww.quality.status()'); ok('by touch: one tap is one step (Medium to Low)', s.pick === 'low' && s.level === 'low', s); }
+    }
+    await C.open(url + '?perf'); const box = await C.until(`(() => { const b = document.getElementById('perfBox'); return b && /fps/.test(b.textContent) && { text: b.textContent, none: getComputedStyle(b).pointerEvents }; })()`);
+    ok('with ?perf: frames a second, median, p95, worst and the level; it takes no touch', box && /median [\d.]+ {2}p95 [\d.]+ {2}worst [\d.]+ ms/.test(box.text) && /medium \(auto\)/.test(box.text) && box.none === 'none', box);
+  },
+
+  async two(C) {
+    const D = await launch(); relay = spawn(process.execPath, [path.join(repo, 'scripts/ww-relay.mjs'), '--host', '127.0.0.1', '--port', '0'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', url = null; relay.stdout.on('data', (d) => { out += d; }); for (let i = 0; i < 100 && !url; i++) { url = out.match(/http:\/\/127\.0\.0\.1:\d+\/wild-world\.html/)?.[0]; await sleep(50); }
+    if (!url) throw new Error('the relay did not start: ' + out);
+    for (const [P, l] of [[C, 'low'], [D, 'high']]) { P.sent.length = 0; await P.open(url, { dpr: 2 }); await P.ev(`__ww.spelling(false); __ww.start(); __ww.quality.pick('${l}'); 1`); }
+    await C.ev('__ww.host(); 1'); const code = await C.until('(() => { const n = __ww.net(); return n.state === "waiting" && n.code; })()'); await D.ev(`__ww.join(${JSON.stringify(code)}); 1`);
+    const both = await C.until('__ww.net().state === "together" && !!__ww.peer()?.shown') && await D.until('__ww.net().state === "together" && !!__ww.peer()?.shown'); ok('two devices are together', both, [code]);
+    const lv = async () => [(await C.ev('__ww.quality.status()')), (await D.ev('__ww.quality.status()'))].map((s) => `${s.level} ${s.pixelRatio}`); await sleep(600);
+    let v = await lv(); ok('one is on Low and the other on High, at the same time', same(v, ['low 1.275', 'high 2']), v);
+    await C.ev(`__ww.quality.pick('medium'); 1`); await sleep(600); v = await lv(); ok("a change on one leaves the other's alone", same(v, ['medium 1.5', 'high 2']), v);
+    await D.ev(`__ww.quality.pick('low'); 1`); await sleep(600); v = await lv(); ok('and the other way', same(v, ['medium 1.5', 'low 1.275']), v);
+    for (const [P, who] of [[C, 'the host'], [D, 'the friend']]) {
+      const m = P.sent.map((s) => { try { return JSON.parse(s); } catch { return {}; } }), keys = (t) => [...new Set(m.filter((q) => q.t === t).map((q) => Object.keys(q).sort().join()))];
+      ok(`${who}: 'hi' and 'st' carry only their pinned fields, and none of ${m.length} messages says a word about a level`, same(keys('hi'), [HI]) && same(keys('st'), [ST]) && !P.sent.some((s) => /graphics|quality|"(low|medium|high|auto|level|pick)"/i.test(s)), { hi: keys('hi'), st: keys('st') });
+    }
+    C.errs.push(...D.errs);
+  },
+};
+
+const url = await serve(), C = await launch(), t0 = Date.now();
+for (const k of picked.length ? picked : Object.keys(RUNS)) {
+  if (!RUNS[k]) { console.error('no such run: ' + k); process.exit(2); }
+  console.log(`-- ${k}`); C.errs.length = 0; await RUNS[k](C, url); ok(`${k}: no page errors`, !C.errs.length, C.errs.slice(0, 3));
+}
+console.log(`${n - failed} of ${n} checks passed in ${Math.round((Date.now() - t0) / 1000)} s`);
+process.exit(failed ? 1 : 0);

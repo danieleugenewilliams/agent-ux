@@ -1149,7 +1149,9 @@ async function runKeys(CA, CB) {
     await CA.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base }); await sleep(180); };
   const focusA = () => CA.ev('document.activeElement && (document.activeElement.id || "")');
   const tabTo = async (id) => { for (let i = 0; i < 14 && (await focusA()) !== id; i++) await key('Tab'); return (await focusA()) === id; };
-  const press = async (n, hold = 120) => { await CB.ev(`window.__pad.buttons[${n}].pressed = true`); await sleep(hold); await CB.ev(`window.__pad.buttons[${n}].pressed = false`); await sleep(220); };
+  // the game reads the pad once a frame, and a frame in software can take longer than a press: hold it, and then let go, until two frames have gone by
+  const twoFrames = () => CB.ev('Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), new Promise((r) => setTimeout(r, 3000))]).then(() => true)');
+  const press = async (n, hold = 120) => { await CB.ev(`window.__pad.buttons[${n}].pressed = true`); await sleep(hold); await twoFrames(); await CB.ev(`window.__pad.buttons[${n}].pressed = false`); await sleep(220); await twoFrames(); };
   const PA = 0, PX = 2, START = 9, DOWN = 13, RIGHT = 15;
   const focusB = () => CB.ev('(() => { const e = document.activeElement; return e ? (e.id || (e.dataset.c != null ? "key" + e.dataset.c : "")) : ""; })()');
   const padTo = async (id, dir = DOWN) => { for (let i = 0; i < 16 && (await focusB()) !== id; i++) await press(dir, 80); return (await focusB()) === id; };
@@ -1223,7 +1225,7 @@ async function runSize(C, size) {
   const check = (sel, extra) => C.ev(String.raw`(() => { const L = ${LAYOUT}; return L.check(${JSON.stringify(sel)}, ${JSON.stringify(extra || [])}); })()`);
   await C.ev('window.__ww.openPause()');
   let r = await check('#pause .big');
-  ok(`the pause menu alone: ${r.n} buttons (${r.names.join(', ')}) on screen, none overlapping, each at least 44 px (smallest ${r.min})`, r.n === 6 && r.names.includes('pTwoBtn') && good(r), r);
+  ok(`the pause menu alone: ${r.n} buttons (${r.names.join(', ')}) on screen, none overlapping, each at least 44 px (smallest ${r.min})`, r.n === 7 && r.names.includes('pTwoBtn') && good(r), r);
   await C.shot(`two-${size}-pause`);
   await C.ev('window.__ww.openTwo()');
   r = await check('#two button');
@@ -1253,7 +1255,7 @@ async function runSize(C, size) {
     await C.shot(`two-${size}-together`);
     await C.ev('window.__ww.closeOverlay(); window.__ww.openPause()');
     r = await check('#pause .big');
-    ok(`the pause menu together: ${r.n} buttons (with RACE and TAG; PLAYER waits) on screen, none overlapping, each at least 44 px (smallest ${r.min})`, r.n === 7 && r.names.includes('pRaceBtn') && r.names.includes('pTagBtn') && !r.names.includes('pWhoBtn') && good(r), r);
+    ok(`the pause menu together: ${r.n} buttons (with RACE and TAG; PLAYER waits) on screen, none overlapping, each at least 44 px (smallest ${r.min})`, r.n === 8 && r.names.includes('pRaceBtn') && r.names.includes('pTagBtn') && !r.names.includes('pWhoBtn') && good(r), r);
     await C.shot(`two-${size}-pause-together`);
     await C.ev('window.__ww.closeOverlay(); window.__ww.startGame("tag", 60); window.__ww.manual(true); window.__ww.step(1)');
     await sleep(300); await C.ev('window.__ww.step(1)');
