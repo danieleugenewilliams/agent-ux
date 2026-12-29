@@ -160,7 +160,7 @@ Two players, one screen, five cubes to get out of. Neither player can get out al
 
 - **Buttons** open the door with the same colour and shape, but only while someone (or a block) is on them.
 - **Blocks** can be pushed by walking into them, and pulled by grabbing them.
-- **Lasers** send you back one safe square. Some blink off, and a block stops any of them.
+- **Lasers** send you back to the last safe square. Some blink off, and a block stops any of them.
 - **Keys** open the lock of the same colour, for both players.
 
 There's no timer and nothing to lose. No position in any level is a dead end, and **Restart level** is in the pause menu. Finishing a level opens the next one, and progress is saved in your browser.

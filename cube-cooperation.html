@@ -64,6 +64,11 @@
   #hint.on { opacity: 1; } #hint.tight { font-size: 15px; padding: 6px 12px; }
   #lname { transition: opacity .35s; } #hud:has(+ #hint.on.tight) #lname { opacity: 0; }
 
+  /* on a keyboard: each player's grab key, in their corner, only while they are beside a block */
+  .tip { position: fixed; z-index: 11; bottom: calc(16px + var(--sb)); padding: 9px 14px; border-radius: 14px; background: rgba(20,33,58,.8); border: 3px solid var(--c1); pointer-events: none; opacity: 0; transition: opacity .2s; }
+  #tip0 { left: calc(16px + var(--sl)); } #tip1 { right: calc(16px + var(--sr)); border-color: var(--c2); }
+  .tip.on { opacity: 1; } html.touch .tip { display: none; }
+
   /* the two touch pads: each owns its own part of the screen (see TwoPads) */
   .pad { position: fixed; z-index: 20; display: none; touch-action: none; }
   .pad.on { display: block; }
@@ -100,10 +105,13 @@
   <button id="pauseBtn" aria-label="Pause"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="4" width="5" height="16" rx="1.5"/><rect x="14" y="4" width="5" height="16" rx="1.5"/></svg></button>
 </div>
 <div id="hint" role="status"></div>
+<div class="tip" id="tip0"><kbd>Space</kbd> grab</div>
+<div class="tip" id="tip1"><kbd>Enter</kbd> grab</div>
 
 <div id="pause" class="screen"><div class="in">
   <h2>Paused</h2>
   <div id="pauseHint"></div>
+  <div class="keys"><b>Player 1</b> <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> grab <kbd>Space</kbd> &nbsp; <b>Player 2</b> <kbd>↑</kbd> <kbd>←</kbd> <kbd>↓</kbd> <kbd>→</kbd> grab <kbd>Enter</kbd></div>
   <button class="big" id="resumeBtn">Keep playing</button>
   <div class="row"><button class="btn" id="againBtn">Restart level</button><button class="btn" id="soundBtn"></button><button class="btn" id="homeBtn">All levels</button></div>
 </div></div>
@@ -165,7 +173,7 @@ const Rules = (() => {
             '.a........',
             '.1.2......'],
       lasers: [{ x: 4, y: 1, dir: 1, on: 7, off: 7, at: 0 }, { x: 4, y: 3, dir: 1, on: 7, off: 7, at: 5 }, { x: 4, y: 5, dir: 1, on: 7, off: 7, at: 10 }] },
-    { name: 'Block the Beam', hint: 'A block stops a laser.',
+    { name: 'Block the Beam', hint: 'A block stops a laser. GRAB it to pull it back.',
       map: ['EE..#.....k',
             '....#......',
             '....#......',
@@ -631,6 +639,7 @@ const Input = {
 
 // ---- the game: one state, moved on by Rules.step at 60 ticks a second
 let S = Rules.start(0), manual = false, acc = 0, last = 0, now = 0, picked = 0, hintUntil = 0, doneTimer = 0;
+const offer = (p) => { const on = view.state === 'play' && !S.won && Rules.blockBeside(S, p) >= 0; pads.offerGrab(p, on); $('tip' + p).classList.toggle('on', on); };
 function tick() {
   if (view.state !== 'play' || S.won) return;
   const ready = S.players.map((P) => P.m <= 1 && !P.zap), down = {};
@@ -641,7 +650,7 @@ function tick() {
   for (const id in down) if (!!was[id] !== down[id]) Sound[down[id] ? 'press' : 'release']();
   room.downWas = down;
   for (const e of S.events) { Sound[e.t]?.(); if (e.t === 'key' || e.t === 'unlock') { showKeys(); hintUntil = Math.min(hintUntil, now + 0.01); } if (e.t === 'won') win(); }
-  [0, 1].forEach((p) => pads.offerGrab(p, Rules.blockBeside(S, p) >= 0));
+  [0, 1].forEach(offer);
 }
 const KEY_SVG = (id) => `<svg viewBox="0 0 24 24" fill="none" stroke="${SIGN[id]}" stroke-width="3.4" stroke-linecap="round"><circle cx="8" cy="8" r="4.500"/><path d="M11.500 11.500 20 20m-3.500-3.500 2.500-2.500"/></svg>`;
 const showKeys = () => { $('keysHeld').innerHTML = S.taken.filter((id) => !S.opened.includes(id)).map(KEY_SVG).join(''); };
@@ -649,7 +658,7 @@ function show(state) {
   view.state = state; Input.clear();
   for (const id of ['title', 'pause', 'done']) $(id).classList.toggle('on', id === state);
   $('hud').classList.toggle('on', state === 'play'); if (state !== 'play') $('hint').classList.remove('on');
-  layout();
+  layout(); [0, 1].forEach(offer);
   const first = { title: 'playBtn', pause: 'resumeBtn', done: 'nextBtn' }[state]; if (first) $(first).focus({ preventScroll: true }); else document.activeElement?.blur?.();
 }
 function startLevel(n) {
