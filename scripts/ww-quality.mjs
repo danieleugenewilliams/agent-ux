@@ -97,8 +97,8 @@ const CLOCK = `(() => { let q = [], now = 1000; window.requestAnimationFrame = (
 
 const RUNS = {
   async levels(C, url) {
-    for (const dpr of [2, 1.5, 1]) {
-      await C.open(url, { dpr });
+    for (const [dpr, start] of [[2, 'low'], [2, 'medium'], [2, 'high'], [1.5, 'auto'], [1, 'auto']]) {   // start: the level the page opens on, as saved
+      await C.open(url, { dpr, pre: `localStorage.setItem('wildworld.graphics', '{"pick":"${start}"}');` });
       const r = await C.ev(`(() => { ${SETUP} W.step(1);
         const Q = W.quality, T = W.THREE, gl = W.renderer.getContext(), px = new Uint8Array(4), out = {}, table = {};
         for (const e of Q.EFFECTS) table[e.id] = Object.fromEntries(Q.LEVELS.map((l) => [l, e[l]]));
@@ -106,13 +106,13 @@ const RUNS = {
         const mat = new T.MeshBasicMaterial({ color: new T.Color(2, 2, 2), fog: false, depthTest: false }), sq = new T.Mesh(new T.PlaneGeometry(9, 9), mat); sq.renderOrder = 99;
         const read = () => { gl.readPixels(gl.drawingBufferWidth >> 1, gl.drawingBufferHeight >> 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return [...px].slice(0, 3); };
         sq.position.set(0, 0, -1); W.camera.add(sq); W.scene.add(W.camera); W.render(); sq.visible = false; let programs = null;
-        for (const l of ['low', 'medium', 'high', 'low', 'high', 'medium']) { Q.pick(l); W.render(); const plain = W.info().programs; programs ??= plain; const s = Q.status(); sq.visible = true; W.render(); const bright = read(); sq.visible = false;
+        for (const l of [Q.status().level, 'low', 'medium', 'high', 'low', 'high', 'medium']) { if (l !== Q.status().level) Q.pick(l); W.render(); const plain = W.info().programs; programs ??= plain; const s = Q.status(); sq.visible = true; W.render(); const bright = read(); sq.visible = false;
           (out[l] ||= []).push({ level: s.level, tone: s.toneMapping, bright, ratio: +(s.width / innerWidth).toFixed(3), hr: +(s.height / innerHeight).toFixed(3), sun: s.sun, fill: s.fill, sky: s.sky, compiled: plain - programs }); }
         return { table, out, css: [W.renderer.domElement.clientWidth, W.renderer.domElement.clientHeight], win: [innerWidth, innerHeight] }; })()`);
-      if (dpr === 2) ok('the table: ' + Object.keys(EXPECT.table).join(', ') + ' at the values pinned here, and nothing else', same(r.table, EXPECT.table), r.table);
+      if (start === 'low') ok('the table: ' + Object.keys(EXPECT.table).join(', ') + ' at the values pinned here, and nothing else', same(r.table, EXPECT.table), r.table);
       for (const l of ['low', 'medium', 'high']) for (const [i, a] of r.out[l].entries()) {
         const want = EXPECT.ratio[dpr][l], toned = a.bright.every((v) => v >= 235 && v <= 250), graded = a.sun[0] > 1.2 && a.fill[0] !== 1 && a.sky[0] !== 0.2747;
-        if (i === 0 || !(toned && graded && a.compiled === 0)) ok(`${l} at ${dpr}x: really on: tone mapping (a too-bright white is drawn ${a.bright[0]}, not 255), the grade in the lights and sky, ${want} pixels a point; nothing compiled`,
+        if (i === 0 || !(toned && graded && a.compiled === 0)) ok(`${l} at ${dpr}x (page opened on ${start}): really on: tone mapping (a too-bright white is drawn ${a.bright[0]}, not 255), the grade in the lights and sky, ${want} pixels a point; nothing compiled`,
           a.level === l && a.tone === EXPECT.table.toneMapping[l] && toned === (EXPECT.table.toneMapping[l] === 'film') && graded === EXPECT.table.grade[l] && Math.abs(a.ratio - want) < 0.005 && Math.abs(a.hr - want) < 0.005 && a.compiled === 0, a);
       }
       ok(`the picture still fills the screen at ${dpr}x`, same(r.css, r.win), r);
