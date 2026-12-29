@@ -675,12 +675,15 @@ One device LEADS (Two.own): it runs Rules.step, picks the cube, starts again and
 player presses and shows the state it is sent; it never runs the rules, so the two can't disagree.
   leader   -> { t:'st', n, id, ep, me, col, run, at, lv, stop, s }   the whole game, 30 times a second (a lost one doesn't matter)
   follower -> { t:'st', n, run, d, g, k, kd, stop }                  direction held, grab, and the k-th quick press (kd: which way)
-  both     -> { t:'hi', g, v, id, own, ep }                          once on meeting;  { t:'bye' } on leaving
+  both     -> { t:'hi', g, v, id, own, ep, on }                      once on meeting (on: in the middle of a cube);  { t:'bye' } on leaving
 Whoever starts leads as Player 1. The follower always holds the newest state, so if the leader's page is closed or reloaded the one
 who stayed leads from there and whoever joins with the pictures gets the free player. id names the puzzle, ep counts such changes.
+When the server has forgotten the room, the leader gets new pictures, and so does a follower who was alone already (Two.alone); a
+follower whose friend was still there is asked for the friend's new ones. A page can't always know (the friend may have left while
+this line was down, or both may be showing pictures), so a player holding a cube can always go from the one screen to the other.
 Nothing here carries a name or any words, and nothing received is used before every part of it is checked (clean). */
-const TWO_WHY = 'Two devices works at home: ask a parent to start the game server';
-const TWO = { hz: 30, silent: 8000, asleep: 30000, hello: 6000, retry: 2000, fulls: 15, behind: 4, max: 4096 };
+const TWO_WHY = 'Two devices works at home: ask a parent to start the game server', TWO_LOST = 'Could not reach the game server. Is it still running?';
+const TWO = { hz: 30, silent: 8000, asleep: 30000, hello: 6000, retry: 2000, gone: 3000, fulls: 15, behind: 4, max: 4096 };
 const HomeTransport = {
   // The server marks Wild World's and Robot Battle's pages with WW_RELAY, not this one. So any http page may try, and only when
   // somebody taps Host or Join; the https copy on GitHub Pages and an opened file explain instead and never make a request.
@@ -728,7 +731,7 @@ const Net = {
 };
 const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
 // two pages only play together if their rules and levels are the same, letter for letter, and they speak the same messages
-const PAGE_V = (() => { let h = 0x811c9dc5; for (const c of '1' + $('cube-rules').textContent) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193); return (h >>> 0).toString(36); })();
+const PAGE_V = (() => { let h = 0x811c9dc5; for (const c of '2' + $('cube-rules').textContent) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193); return (h >>> 0).toString(36); })();
 // a state off the line, made again piece by piece from checked numbers; null if any part of it can't be true in level n
 function clean(s, n) {
   if (!s || typeof s !== 'object' || !int(n, 0, Rules.LEVELS.length - 1)) return null;
@@ -756,26 +759,33 @@ const pic = (i) => `<svg viewBox="0 0 24 24" role="img" aria-label="${PICS[i][0]
 const Two = {
   page: 'off', entry: [], msg: '', hosting: false,                            // the panel: off (Host or Join) | join | connecting | (joined) wait, back, pick, rest
   sid: 0, ep: 0, own: false, me: 0, col: null, run: 0, at: null, lv: 0,       // the puzzle being shared; sid 0: none. at: null | 'pick' | 'play'
-  code: null, friend: null, paused: false, over: false, saw: -1, left: false, away: false, tries: 0, fulls: 0, n: 0, taps: 0, tapDir: 0, queue: [], clock: 0, timer: 0, wait: 0, lastPulse: 0,
+  code: null, friend: null, paused: false, over: false, saw: -1, left: false, met: false, alone: false, goneAt: 0, away: false, tries: 0, fulls: 0, n: 0, taps: 0, tapDir: 0, queue: [], clock: 0, timer: 0, wait: 0, lastPulse: 0,
   follows() { return this.at === 'play' && !this.own; },
 
   // ---- starting, joining, leaving
   open() { this.page = 'off'; this.msg = HomeTransport.available() ? '' : TWO_WHY; this.draw(); show('two'); },
   host() { if (!HomeTransport.available()) return this.open(); this.hosting = true; this.page = 'connecting'; this.msg = ''; this.draw(); this.focus(); Net.close(); Net.host(); },
-  joinPage(msg = '') { if (!HomeTransport.available()) return this.open(); this.page = 'join'; this.entry = []; this.msg = msg; this.draw(); show('two'); },
+  // the keypad. Somebody holding a cube keeps it here, and keeps their own room too until four pictures are tapped
+  joinPage(msg = '') { if (!HomeTransport.available()) return this.open(); clearTimeout(this.wait); this.away = false; this.page = 'join'; this.entry = []; this.msg = msg; this.draw(); show('two'); },
   tapKey(i) {
     if (this.page !== 'join' || this.entry.length >= 4 || !int(i, 0, 7)) return;
     this.entry.push(i); this.msg = '';
     if (this.entry.length === 4) { this.code = this.entry.slice(); this.hosting = false; this.page = 'connecting'; Net.close(); Net.join(this.code); }
     this.draw(); this.focus();
   },
-  back() { if (this.sid && this.page !== 'join') return; if (this.page === 'join' && !this.sid) return this.open(); this.leave(); },
+  // from the keypad to this device's own pictures, with the same cube: the room it is still in, or else a new one
+  mine() {
+    this.page = 'joined'; this.msg = '';
+    if (Net.link && Net.code) { this.code = Net.code; this.sync(true); return; }
+    Object.assign(this, { away: true, alone: true, code: null, tries: 0, fulls: 0 }); Net.hangUp(); this.sync(true); Net.host();
+  },
+  back() { if (this.page === 'join') return this.sid ? this.mine() : this.open(); if (!this.sid) this.leave(); },
   bye() { if (this.friend) Net.send({ t: 'bye' }); },
   leave() { this.end(); title(); },
   end(msg = '') {                                             // no longer joined, and nothing kept of it
     this.bye(); Net.close(); clearInterval(this.timer); clearTimeout(this.wait); clearTimeout(doneTimer);
     if (this.at) picked = this.lv;
-    Object.assign(this, { page: 'off', msg, sid: 0, ep: 0, own: false, me: 0, col: null, run: 0, at: null, code: null, friend: null, paused: false, over: false, saw: -1, left: false, away: false, tries: 0, fulls: 0, queue: [], timer: 0, wait: 0 });
+    Object.assign(this, { page: 'off', msg, sid: 0, ep: 0, own: false, me: 0, col: null, run: 0, at: null, code: null, friend: null, paused: false, over: false, saw: -1, left: false, met: false, alone: false, goneAt: 0, away: false, tries: 0, fulls: 0, queue: [], timer: 0, wait: 0 });
     if (msg) { title(); this.draw(); show('two'); }
   },
   found() { Object.assign(this, { sid: 1 + Math.floor(Math.random() * 2 ** 40), ep: 1, own: true, me: 0, col: Save.d.colours.slice(), run: 0, at: 'pick', lv: unlocked(picked) ? picked : 0 }); },
@@ -786,21 +796,22 @@ const Two = {
     if (this.hosting && !this.sid) this.found();             // pictures of a room its host has just dropped out of: wait there with nothing, so the host's cube wins
     clearInterval(this.timer); this.lastPulse = performance.now(); this.timer = setInterval(() => this.pulse(), 1000 / TWO.hz);
     this.page = 'joined'; this.msg = '';
-    if (full) this.meet(false); else this.sync();
+    if (full) this.meet(false); else { this.goneAt ||= Date.now(); this.sync(); }
   },
   meet(stayed) {                                              // both are in the room: each says hi, and nothing else counts until then
-    this.friend = { stayed, hi: false, since: performance.now(), n: -1, run: -1, stop: false, d: null, g: false, k: null, tap: null, heard: 0, bye: false };
-    this.left = false; this.msg = '';
-    Net.send({ t: 'hi', g: 'cc', v: PAGE_V, id: this.sid, own: this.own, ep: this.ep });
+    this.friend = { stayed, hi: false, since: performance.now(), n: -1, run: -1, stop: false, d: null, g: false, k: null, tap: null, heard: 0, bye: false, on: this.at === 'play' && !(this.queue[this.queue.length - 1] ?? S).won };
+    this.page = 'joined'; this.msg = '';                      // (a friend can walk in while this player is at the keypad)
+    Net.send({ t: 'hi', g: 'cc', v: PAGE_V, id: this.sid, own: this.own, ep: this.ep, on: this.friend.on });
     this.sync();
   },
   onHi(m) {
     const F = this.friend; if (!F || F.hi) return;
     if (m.g !== 'cc') return this.refuse('That is a different game. Open Cube Cooperation on both.');
-    if (m.v !== PAGE_V || !int(m.id, 0, 2 ** 41) || !int(m.ep, 0, 1e6) || typeof m.own !== 'boolean') return this.refuse('Your two devices have different copies of the game. Refresh the page on both.');
-    F.hi = true; F.heard = performance.now();
-    // who leads? The same puzzle: whoever led it last. Otherwise whoever has a puzzle, and first of all the one who was here already
-    const lead = this.sid && m.id === this.sid ? (this.own !== m.own ? this.own : this.ep !== m.ep ? this.ep > m.ep : Net.you === 0) : this.sid && m.id ? F.stayed : this.sid || m.id ? !!this.sid : F.stayed;
+    if (m.v !== PAGE_V || !int(m.id, 0, 2 ** 41) || !int(m.ep, 0, 1e6) || typeof m.own !== 'boolean' || typeof m.on !== 'boolean') return this.refuse('Your two devices have different copies of the game. Refresh the page on both.');
+    F.hi = true; F.heard = performance.now(); Object.assign(this, { met: true, left: false, alone: false, goneAt: 0 });
+    // who leads? The same puzzle: whoever led it last. Otherwise whoever has a puzzle; if both do, the one in the middle of a cube, so
+    // a friend who comes back by hosting a new game doesn't wipe out the old cube; and if that is both or neither, whose pictures these are
+    const lead = this.sid && m.id === this.sid ? (this.own !== m.own ? this.own : this.ep !== m.ep ? this.ep > m.ep : Net.you === 0) : this.sid && m.id ? (F.on !== m.on ? F.on : F.stayed) : this.sid || m.id ? !!this.sid : F.stayed;
     if (lead) {
       if (!this.sid) this.found();
       if (!this.own) { this.own = true; this.ep++; if (this.at === 'play' && this.queue.length) { S = this.queue[this.queue.length - 1]; this.queue = []; if (S.won && !view.wonAt) win(this.saw === this.run); } }
@@ -811,21 +822,29 @@ const Two = {
     acc = 0; this.pulse(); this.sync(true);
   },
   // the other device can't play this game with us. The one who was here keeps the puzzle and goes on waiting
-  refuse(msg) { if (!this.friend.stayed) return this.end(msg); this.friend = null; this.msg = msg; this.sync(); },
-  onLeft() { if (!this.friend) return; this.left = this.friend.bye; this.friend = null; this.msg = ''; this.sync(true); },
+  refuse(msg) { if (!this.friend.stayed) { if (!this.sid) return this.end(msg); this.friend = null; Net.close(); return this.joinPage(msg); } this.friend = null; this.msg = msg; this.sync(); },
+  onLeft() { const F = this.friend; if (!F) return; if (F.hi) this.left = F.bye; if (F.hi && F.bye) this.alone = true; this.goneAt ||= Date.now(); this.friend = null; this.msg = ''; this.sync(true); },
+  // Was this player on their own when the line dropped? Yes if the friend said bye, or had been gone a while. Gone only a moment before
+  // doesn't count: a server that is stopped hangs up on one device and then the other, and the second hears that the first has gone.
+  isAlone() { return this.alone || (this.goneAt > 0 && Date.now() - this.goneAt > TWO.gone); },
   // the line dropped: keep the puzzle and keep trying the same room
-  onLost() { this.friend = null; clearInterval(this.timer); this.timer = 0; if (!this.sid) return this.end('The game server stopped. Try again.'); this.away = true; this.sync(true); this.again(300); },
-  again(ms = TWO.retry) { clearTimeout(this.wait); this.wait = setTimeout(() => { this.tries++; Net.hangUp(); Net.join(this.code); this.draw(); }, ms); },
-  onFail() { if (this.away) this.again(); else { this.page = 'off'; this.msg = Net.reached ? 'Could not reach the game server. Is it still running?' : TWO_WHY; this.draw(); this.focus(); } },
+  onLost() {
+    this.friend = null; clearInterval(this.timer); this.timer = 0; if (!this.sid) return this.end('The game server stopped. Try again.');
+    this.alone = this.isAlone(); this.goneAt = 0;
+    if (this.page === 'connecting') return this.joinPage(TWO_LOST); if (this.page !== 'joined') return;      // at the keypad there is no room to go back to
+    this.away = true; this.sync(true); this.again(300);
+  },
+  again(ms = TWO.retry) { clearTimeout(this.wait); this.wait = setTimeout(() => { this.tries++; Net.hangUp(); if (this.code) Net.join(this.code); else Net.host(); this.draw(); }, ms); },
+  onFail() { if (this.away) this.again(); else if (this.sid) this.joinPage(TWO_LOST); else { this.page = 'off'; this.msg = Net.reached ? TWO_LOST : TWO_WHY; this.draw(); this.focus(); } },
   onErr(why) {
     // coming back: our own old line can hold the seat for a while ('full'), and a server started again has forgotten the room
     if (this.away) {
-      if (why === 'nocode') { if (this.own) { Net.host(); return; } this.away = false; this.joinPage('Your friend has new pictures now. Tap them to carry on.'); return; }
+      if (why === 'nocode') { if (this.own || this.alone) { this.code = null; Net.host(); } else this.joinPage('Look for new pictures on your friend\'s screen. None there? Tap Show my pictures.'); return; }
       if (why !== 'full' || ++this.fulls < TWO.fulls) { this.again(); return; }
-      this.end('That game has two players already'); return;
+      this.joinPage('That game has two players already'); return;
     }
     if (why === 'full') this.joinPage('That game has two players already'); else if (why === 'nocode') this.joinPage('No game has those pictures. Try again!');
-    else { this.page = 'off'; this.msg = 'The game server is busy. Try again soon.'; this.draw(); this.focus(); }
+    else if (this.sid) this.joinPage('The game server is busy. Try again soon.'); else { this.page = 'off'; this.msg = 'The game server is busy. Try again soon.'; this.draw(); this.focus(); }
   },
   seen() { if (!document.hidden && this.away) this.again(0); this.pulse(); },          // the page was put away, or is back
 
@@ -919,9 +938,9 @@ const Two = {
     const chip = (p, t) => `<span class="chip ${p === this.me ? 'me' : ''}" style="--c:${colourOf(p)}"><i></i>${t}: Player ${p + 1}</span>`, who = () => `<div class="row">${chip(this.me, 'You')}${chip(1 - this.me, 'Your friend')}</div>`;
     const html = {
       off: () => `<h2>On two devices</h2>${msg}<div class="row">${b('host', 'Host', 'big')}${b('join', 'Join', 'big')}</div>${note('One of you taps Host. The other taps Join.')}${b('x', 'Back')}`,
-      join: () => `<h2>Tap your friend's pictures</h2><div class="pics">${[0, 1, 2, 3].map((i) => (this.entry[i] != null ? `<span class="slot full">${pic(this.entry[i])}</span>` : '<span class="slot"></span>')).join('')}</div>${msg}<div class="keypad">${PICS.map((P, i) => `<button class="pic" data-a="key" data-i="${i}" aria-label="${P[0]}">${pic(i)}</button>`).join('')}</div><div class="row">${b('del', 'Undo')}${this.sid ? b('leave', 'Leave') : b('x', 'Back')}</div>`,
-      connecting: () => `<h2>Finding the game…</h2>${b('leave', 'Cancel')}`,
-      wait: () => `<h2>${this.at !== 'play' ? 'Waiting for your friend' : this.left ? 'Your friend left' : 'Your friend dropped out'}</h2>${this.at === 'play' ? note('Your cube is safe. They can come back to it.') : ''}${note(this.at === 'play' ? 'To come back they tap On two devices, Join, then these pictures:' : 'On the other device tap On two devices, Join, then these pictures:')}${code()}${msg}${b('leave', 'Leave')}`,
+      join: () => `<h2>Tap your friend's pictures</h2><div class="pics">${[0, 1, 2, 3].map((i) => (this.entry[i] != null ? `<span class="slot full">${pic(this.entry[i])}</span>` : '<span class="slot"></span>')).join('')}</div>${msg}<div class="keypad">${PICS.map((P, i) => `<button class="pic" data-a="key" data-i="${i}" aria-label="${P[0]}">${pic(i)}</button>`).join('')}</div>${this.at === 'play' ? note('If your friend is in the middle of another cube, you play that one.') : ''}<div class="row">${b('del', 'Undo')}${this.sid ? b('mine', 'Show my pictures') + b('leave', 'Leave') : b('x', 'Back')}</div>`,
+      connecting: () => `<h2>Finding the game…</h2>${this.sid && this.page === 'joined' ? b('leave', 'Leave') : b(this.sid ? 'theirs' : 'leave', 'Cancel')}`,
+      wait: () => `<h2>${this.at !== 'play' ? 'Waiting for your friend' : this.left ? 'Your friend left' : 'Your friend dropped out'}</h2>${note(this.at === 'play' ? 'Your cube is safe. To come back to it, they tap On two devices, Join, then these pictures:' : 'On the other device tap On two devices, Join, then these pictures:')}${code()}${msg}${this.met ? note('Does your friend have pictures too? One of you taps Join.') : ''}<div class="row">${this.met ? b('theirs', 'Join') : ''}${b('leave', 'Leave')}</div>`,
       back: () => `<h2>Getting back together…</h2>${note(this.tries > 4 ? 'Is the game server still running? Your cube is safe.' : 'Your cube is safe.')}${b('leave', 'Leave')}`,
       pick: () => `<h2>You're together!</h2>${who()}<div class="levels">${Rules.LEVELS.map((L, n) => `<button class="lv ${n === this.lv ? 'on' : ''}" data-a="lv" data-i="${n}" aria-label="Level ${n + 1}: ${L.name}" ${this.own && (unlocked(n) || n === this.lv) ? '' : 'disabled'}>${n + 1}${this.own && Save.d.done[n] ? STAR : ''}</button>`).join('')}</div>${this.own ? `<div class="row">${b('play', 'Play', 'big')}${b('leave', 'Leave')}</div>` : note('Your friend picks the cube.') + b('leave', 'Leave')}`,
       rest: () => `<h2>Your friend paused</h2>${note('The game goes on when they come back.')}${b('leave', 'Leave')}`,
@@ -940,13 +959,14 @@ const Two = {
   act(a, i) {
     if (a === 'host') this.host(); else if (a === 'join') this.joinPage(); else if (a === 'key') this.tapKey(i); else if (a === 'del') { this.entry.pop(); this.msg = ''; this.draw(); this.focus(); }
     else if (a === 'x') { if (this.page === 'join') this.open(); else this.leave(); } else if (a === 'leave') this.leave();
+    else if (a === 'theirs') { if (this.page === 'connecting') Net.close(); this.joinPage(); } else if (a === 'mine') this.mine();
     else if (this.own && this.at === 'pick') { if (a === 'play') this.begin(this.lv); else if (a === 'lv' && (unlocked(i) || i === this.lv)) { this.lv = i; this.look(); this.draw(); this.focus(); this.pulse(); } }
   },
   key(e) { const d = /^(?:Digit|Numpad)([1-8])$/.exec(e.code); if (this.page !== 'join') return; if (d) this.tapKey(+d[1] - 1); else if (e.code === 'Backspace') this.act('del'); },
   // for the tests: read only
   status() {
     const F = this.friend;
-    return { page: this.page, screen: view.state !== 'two' ? view.state : this.page === 'joined' ? this.sub : this.page, msg: this.msg, code: this.code, sid: this.sid, own: this.own, me: this.me, at: this.at, lv: this.lv, run: this.run, ep: this.ep, away: this.away, tries: this.tries, paused: this.paused, taps: this.taps, col: this.col,
+    return { page: this.page, screen: view.state !== 'two' ? view.state : this.page === 'joined' ? this.sub : this.page, msg: this.msg, code: this.code, sid: this.sid, own: this.own, me: this.me, at: this.at, lv: this.lv, run: this.run, ep: this.ep, away: this.away, alone: this.isAlone(), tries: this.tries, paused: this.paused, taps: this.taps, col: this.col,
       friend: F ? { hi: F.hi, stop: F.stop, d: F.d, g: F.g, k: F.k, tap: F.tap, n: F.n } : null };
   },
 };
