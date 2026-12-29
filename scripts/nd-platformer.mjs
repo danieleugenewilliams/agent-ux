@@ -3,12 +3,16 @@
 //
 // Node part (the game's own sim and solver, cut out of the page and run in node):
 //   hold      - the robot's jump height grows with the hold, from a little hop on a tap up to a cap
-//   levels    - the solver beats every level; each level's smallest timing window is reported (ship steering has none)
+//   levels    - the solver beats every level in the page, and no level's smallest timing window is under 100 ms (#396). A press
+//               the solver can't time at all counts as 0. Ship steering has no window, so it isn't measured. A window is the
+//               spread of press times, in 1/60 s decisions over the game's own 240 Hz steps, that survive the next 2.2 s.
 //   platform  - Platformer's smallest window is at least 167 ms; a robot that only taps can't finish it (holding matters);
 //               the menu demo's narrower search (the page's demoCap: 80 states a step, 160 with the robot) solves it too
 //   kid       - a kid pilot survives each 8-beat section of Platformer at least 90% of the time (model below)
 //   same      - against the base (default origin/main): the first four levels have the same objects, the same solver path and
-//               the same timing windows, and Endless builds the same course for a few seeds
+//               the same timing windows, and Endless builds the same course for a few seeds. A level with a ship is compared
+//               another way, as #396 changed what the solver finds there: this page's run is replayed on the base's physics
+//               and on this page's, and every state must match. (That covers the states the run passes through.)
 // Browser part (the page served over http on 127.0.0.1; one headless Chrome per run: muted, never detached, killed with its
 // profile deleted on every way out and killed if a run takes over 5 minutes):
 //   next      - finishing Spider's Web shows NEXT LEVEL, and it starts Platformer
@@ -163,6 +167,7 @@ function kidPilot(g, lv, p, windows, st, { sdMs = 30, react = 0.25, misjudge = 0
   for (const x of acts) { const k = Math.floor(x.beat / 8) * 8; sec.set(k, (sec.get(k) ?? 1) * x.p); }
   return { acts, sections: [...sec].map(([b, q]) => ({ beats: `${b}-${b + 8}`, p: +q.toFixed(3) })) };
 }
+const MIN_WINDOW_MS = 100;   // Daniel's floor for every level (#396)
 const minWin = w => { const v = w.filter(x => x.mode !== 'ship'); return v.length ? Math.min(...v.map(x => x.ms)) : null; };
 
 async function nodePart() {
@@ -186,6 +191,7 @@ async function nodePart() {
     const r = sol[lv.id] = g.solve(lv, { windows: true });
     const w = r.windows || [], mn = minWin(w), at = w.filter(x => x.mode !== 'ship' && x.ms === mn).map(x => `beat ${x.beat} ${x.mode}`);
     check(`the solver beats ${lv.name}: smallest window ${mn} ms (${at.slice(0, 3).join(', ')}${at.length > 3 ? ', ...' : ''}); ${w.length} actions; ${(r.ms / 1000).toFixed(0)} s`, r.ok && r.far >= lv.end, { far: r.far, end: lv.end });
+    check(`${lv.name}: no timing window under ${MIN_WINDOW_MS} ms (smallest ${mn} ms)`, mn !== null && mn >= MIN_WINDOW_MS, w.filter(x => x.mode !== 'ship' && !(x.ms >= MIN_WINDOW_MS)));
   }
   // platform
   const P = g.LEVELS[4], pw = sol.platformer.windows || [];
@@ -222,7 +228,14 @@ async function nodePart() {
     for (let i = 0; i < g0.LEVELS.length; i++) {
       const a = g0.LEVELS[i], b = g.LEVELS[i];
       check(`${a.name}: the same level as ${base}`, strip(a) === strip(b), a.id + ' vs ' + b.id);
-      const r0 = g0.solve(a, { windows: true }), r1 = sol[b.id];
+      const r1 = sol[b.id];
+      if (a.portals.some(p => g0.MODES[p.m] === 'ship')) {
+        const s0 = replay(g0, a, r1.path), s1 = replay(g, b, r1.path), at = s0.findIndex((s, k) => JSON.stringify(s) !== JSON.stringify(s1[k]));
+        check(`${a.name}: this page's run replays the same, state by state, on ${base}'s physics (${r1.path.length} decisions)`, r1.ok && at < 0,
+          { solved: r1.ok, firstDifference: at < 0 ? null : { decision: at, beat: +(s1[at].x / g.TPB).toFixed(2), base: s0[at], now: s1[at] } });
+        continue;
+      }
+      const r0 = g0.solve(a, { windows: true });
       check(`${a.name}: the same solver path and timing windows as ${base}`, JSON.stringify(r0.path) === JSON.stringify(r1.path) && JSON.stringify(r0.windows) === JSON.stringify(r1.windows), { base: r0.windows?.length, now: r1.windows?.length });
     }
     for (const seed of [1, 42, 393, 123456789]) {
