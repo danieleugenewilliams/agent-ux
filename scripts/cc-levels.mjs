@@ -383,7 +383,8 @@ const hit = (C) => async (s) => { if (s.use) return C.key('down', KEYS[s.p][5]);
 const lift = (C) => async (s) => { if (s.use) return C.key('up', KEYS[s.p][5]); await C.key('up', KEYS[s.p][s.dir]); if (s.grab) await C.key('up', KEYS[s.p][4]); };
 const where = (S) => S.players.map((P) => [P.x, P.y]).join(' | ');
 
-// play a level's way out, one beat at a time. act(s) presses, then(s) lets go. Returns what went wrong, or null
+// play a level's way out, one beat at a time. act(s) presses, then(s) lets go. Returns what went wrong, or null.
+// Nobody may be sent back on a way out. In a game that is `given`, where both are caught on purpose, they must be just when the rules say so
 async function play(C, n, act, then, shotAt, look = things, given = null) {
   const beats = given ?? await planFor(n); if (!beats) return 'no way out was found';
   const mirror = loadRules(), M = mirror.start(n);
@@ -392,7 +393,7 @@ async function play(C, n, act, then, shotAt, look = things, given = null) {
     if (s) await act(s); await C.step(12); if (s) await then(s, beats.slice(i + 1).find((q) => q && q.p === s.p));
     for (let t = 0; t < 12; t++) mirror.step(M, [0, 1].map((p) => (s && s.p === p ? (s.use ? { use: !t } : { dir: t ? null : s.dir, grab: s.grab }) : {})));
     const S = await C.state();
-    if (look(S) !== look(M) || S.players.some((P) => P.zap)) return { beat: i, step: s, page: S, expected: M };
+    if (look(S) !== look(M) || S.players.some((P, p) => (given ? P.zap !== M.players[p].zap : P.zap))) return { beat: i, step: s, page: S, expected: M };
     if (shotAt && i === Math.floor(beats.length * shotAt.at)) await C.shot(shotAt.name);
   }
   await C.step(2); const S = await C.state(); return S.won || given && !M.won ? null : { won: false, S };
