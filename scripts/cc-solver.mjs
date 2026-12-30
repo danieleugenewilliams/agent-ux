@@ -140,8 +140,13 @@ export async function explore(Rules, n, who, lasers, avoid = false) {
   return { size: keys.length, rest, exit, won, plan: won >= 0 ? path(won) : null, stuck, show, path, has: (T) => index.has(enc(T)) };
 }
 
-// ---- a way out, as one input per beat (one square's worth of ticks), with waits put in so that no blinking laser hits anybody
+// ---- a way out, as one input per beat (one square's worth of ticks), with waits put in so that no blinking laser hits anybody, and so
+// that nobody presses anything before all that slides, rides, flies or turns over has come to rest
 export const ARROWS = '^>v<';
+export function atRest(Rules, S) {
+  const L = Rules.level(S.level);
+  return !S.turn && [...S.players, ...S.blocks].every((o) => o.m === 0) && S.lifts.every((l, k) => l.m === 0 && l.i === (Rules.pressed(S, L.lifts[k].id) ? L.lifts[k].n : 0));
+}
 function schedule(Rules, n, plan) {
   const clone = (S) => JSON.parse(JSON.stringify(S));
   const beat = (S, s) => { let hit = false; for (let t = 0; t < Rules.MOVE; t++) { Rules.step(S, [0, 1].map((p) => (s && s.p === p ? { dir: t ? null : s.dir, grab: s.grab } : {}))); hit ||= S.events.some((e) => e.t === 'zap'); } return hit; };
@@ -152,7 +157,11 @@ function schedule(Rules, n, plan) {
     const id = i * cycle + (S.tick / Rules.MOVE) % cycle; if (failed.has(id)) return null; failed.add(id);
     const W = clone(S);
     for (let w = 0; w < 30; w++) {
-      const T = clone(W); if (!beat(T, plan[i])) { const rest = go(T, i + 1); if (rest) return [...Array(w).fill(null), plan[i], ...rest]; }
+      const T = clone(W); let hit = beat(T, plan[i]), more = 0;
+      // a square's last tick is the next beat's first, so after a plain step everybody is at rest one tick from now
+      const busy = () => { const R = clone(T); Rules.step(R, [{}, {}]); return !atRest(Rules, R); };
+      for (; !hit && busy(); more++) { if (more > 60) return null; hit = beat(T, null); }
+      if (!hit) { const rest = go(T, i + 1); if (rest) return [...Array(w).fill(null), plan[i], ...Array(more).fill(null), ...rest]; }
       if (beat(W, null)) return null;
     }
     return null;

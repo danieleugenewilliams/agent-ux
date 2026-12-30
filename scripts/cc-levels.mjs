@@ -1,37 +1,46 @@
 #!/usr/bin/env node
 // Cube Cooperation (#404): every level can be finished, needs both players, and plays by keyboard and by touch.
 //
-//   levels   - no browser. There are exactly 5 levels, with buttons, blocks, lasers, and keys and doors across them. For each level it
+//   levels   - no browser. Buttons, blocks, lasers, keys and doors, ice, springs, teleporters, platforms and gravity are all used somewhere,
+//              levels 1 to 5 are as they were, and each map is put together properly (see lint below). Any number of levels. For each level it
 //              walks through every position the players can bring about, using the game's own rules (the page's cube-rules script):
 //                together: the way out can be reached, and it can still be reached from every position the two of them can get into
 //                          (so no level gets stuck for good). A blinking laser may hit or be waited out; one that stays on always hits.
 //                alone:    with one player never touching the controls, the other can't even REACH the way out (winning also needs both
 //                          on it). Lasers are harmless here, which only gives that player more freedom than the game does. What this
 //                          shows: a friend has to move. It does not stop one person from working both sets of controls.
-//                needed:   the level can't be won if its block never moves, or if its blinking lasers never go off.
+//                needed:   the level can't be won without each thing in it: if its block never moves, its blinking lasers never go off,
+//                          its ice is wall, or its springs, teleporters, platforms or gravity switches do nothing.
+//                random:   two players pressing anything at all, through the game's own step: nobody ever shares a square made for one or
+//                          is over a hole without a platform, nothing is lost, and wherever things come to rest is a position the search knew.
 //              The shortest way out gets longer from each level to the next (its number of moves; how hard it feels isn't measured).
+//   cases    - no browser. The awkward cases, one by one, on small made-up maps: a block pushed on to ice, a spring or a teleporter, a
+//              landing square or a twin that's taken, letting go of a platform half-way, gravity turning over while somebody holds a block...
 //   keys     - each level is played from start to finish in Chrome with real key presses for both players, no laser hits, on a clock the
 //              script winds by hand; then levels 1 and 2 again in real time. Also a laser hit, menus by keyboard, restart, saved progress.
 //   touch    - at 8 phone and tablet sizes: two fingers steer both players at once, lifting one leaves the other going, and no control
 //              covers the floor, another control or the edge of the screen; every menu button is on screen and at least 44 px.
-//   touch-play - each level is played to the end by touch alone, on phone and tablet sizes, both ways up.
+//   touch-play - each level is played to the end by touch alone, on phone and tablet sizes, both ways up. Prints each level as it finishes.
+//   saves    - levels are finished on the page as it was before #429 (taken from git, so this needs the repo's history), then the new
+//              page opens that same save. Then the same for a page with more levels than this one.
 // Nothing sets a win or moves a player except the game's own input. Emulated touch, not a real phone or tablet.
 //
 // Usage:
-//   node scripts/cc-levels.mjs                    # everything (about 10 minutes)
-//   node scripts/cc-levels.mjs --run keys         # one run (repeatable): levels | keys | touch | touch-play
+//   node scripts/cc-levels.mjs                    # everything (about 25 minutes on a quiet laptop)
+//   node scripts/cc-levels.mjs --run keys         # one run (repeatable): levels | cases | keys | touch | touch-play | saves
 //   node scripts/cc-levels.mjs path.html --shots dir
 // Chrome: CHROME=/path, else Playwright's chrome-headless-shell, else Google Chrome / Chromium. Node 22+.
 // Exit 0 only if every check in every run passes with no page errors; 1 on a failed check; 2 if a run could not finish.
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { useRulesOf, loadRules, explore, ARROWS, shortest, planFor, plans } from './cc-solver.mjs';
+import { useRulesOf, loadRules, explore, ARROWS, shortest, planFor, plans, atRest } from './cc-solver.mjs';
 
-const RUN_TIMEOUT_MS = 5 * 60 * 1000, SAVE = 'cube-cooperation:v1';
+// touch-play goes through every level at the pace of real touches, so it gets longer; it prints as it goes, so a slow one can be seen moving
+const RUN_TIMEOUT_MS = { keys: 20, touch: 20, 'touch-play': 45, saves: 15 }, SAVE = 'cube-cooperation:v1';
 const args = process.argv.slice(2), runs = []; let target = null, shots = null;
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--run') runs.push(args[++i]);
@@ -39,7 +48,7 @@ for (let i = 0; i < args.length; i++) {
   else if (args[i] === '-h' || args[i] === '--help') { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\nimport ')[0]); process.exit(0); }
   else target = args[i];
 }
-if (!runs.length) runs.push('levels', 'keys', 'touch', 'touch-play');
+if (!runs.length) runs.push('levels', 'cases', 'keys', 'touch', 'touch-play', 'saves');
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const page = path.resolve(target ?? path.join(repo, 'cube-cooperation.html'));
 
@@ -122,7 +131,7 @@ async function kill(S) {
 }
 process.on('exit', () => { killSync(shared); closeServer(); });
 for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(sig, () => { kill(shared).finally(() => { closeServer(); process.exit(code); }); });
-const HARD_TIMEOUT_MS = 30 * 60 * 1000;
+const HARD_TIMEOUT_MS = 120 * 60 * 1000;
 setTimeout(() => { console.error(`hard timeout: over ${HARD_TIMEOUT_MS / 60000} min; closing Chrome`); kill(shared).finally(() => { closeServer(); process.exit(2); }); }, HARD_TIMEOUT_MS).unref();
 
 async function connect(S) {
