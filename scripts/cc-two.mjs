@@ -247,14 +247,16 @@ async function runFoes(ok, A, B, R) {
   for (const n of levels) for (const slow of [B, A]) {
     // where a chaser sleeps, first somebody wakes it; a beetle never stops
     const homes = Rules.LEVELS[n].foes.map((D) => (D.chase ? D.y * Rules.level(n).w + D.x : null)), wake = homes.every((h) => h !== null) ? gameWith(Rules, n, await proofFor(n), (S) => S.foes.some((F, k) => !F.how && F.i !== homes[k]), 0) : null;
-    await begin(A, B, n); const bad = wake ? await play(A, B, [A, B], n, { beats: wake.beats, to: wake.at, mishaps: true }) : null; await A.ev('window.log = {}, true'); await B.ev('window.log = {}, true');
-    await slow.send('Emulation.setCPUThrottlingRate', { rate: 6 }); await A.ev('window.__cc.manual(false), true'); const from = (await A.state()).tick, t0 = Date.now(); let ticks = [], odd = [], moved = new Set(), a, b;
-    while (Date.now() - t0 < 12000 || ((ticks.length < 30 || moved.size < 3) && Date.now() - t0 < 180000)) {
-      for (let k = 0; k < 15; k++) { const C = rnd() < 0.5 ? A : B; await C.press(rnd() < 0.1 ? 'KeyQ' : ARROW[Math.floor(rnd() * 4)]); await sleep(60 + 120 * rnd()); }
-      b = await B.ev('window.log'); a = await A.ev('window.log'); ticks = Object.keys(b).filter((t) => t > from); odd = ticks.filter((t) => a[t] !== b[t]); moved = new Set(ticks.map((t) => JSON.stringify(JSON.parse(b[t])[0].map((F) => F.i))));
+    // random play can leave a chaser asleep for good, so if too little has moved it all begins again; every moment of every round is compared
+    let ticks = 0, odd = [], moved = new Set(), bad = null, rounds = 0;
+    while (!bad && rounds < 12 && (!rounds || ticks < 30 || moved.size < 3)) {
+      rounds++; await begin(A, B, n); bad = wake ? await play(A, B, [A, B], n, { beats: wake.beats, to: wake.at, mishaps: true }) : null; await A.ev('window.log = {}, true'); await B.ev('window.log = {}, true');
+      await slow.send('Emulation.setCPUThrottlingRate', { rate: 6 }); await A.ev('window.__cc.manual(false), true'); const from = (await A.state()).tick;
+      for (const t0 = Date.now(); Date.now() - t0 < 12000;) { await (rnd() < 0.5 ? A : B).press(rnd() < 0.1 ? 'KeyQ' : ARROW[Math.floor(rnd() * 4)]); await sleep(60 + 120 * rnd()); }
+      const b = await B.ev('window.log'), a = await A.ev('window.log'), at = Object.keys(b).filter((t) => t > from); await slow.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+      ticks += at.length; odd.push(...at.filter((t) => a[t] !== b[t]).map((t) => [t, a[t], b[t]])); for (const t of at) moved.add(JSON.stringify(JSON.parse(b[t])[0].map((F) => F.i)));
     }
-    await slow.send('Emulation.setCPUThrottlingRate', { rate: 1 });
-    ok(`level ${n + 1} in real time, the ${slow === B ? 'follower' : 'leader'}'s device 6 times slower: at all ${ticks.length} moments the follower showed, every enemy, item and player is where the leader had it (enemies stood in ${moved.size} different ways)`, !bad && ticks.length >= 30 && !odd.length && moved.size > 2, { bad, from, ticks: ticks.length, odd: odd.slice(0, 2).map((t) => [t, a[t], b[t]]), moved: moved.size });
+    ok(`level ${n + 1} in real time, the ${slow === B ? 'follower' : 'leader'}'s device 6 times slower: at all ${ticks} moments the follower showed, every enemy, item and player is where the leader had it (enemies stood in ${moved.size} different ways)`, !bad && ticks >= 30 && !odd.length && moved.size > 2, { bad, rounds, ticks, odd: odd.slice(0, 2), moved: moved.size });
   }
 }
 
