@@ -27,7 +27,7 @@
 //   touch   - at 8 phone and tablet sizes: every panel fits, and each device in play has one stick, clear of the room, for its own
 //             player. Then levels 1, 4 and all from 6 on by touch alone, a tablet and a phone together. The panel to pick a cube on also fits
 //             with at least 15 levels.
-// It waits for things to happen, not for fixed times. A run is stopped after 60 minutes, and the long ones say how far they are. Emulated touch and two browsers on one computer, not two real devices.
+// It waits for things to happen, not for fixed times. A run is stopped after 90 minutes, and the long ones say how far they are. Emulated touch and two browsers on one computer, not two real devices.
 //
 // Usage:
 //   node scripts/cc-two.mjs                     # everything
@@ -43,7 +43,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { useRulesOf, loadRules, explore, planFor, atRest, withLevels, oldPage } from './cc-solver.mjs';
 
-const RUN_TIMEOUT_MS = 60 * 60000, WAIT = 30000, SAVE = 'cube-cooperation:v1';
+const RUN_TIMEOUT_MS = 90 * 60000, WAIT = 30000, SAVE = 'cube-cooperation:v1';
 const args = process.argv.slice(2), runs = []; let target = null, shots = null;
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--run') runs.push(args[++i]);

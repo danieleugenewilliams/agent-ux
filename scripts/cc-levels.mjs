@@ -26,7 +26,7 @@
 // Nothing sets a win or moves a player except the game's own input. Emulated touch, not a real phone or tablet.
 //
 // Usage:
-//   node scripts/cc-levels.mjs                    # everything (about 25 minutes on a quiet laptop)
+//   node scripts/cc-levels.mjs                    # everything (about an hour on a busy laptop)
 //   node scripts/cc-levels.mjs --run keys         # one run (repeatable): levels | cases | keys | touch | touch-play | saves
 //   node scripts/cc-levels.mjs path.html --shots dir
 // Chrome: CHROME=/path, else Playwright's chrome-headless-shell, else Google Chrome / Chromium. Node 22+.
@@ -40,7 +40,7 @@ import { fileURLToPath } from 'node:url';
 import { useRulesOf, loadRules, explore, ARROWS, shortest, planFor, plans, atRest, withLevels, oldPage } from './cc-solver.mjs';
 
 // touch-play goes through every level at the pace of real touches, so it gets longer; it prints as it goes, so a slow one can be seen moving
-const RUN_TIMEOUT_MS = { keys: 20, touch: 20, 'touch-play': 45, saves: 15 }, SAVE = 'cube-cooperation:v1';
+const RUN_TIMEOUT_MS = { keys: 30, touch: 30, 'touch-play': 60, saves: 30 }, SAVE = 'cube-cooperation:v1';
 const args = process.argv.slice(2), runs = []; let target = null, shots = null;
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--run') runs.push(args[++i]);
@@ -262,7 +262,7 @@ async function kill(S) {
 }
 process.on('exit', () => { killSync(shared); closeServer(); });
 for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(sig, () => { kill(shared).finally(() => { closeServer(); process.exit(code); }); });
-const HARD_TIMEOUT_MS = 120 * 60 * 1000;
+const HARD_TIMEOUT_MS = 180 * 60 * 1000;
 setTimeout(() => { console.error(`hard timeout: over ${HARD_TIMEOUT_MS / 60000} min; closing Chrome`); kill(shared).finally(() => { closeServer(); process.exit(2); }); }, HARD_TIMEOUT_MS).unref();
 
 async function connect(S) {
