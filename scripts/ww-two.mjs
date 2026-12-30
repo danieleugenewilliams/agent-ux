@@ -56,7 +56,7 @@
 //              off screen (the edge arrow): every control on screen, none overlapping, every target at least 44 px, no page scroll.
 // Every Chrome also checks there were no page errors.
 //
-// timing (#422): the 200 ms checks pass only on times really seen under 200 ms: 10 moves each way and a change each way. While they
+// timing (#422): the 200 ms checks pass only on times really seen under 200 ms: 30 moves each way and a change each way. While they
 //   run (and through the rides and the game of tag after them) the pages do everything but the
 //   WebGL drawing itself (in software that stands a page still for 0.1 to 1 s a frame, and it isn't two-player code). Each page notes
 //   when it stood still, less the time its own code was running (no longer than the processor time Chrome says its thread had: a
@@ -232,7 +232,7 @@ async function connect(S, tag) {
 // js: when the page's own code ran (its socket's messages, timers and frames, with the promises they settle), start and end;
 // sent, got: what went out on its socket and what came in, and when; watch(): looks every 5 ms for something to show, noting the gaps between looks (gaps with only one look
 // between them are one: a single turn isn't enough for a page to get to everything that's waiting)
-const LIMIT = 200, MOVES = 10, AGAIN = 5, GIVE_UP = 1500;   // ms the friend's screen has; moves each way; how many may be measured again; ms to wait for one
+const LIMIT = 200, MOVES = 30, AGAIN = 5, GIVE_UP = 1500;   // ms the friend's screen has; moves each way; how many may be measured again; ms to wait for one
 const NOTES = String.raw`(() => {
   const now = () => performance.timeOrigin + performance.now(), T = window.__time = { js: [], sent: [], got: [], frames: [], w: null, now };
   const keep = (a, v) => { a.push(v); if (a.length > 3000) a.splice(0, 1500); };
@@ -247,7 +247,7 @@ const NOTES = String.raw`(() => {
     w.timer = every(() => { const t = now(); if (t - w.last > 12) { const g = w.gaps.at(-1); if (g && g[1] === w.last) g[1] = t; else w.gaps.push([w.last + 5, t]); } w.last = t; const v = see(w), u = now(); if (u - t > 1) keep(T.js, [t, u]); const g = w.gaps.at(-1); if (g && g[1] === t) g[1] = w.last = u; if (v) { w.seen = u; stop(w.timer); } }, 5); };   // looking is work of the page's own, never a pause
   T.done = () => stop(T.w.timer);
   // how long the machine held the page up on the way from a to the last of ends (the message handled, its position kept, it showing).
-  // Only a pause that one of those had to wait for counts (one it fell in, or came within 20 ms of the end of, while the page catches up), from its start to
+  // Only a pause that one of those had to wait for counts (one it fell in, or came just after, while the page catches up: 5 ms, up to 20 after a long pause), from its start to
   // that moment, less the page's own code running in it: any other pause delayed nothing. frame: what's looked for only changes in a
   // frame, so the wait from the message kept to the start of the first frame after it is the machine's too (what comes after isn't).
   // cpu: the processor time the page's thread really had. Its code can't have worked longer than that: the rest of a long run of it is
@@ -256,7 +256,7 @@ const NOTES = String.raw`(() => {
     const mine = (own) => { own = Math.min(own, cpu); cpu -= own; return own; };
     for (const [i, e] of ends.entries()) { if (e == null || e < a) continue;
       if (frame && i === 2 && ends[1] != null) { const f = Math.min(e, T.frames.find((t) => t >= a) ?? e); let own = 0; for (const [j0, j1] of T.js) own += Math.max(0, Math.min(j1, f) - Math.max(j0, a)); T.wait = Math.max(0, f - a - mine(own)); n += T.wait; a = f; }
-      const g = T.w.gaps.findLast(([g0, g1]) => e >= g0 && e <= g1 + 20);
+      const g = T.w.gaps.findLast(([g0, g1]) => e >= g0 && e <= g1 + Math.min(20, Math.max(5, (g1 - g0) / 10)));
       if (g) { const lo = Math.max(g[0], a), hi = Math.min(g[1], e); let own = 0; for (const [j0, j1] of T.js) own += Math.max(0, Math.min(j1, hi) - Math.max(j0, lo)); n += Math.max(0, hi - lo - mine(own)); }
       a = e; }
     return n; };
@@ -451,7 +451,7 @@ async function runTogether(CA, CB) {
   ok(`each sees the other's face: an icon and a color, nothing else (${JSON.stringify(pB.av)} / ${JSON.stringify(pA.av)})`, JSON.stringify(Object.keys(pA.av).sort()) === '["color","icon"]' && pB.av.icon === 'star' && pA.av.icon === 'rocket', { a: pA.av, b: pB.av });
   ok(`each draws the other's model in the world (${pA.model?.form} at ${pA.model?.x}, ${pB.model?.form})`, pA.model?.inScene && pB.model?.inScene && pA.model.form === 'human' && pB.model.form === 'human', { pA, pB });
 
-  // ---- the position, drawn, within 200 ms (10 moves each way): the time from the move to the other screen placing them there
+  // ---- the position, drawn, within 200 ms (30 moves each way): the time from the move to the other screen placing them there
   await drawing(CA, false); await drawing(CB, false);
   const lat = async (Cm, Cs, label) => {
     const t = await timeMany(MOVES, async (k) => {
