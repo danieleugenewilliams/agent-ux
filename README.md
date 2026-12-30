@@ -11,7 +11,7 @@ Single-file browser games and scenes. Each one is a self-contained HTML page: op
 | `neon-dash.html` | **Neon Dash**, a 2.5D rhythm runner built from the boys' own runner game. 1 player, or a 2-player split-screen race. |
 | `robot-battle.html` | **Robot Battle**, a mech fight-and-fix game. Beat glitched robots and bosses, fix them into your squad with multiplication and division facts and wiring puzzles, and build your mech in the garage and body shop. Each player has their own profile, and a parent view shows their progress. |
 | `wild-world.html` | **Wild World**, an endless 3D world full of animals. Meet an animal, then spell its name to change into it and use its power. 29 animals across 8 places (farm, forest, savanna, water, snowy peaks, jungle, desert and cave), and two players can explore together on two iPads over the home Wi-Fi (`node scripts/ww-relay.mjs`). |
-| `cube-cooperation.html` | **Cube Cooperation**, a puzzle game for two players together, on one screen or on two devices over the home Wi-Fi (`node scripts/ww-relay.mjs`). You're both inside a big 3D cube, and you can only get out by helping each other. 5 levels, no timer. |
+| `cube-cooperation.html` | **Cube Cooperation**, a puzzle game for two players together, on one screen or on two devices over the home Wi-Fi (`node scripts/ww-relay.mjs`). You're both inside a big 3D cube, and you can only get out by helping each other. 10 levels with buttons, blocks, lasers, ice, springs, teleporters, moving platforms and gravity that flips, and no timer. |
 
 ## Running
 
@@ -156,14 +156,19 @@ For tests, `window.__ww` exposes the game, and `node scripts/ww-world.mjs`, `nod
 
 ## Cube Cooperation (cube-cooperation.html)
 
-Two players, five cubes to get out of, on one screen or on two devices. Neither player can get out alone: a cube is done when both of you stand on the yellow way out.
+Two players, ten cubes to get out of, each trickier than the one before, on one screen or on two devices. Neither player can get out alone: a cube is done when both of you stand on the yellow way out.
 
 - **Buttons** open the door with the same colour and shape, but only while someone (or a block) is on them.
 - **Blocks** can be pushed by walking into them, and pulled by grabbing them.
 - **Lasers** send you back to the last safe square. Some blink off, and a block stops any of them.
 - **Keys** open the lock of the same colour, for both players.
+- **Ice** (from level 6): once you step on it you slide until you're off it or something is in the way. Your friend can stand there to stop you. Blocks slide too.
+- **Springs** (from level 6) throw you on the way you were going, over whatever is in the next square, even a wall. If there's no room to land, you just stay on the spring.
+- **Teleporters** (from level 7): step on a ring and you come out of the other ring with the same colour and shape. If someone is standing on that one, you wait until they step off.
+- **Platforms** (from level 8) carry one player or one block across a gap while someone holds the button of the same colour and shape, and come back when it's let go.
+- **Gravity** (from level 9) turns over when someone steps on the arrow switch. The room rolls over, some pillars go down and others come up. Everybody keeps their square, and up on the keys or the stick is still up on the screen.
 
-There's no timer and nothing to lose. No position in any level is a dead end, and **Restart level** is in the pause menu. Finishing a level opens the next one, and progress is saved in your browser.
+There's no timer, nothing needs quick fingers, and there's nothing to lose. No position in any level is a dead end, and **Restart level** is in the pause menu. Finishing a level opens the next one, and progress is saved in your browser.
 
 **Controls**
 
@@ -192,4 +197,4 @@ If both devices are gone for more than about half a minute (tablets that lock th
 
 Both devices save the cubes you finish together, each in its own browser. The game server's copy keeps its own saves, separate from the Pages copy. The Pages copy (`https`) can't reach the game server, so there **On two devices** just explains that; one screen works everywhere. Only moves and the state of the cube pass between the devices, never names or typed words.
 
-For tests, `window.__cc` exposes the game. `node scripts/cc-levels.mjs` plays every level to the end with real key presses and touches, and searches every position to check that neither player can get out while the other stands still. It takes about 10 minutes. `node scripts/cc-two.mjs` joins two browsers through a game server of its own and checks two-device play: every level, dropping out and coming back, every way of being left alone with a cube, leaving, junk messages, and the controls at 8 screen sizes.
+For tests, `window.__cc` exposes the game. `node scripts/cc-levels.mjs` plays every level to the end with real key presses and touches, and searches every position to check that neither player can get out while the other stands still, that no position is a dead end, and that every new thing in a level is needed. It also opens a save made by the five-level page. It takes about 20 minutes, or an hour on a busy laptop. `node scripts/cc-two.mjs` joins two browsers through a game server of its own and checks two-device play: every level, stopping, dropping out and coming back in the middle of a slide, a throw, a teleport, a ride and a flip, one device much slower than the other, every way of being left alone with a cube, leaving, junk messages, and the controls at 8 screen sizes.

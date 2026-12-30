@@ -31,7 +31,7 @@
   .big:active { transform: translateY(4px); box-shadow: 0 2px 0 var(--go-d); }
   .btn { min-height: 52px; padding: 8px 22px; border-radius: 14px; background: #31466f; box-shadow: 0 4px 0 #1c2b49; }
   .row { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
-  .levels { display: flex; gap: 10px; }
+  .levels { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; max-width: 380px; }      /* rows of five */
   .lv { position: relative; width: clamp(50px, 15vw, 68px); height: clamp(50px, 15vw, 68px); font-size: 27px; font-weight: 900; border-radius: 14px; background: #31466f; box-shadow: 0 5px 0 #1c2b49; }
   .lv.on { background: var(--paper); color: var(--ink); box-shadow: 0 5px 0 #b9ae95; }
   .lv:disabled { background: #26375b; color: #7f8fb3; cursor: default; }
@@ -49,7 +49,7 @@
   html.touch .keys { display: none; }
   @media (max-height: 460px) {   /* a phone on its side */
     .screen > .in { gap: 10px; } #title h1 { font-size: 34px; } #title h1 span { display: inline; }
-    .pl { padding: 6px 12px 8px; } .pl b { margin-bottom: 2px; } .lv { width: 50px; height: 50px; } .big { min-height: 52px; font-size: 22px; } .keys { margin-top: 4px; }
+    .who { flex-wrap: nowrap; gap: 8px; } .pl { padding: 6px 8px 8px; } .pl b { margin-bottom: 2px; } .lv { width: 50px; height: 50px; } .levels { max-width: 100%; } .big { min-height: 52px; font-size: 22px; } .keys { margin-top: 4px; }
   }
 
   /* two devices: the pictures, the keypad, who is who */
@@ -151,11 +151,23 @@ Map letters:  # wall   . floor   1 2 where the players start   E the way out (bo
   a b c d   floor buttons: door A B C D is open while a player or a block is on a button with its letter
   k m       keys: the first player to touch lock K or M with that key opens it for good. Keys are shared.
   o         a block: walk into it to push it; hold grab and walk away from it to pull it
+  ~         ice: whoever or whatever moves on to it slides on until it is off the ice or something is in the way. Nobody slides while pulling
+  t s       teleporters, two squares of each letter: stepping on one brings you to its twin. While the twin is taken you wait on it
+  _         a hole: nothing gets in or falls in. Only a platform crosses it
+  v ^       pillars: v stands up while gravity is the usual way, ^ while it is flipped. One that comes up under somebody lifts them on top
+  g         the gravity switch: stepping on it (or a block landing on it) turns gravity over for everybody. Nobody changes square
+  j         a spring: moving on to it throws you on the way you were going, over whatever is in the next square (a wall, a hole, a beam,
+            a friend) and down on the one after that. If there is no room there, you stay on the spring. Nobody is thrown while pulling
+Platforms: { id, x, y, dir, n } starts on hole square x, y. While a button with its letter is held it goes n squares that way and waits
+there; when the button is let go it comes back. It carries one player or one block, and never sets off while somebody is stepping on or off.
+Ice, teleporters, springs, holes and gravity switches only have room for one, player or block. On other floor two players can stand side by side.
 Lasers: { x, y, dir } is the wall square a beam comes out of. on/off/at (in moves) make it blink; without them it stays on.
 A block, a wall or a closed door stops a beam. A hit only sends that player back to the last square they stood on outside every beam.
 =========================================================================== */
 const Rules = (() => {
-  const MOVE = 12, DIZZY = 36;                       // ticks: one square, and the pause after a laser hit
+  const MOVE = 12, DIZZY = 36, TURN = 48;            // ticks: one square, the pause after a laser hit, and the room turning over
+  const SLIDE = 1, WAIT = 2, POP = 3, RIDE = 4, SPRUNG = 5, FLY = 6;   // how a body is moving when it isn't its own doing (0: it is, or it stands still).
+  // WAIT: on a teleporter, for its twin to be free. SPRUNG: stepping on to a spring that will throw it
   const DX = [0, 1, 0, -1], DY = [-1, 0, 1, 0];
   const LEVELS = [
     { name: 'Hold the Door', hint: 'One holds the button. One goes through.',
@@ -216,6 +228,69 @@ const Rules = (() => {
             '.a...#...a.',
             '.1.2.#.....'],
       lasers: [{ x: 5, y: 0, dir: 1 }, { x: -1, y: 4, dir: 1, on: 8, off: 6, at: 0 }, { x: 3, y: 2, dir: 1, on: 6, off: 6, at: 3 }] },
+    { name: 'Slip and Slide', hint: 'You slide on ice until a wall or a friend stops you.',
+      map: ['EE...#.....',
+            '.....#j....',
+            '##C#.##....',
+            '..~~~~####.',
+            '..#~~#~~~#.',
+            'k.~#~#~~~#.',
+            '..~~~~#~~A.',
+            '..~~~~#~~#.',
+            '###K###...#',
+            '........j.c',
+            '.1.2..~~~~a'], lasers: [] },
+    { name: 'Hop Through', hint: 'Step on a ring to pop out of its twin.',
+      map: ['EE.....#..s',
+            '.......#...',
+            '..m#...K...',
+            '###########',
+            '.c.M.ts#...',
+            '...#...#t..',
+            '...#...#...',
+            'C#######B##',
+            '.......#...',
+            '.....k.#...',
+            '.1.2......b'],
+      lasers: [{ x: 11, y: 1, dir: 3, on: 6, off: 8, at: 0 }] },
+    { name: 'Ferry Ride', hint: 'Hold a button to send the platform across.',
+      map: ['EE..##..#..',
+            '###..#.....',
+            '####.KA##.#',
+            '#....#.#..#',
+            '#k...#....a',
+            '___________',
+            '___________',
+            '___________',
+            'a.o##______',
+            '#..##______',
+            '#1.2#______'],
+      lifts: [{ id: 'a', x: 2, y: 7, dir: 0, n: 2 }], lasers: [] },
+    { name: 'Upside Down', hint: 'Step on the arrow to flip gravity.',
+      map: ['EE.#...A...',
+            '...v...#...',
+            '...#...#...',
+            'K####^##^#^',
+            '.......#g..',
+            'a..#...#...',
+            '...^...#.g.',
+            '######vv##A',
+            '...#...#...',
+            '...vg..#...',
+            '.1.2...#k..'], lasers: [] },
+    { name: 'Grand Tour', hint: 'Everything at once! See where it all goes.',
+      map: ['EE.#...#...',
+            '...#...#...',
+            '.t.^...#.k.',
+            '#K###v#...#',
+            '...#..b___t',
+            '..g#...___.',
+            'j..A...___.',
+            '######.#.#B',
+            '.a..#~~#...',
+            '...#~~##...',
+            '.1.2~###...'],
+      lifts: [{ id: 'a', x: 8, y: 6, dir: 0, n: 2 }], lasers: [] },
   ];
 
   // ---- the parts of a level that never change
@@ -223,7 +298,7 @@ const Rules = (() => {
   function level(n) {
     if (cache[n]) return cache[n];
     const D = LEVELS[n], h = D.map.length, w = D.map[0].length;
-    const L = { n, w, h, name: D.name, hint: D.hint, tile: D.map.join('').split(''), lasers: D.lasers, starts: [], blocks: [], keys: [], exits: [], plates: [], doors: [] };
+    const L = { n, w, h, name: D.name, hint: D.hint, tile: D.map.join('').split(''), lasers: D.lasers, starts: [], blocks: [], keys: [], exits: [], plates: [], doors: [], lifts: D.lifts || [], twin: {} };
     L.tile.forEach((c, i) => {
       if (c === '1' || c === '2') L.starts[c - 1] = i;
       else if (c === 'o') L.blocks.push(i);
@@ -231,6 +306,7 @@ const Rules = (() => {
       else if (c === 'E') L.exits.push(i);
       else if (c >= 'a' && c <= 'd') L.plates.push({ i, id: c });
       else if (c >= 'A' && c <= 'Z') L.doors.push({ i, id: c.toLowerCase(), lock: c === 'K' || c === 'M' });
+      else if (c === 't' || c === 's') { const j = L.tile.findIndex((q, k) => q === c && k !== i); L.twin[i] = j; }
       if ('12okm'.includes(c)) L.tile[i] = '.';
     });
     L.danger = new Set(); L.steady = new Set();       // every square a beam could ever reach / a beam that never blinks could reach
@@ -240,8 +316,8 @@ const Rules = (() => {
   const inside = (L, x, y) => x >= 0 && y >= 0 && x < L.w && y < L.h;
 
   function start(n) {
-    const L = level(n), body = (i) => ({ x: i % L.w, y: Math.floor(i / L.w), px: i % L.w, py: Math.floor(i / L.w), m: 0 });
-    return { level: n, tick: 0, won: false, taken: [], opened: [], blocks: L.blocks.map(body),
+    const L = level(n), body = (i) => ({ x: i % L.w, y: Math.floor(i / L.w), px: i % L.w, py: Math.floor(i / L.w), m: 0, how: 0 });
+    return { level: n, tick: 0, won: false, up: false, turn: 0, lifts: L.lifts.map(() => ({ i: 0, from: 0, m: 0 })), taken: [], opened: [], blocks: L.blocks.map(body),
       players: L.starts.map((i) => ({ ...body(i), dir: 0, zap: 0, safe: i, grip: false })), events: [] };
   }
 
@@ -266,42 +342,73 @@ const Rules = (() => {
     return pressed(S, id);
   }
   const isDoor = (t) => t >= 'A' && t <= 'Z' && t !== 'E';
-  const isOpen = (S, x, y) => { const L = level(S.level); if (!inside(L, x, y)) return false; const t = L.tile[y * L.w + x]; return t !== '#' && (!isDoor(t) || doorOpen(S, x, y)); };
+  const isUp = (S, t) => t === (S.up ? '^' : 'v');    // does a pillar with this letter stand up now?
+  // could a beam pass? And could somebody walk there: a hole is no way through unless a platform is waiting there, not just passing
+  const clear = (S, x, y) => { const L = level(S.level); if (!inside(L, x, y)) return false; const t = L.tile[y * L.w + x]; return t !== '#' && !isUp(S, t) && (!isDoor(t) || doorOpen(S, x, y)); };
+  const isOpen = (S, x, y) => clear(S, x, y) && (at(S, x, y) !== '_' || S.lifts.some((l, k) => l.m === 0 && l.i === goal(S, k) && liftCell(S, k) === y * level(S.level).w + x));
+  const at = (S, x, y) => { const L = level(S.level); return inside(L, x, y) ? L.tile[y * L.w + x] : '#'; };
+  const liftCell = (S, k, i = S.lifts[k].i) => { const L = level(S.level), z = L.lifts[k]; return (z.y + DY[z.dir] * i) * L.w + z.x + DX[z.dir] * i; };
+  const goal = (S, k) => { const z = level(S.level).lifts[k]; return pressed(S, z.id) ? z.n : 0; };      // where platform k should be waiting now
+  const single = (t) => t !== undefined && '~tsj_g'.includes(t);                 // room for one
+  // is anybody or anything but `me` on this square, or a player (or something being teleported) still leaving it?
+  const taken = (S, x, y, me) => S.players.some((q) => q !== me && stillIn(q, x, y)) || S.blocks.some((b) => b !== me && ((b.x === x && b.y === y) || (b.how === POP && stillIn(b, x, y))));
   const lit = (z, tick) => !z.on || (Math.floor(tick / MOVE) + z.at) % (z.on + z.off) < z.on;
   // the squares a beam covers now: from its wall square on, until a wall, a closed door or a block
   function beam(S, z) {
     const L = level(S.level), out = [];
-    for (let x = z.x + DX[z.dir], y = z.y + DY[z.dir]; isOpen(S, x, y) && !blockAt(S, x, y); x += DX[z.dir], y += DY[z.dir]) out.push(y * L.w + x);
+    for (let x = z.x + DX[z.dir], y = z.y + DY[z.dir]; clear(S, x, y) && !blockAt(S, x, y); x += DX[z.dir], y += DY[z.dir]) out.push(y * L.w + x);
     return out;
   }
+
+  function go(o, x, y, how = 0) { o.px = o.x; o.py = o.y; o.x = x; o.y = y; o.m = MOVE; o.how = how; }
 
   // ---- one player's move: returns true if the player moved. The only place a body changes square, apart from sendBack.
   function move(S, p, dir, grab) {
     const L = level(S.level), P = S.players[p], nx = P.x + DX[dir], ny = P.y + DY[dir];
-    const go = (o, x, y) => { o.px = o.x; o.py = o.y; o.x = x; o.y = y; o.m = MOVE; };
-    const someoneIn = (x, y) => S.players.some((q) => stillIn(q, x, y));
     const held = grab && dir === (P.dir + 2) % 4 ? blockAt(S, P.x + DX[P.dir], P.y + DY[P.dir]) : null;   // walking away from a grabbed block
     if (!held) P.dir = dir;
     const t = inside(L, nx, ny) ? L.tile[ny * L.w + nx] : '#', id = t.toLowerCase();
     if ((t === 'K' || t === 'M') && !S.opened.includes(id) && S.taken.includes(id)) { S.opened.push(id); S.events.push({ t: 'unlock', id, p }); }
     if (!isOpen(S, nx, ny)) return false;
-    const b = blockAt(S, nx, ny);
+    const b = blockAt(S, nx, ny), ice = (x, y) => ({ '~': SLIDE, j: SPRUNG })[at(S, x, y)] || 0;
+    if (single(t) && (S.players.some((q) => q !== P && stillIn(q, nx, ny)) || S.blocks.some((q) => q !== b && q.how === POP && stillIn(q, nx, ny)))) return false;
     if (b) {
       const bx = nx + DX[dir], by = ny + DY[dir];
-      if (held || b.m > 0 || !isOpen(S, bx, by) || blockAt(S, bx, by) || someoneIn(bx, by) || L.tile[by * L.w + bx] === 'E') return false;   // never onto the way out
-      go(b, bx, by); S.events.push({ t: 'push', p });
+      if (held || b.m > 0 || !isOpen(S, bx, by) || taken(S, bx, by, b) || L.tile[by * L.w + bx] === 'E') return false;   // never onto the way out
+      go(b, bx, by, ice(bx, by)); S.events.push({ t: 'push', p });
     }
     const ox = P.x, oy = P.y;
     if (held && (held.m > 0 || S.players.some((q) => q !== P && stillIn(q, ox, oy)) || L.tile[oy * L.w + ox] === 'E')) return false;
-    go(P, nx, ny);
+    go(P, nx, ny, held ? 0 : ice(nx, ny));                                       // hold on to a block and neither of you slides or is thrown
     if (held) { go(held, ox, oy); S.events.push({ t: 'push', p }); }
     return true;
   }
   // a player has reached a square without being hit on the way: it may be their new safe square, or hold a key
   function arrive(S, p) {
     const L = level(S.level), P = S.players[p], i = cell(L, P);
-    if (!L.danger.has(i)) P.safe = i;
+    if (!L.danger.has(i) && L.tile[i] !== '_') P.safe = i;
     for (const k of L.keys) if (k.i === i && !S.taken.includes(k.id)) { S.taken.push(k.id); S.events.push({ t: 'key', id: k.id, p }); }
+  }
+  // A body's square is done: does it slide on, or get thrown, or go through a teleporter, or turn gravity over? None of it needs anybody to press anything
+  function land(S, o) {
+    const L = level(S.level), t = L.tile[cell(L, o)], dx = Math.sign(o.x - o.px), dy = Math.sign(o.y - o.py), was = o.how, on = was === SLIDE || was === SPRUNG || was === FLY; o.how = 0;
+    const room = (n) => { const x = o.x + dx * n, y = o.y + dy * n; return isOpen(S, x, y) && !taken(S, x, y, o) && !(at(S, x, y) === 'E' && S.blocks.includes(o)); };
+    if (on && t === '~' && room(1)) go(o, o.x + dx, o.y + dy, SLIDE);
+    else if (on && t === 'j' && room(2)) { go(o, o.x + 2 * dx, o.y + 2 * dy, FLY); S.events.push({ t: 'boing' }); }
+    else if (was !== POP && L.twin[cell(L, o)] !== undefined) o.how = WAIT;
+    else if (t === 'g' && !S.turn) { S.up = !S.up; S.turn = TURN; S.events.push({ t: 'flip' }); }
+  }
+  // the platforms set off, one square at a time, with whoever is on them; then whoever waits on a teleporter goes if its twin is free
+  function carry(S) {
+    const L = level(S.level), all = [...S.players, ...S.blocks];
+    S.lifts.forEach((l, k) => {
+      if (l.m > 0) return;
+      const to = goal(S, k); l.from = l.i; if (l.i === to) return;
+      const here = liftCell(S, k), on = all.filter((o) => cell(L, o) === here || (o.m > 0 && o.py * L.w + o.px === here)); if (on.some((o) => o.m > 0)) return;
+      l.i += Math.sign(to - l.i); l.m = MOVE; const c = liftCell(S, k); for (const o of on) go(o, c % L.w, Math.floor(c / L.w), RIDE);
+      S.events.push({ t: 'lift' });
+    });
+    for (const o of all) if (o.how === WAIT && o.m === 0) { const j = L.twin[cell(L, o)], x = j % L.w, y = Math.floor(j / L.w); if (!taken(S, x, y, o)) { go(o, x, y, POP); S.events.push({ t: 'pop' }); } }
   }
   // a laser hit: back to the last safe square (or, if a block is there now, the nearest free square to it)
   function sendBack(S, p) {
@@ -309,10 +416,10 @@ const Rules = (() => {
     let to = P.safe;
     while (q.length) {
       const i = q.shift(), x = i % L.w, y = Math.floor(i / L.w);
-      if (!blockAt(S, x, y) && !L.danger.has(i)) { to = i; break; }
+      if (!blockAt(S, x, y) && !L.danger.has(i) && !(single(L.tile[i]) && (L.tile[i] === '_' || taken(S, x, y, P)))) { to = i; break; }
       for (let d = 0; d < 4; d++) { const j = i + DX[d] + DY[d] * L.w; if (isOpen(S, x + DX[d], y + DY[d]) && !seen.has(j)) { seen.add(j); q.push(j); } }
     }
-    P.px = P.x; P.py = P.y; P.x = to % L.w; P.y = Math.floor(to / L.w); P.m = 0; P.zap = DIZZY; P.safe = to;
+    P.px = P.x; P.py = P.y; P.x = to % L.w; P.y = Math.floor(to / L.w); P.m = 0; P.how = 0; P.zap = DIZZY; P.safe = to;
     S.events.push({ t: 'zap', p });
   }
   const home = (S) => S.players.every((P) => level(S.level).tile[cell(level(S.level), P)] === 'E');
@@ -320,26 +427,30 @@ const Rules = (() => {
   function step(S, inputs) {
     S.events = [];
     if (S.won) return S;
-    for (const b of S.blocks) if (b.m > 0) b.m--;
-    S.players.forEach((P, p) => { if (P.m > 0 && --P.m === 0) arrive(S, p); });
+    if (S.turn > 0) { S.turn--; S.tick++; return S; }             // the room is turning over: everything waits
+    for (const l of S.lifts) if (l.m > 0 && --l.m === 0) l.from = l.i;
+    for (const b of S.blocks) if (b.m > 0 && --b.m === 0) land(S, b);
+    S.players.forEach((P, p) => { if (P.m > 0 && --P.m === 0) { arrive(S, p); land(S, P); } });
+    if (S.turn > 0) { S.turn--; S.tick++; return S; }
+    carry(S);
     S.players.forEach((P, p) => {
       const I = inputs[p] || {};
       if (P.zap > 0) { P.zap--; return; }
       const b = I.grab ? blockBeside(S, p) : -1;
       if (P.m === 0 && b >= 0) P.dir = b;             // taking hold turns the player to the block
-      if (P.m === 0 && I.dir != null) move(S, p, I.dir, !!I.grab);
+      if (P.m === 0 && I.dir != null) { S.events.push({ t: 'act', p }); move(S, p, I.dir, !!I.grab); }
       P.grip = b >= 0 && blockBeside(S, p) >= 0;
     });
     const L = level(S.level);
-    for (const z of L.lasers) if (lit(z, S.tick)) {
+    for (const z of L.lasers) if (lit(z, S.tick)) {               // (somebody a spring has thrown is above the beams)
       const hit = beam(S, z);
-      S.players.forEach((P, p) => { if (!P.zap && hit.includes(P.m > MOVE / 2 ? P.py * L.w + P.px : cell(L, P))) sendBack(S, p); });
+      S.players.forEach((P, p) => { if (!P.zap && !(P.how === FLY && P.m > 0) && hit.includes(P.m > MOVE / 2 ? P.py * L.w + P.px : cell(L, P))) sendBack(S, p); });
     }
     S.tick++;
     if (home(S) && S.players.every((P) => P.m === 0 && !P.zap)) { S.won = true; S.events.push({ t: 'won' }); }
     return S;
   }
-  return { MOVE, DX, DY, LEVELS, level, start, step, move, arrive, sendBack, pressed, doorOpen, isOpen, isDoor, blockAt, blockBeside, lit, beam, home };
+  return { MOVE, TURN, DX, DY, LEVELS, level, start, step, move, arrive, land, carry, sendBack, pressed, doorOpen, isOpen, isDoor, isUp, single, liftCell, blockAt, blockBeside, lit, beam, home };
 })();
 </script>
 
@@ -421,12 +532,14 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 const $ = (id) => document.getElementById(id);
 const TICK = 1 / 60;
 const COLOURS = ['#ff6b4a', '#2f9bff', '#2fbf71', '#ffc02e', '#a86bff', '#ff6fb0'];
-const HUES = ['#2f9f97', '#7a62d6', '#3f74d8', '#c4568c', '#cf7436'];           // each cube has its own walls
+const HUES = ['#2f9f97', '#7a62d6', '#3f74d8', '#c4568c', '#cf7436', '#3d86b8', '#9a55c4', '#4a9a5c', '#5a6fae', '#b8504a'];           // each cube has its own walls (after the last, round again)
+// the new things (#429). Twins share a colour and a shape; a pillar and the switch that raises it share an arrow, one dark and one light
+const TWIN = { t: '#00b4cc', s: '#e05ad0' }, PILLAR = { v: ['#26355c', '#dfe8ff'], '^': ['#fff1cf', '#8a5526'] }, SPRING = '#8fce2c';
 const SIGN = { a: '#ffab1a', b: '#9a5cff', c: '#17b26f', d: '#ff4f9a', k: '#e23c3c', m: '#1a9fd0' };   // buttons, doors, keys and locks: colour and shape
 
 // ---- saved progress: this game's own key, and only that key
 const Save = (() => {
-  const KEY = 'cube-cooperation:v1', d = { done: [false, false, false, false, false], colours: [0, 1], sound: true };
+  const KEY = 'cube-cooperation:v1', d = { done: Rules.LEVELS.map(() => false), colours: [0, 1], sound: true };
   try {
     const v = JSON.parse(localStorage.getItem(KEY)) || {};
     if (Array.isArray(v.done)) d.done = d.done.map((_, i) => v.done[i] === true);
@@ -451,6 +564,8 @@ const Sound = (() => {
     press() { note(440, 0, 0.12, 'sine', 0.12, 660); }, release() { note(520, 0, 0.12, 'sine', 0.08, 330); },
     push() { note(110, 0, 0.14, 'square', 0.04, 80); }, zap() { note(700, 0, 0.3, 'sawtooth', 0.06, 120); },
     key() { [660, 880, 1320].forEach((f, i) => note(f, i * 0.08, 0.2)); }, unlock() { [330, 494, 659].forEach((f, i) => note(f, i * 0.07, 0.22)); },
+    pop() { note(300, 0, 0.12, 'sine', 0.1, 1200); note(1200, 0.12, 0.14, 'sine', 0.1, 500); }, boing() { note(180, 0, 0.3, 'triangle', 0.16, 720); },
+    lift() { note(150, 0, 0.18, 'triangle', 0.06, 190); }, flip() { note(520, 0, 0.7, 'sine', 0.12, 90); note(90, 0.35, 0.4, 'triangle', 0.1, 260); },
     won() { [523, 659, 784, 1047, 1319].forEach((f, i) => note(f, i * 0.11, 0.35)); },
   };
   return S;
@@ -481,6 +596,12 @@ const tileTex = canvasTex(128, 128, (g) => { g.fillStyle = '#fff'; g.fillRect(0,
 const blockTex = canvasTex(128, 128, (g) => {
   g.fillStyle = '#c98a4b'; g.fillRect(0, 0, 128, 128); g.fillStyle = '#e6b06f'; g.fillRect(12, 12, 104, 104); g.fillStyle = '#8a5526';
   for (let i = 0; i < 4; i++) { g.save(); g.translate(64, 64); g.rotate(i * Math.PI / 2); g.beginPath(); g.moveTo(0, -44); g.lineTo(15, -25); g.lineTo(-15, -25); g.fill(); g.restore(); }
+});
+const iceTex = canvasTex(128, 128, (g) => { g.fillStyle = '#bfeaff'; g.fillRect(0, 0, 128, 128); g.strokeStyle = '#fff'; g.lineCap = 'round'; for (const [x, y, l, w] of [[18, 62, 40, 9], [44, 72, 26, 5], [66, 104, 38, 9], [78, 34, 20, 6]]) { g.lineWidth = w; g.beginPath(); g.moveTo(x, y); g.lineTo(x + l, y - l); g.stroke(); } g.strokeStyle = 'rgba(70,150,200,.35)'; g.lineWidth = 3; g.strokeRect(0, 0, 128, 128); });
+const arrowTex = {}; for (const id in PILLAR) arrowTex[id] = canvasTex(128, 128, (g) => { const [back, ink] = PILLAR[id]; g.fillStyle = back; g.fillRect(0, 0, 128, 128); g.strokeStyle = ink; g.lineWidth = 7; g.strokeRect(9, 9, 110, 110); g.fillStyle = ink; g.translate(64, 64); if (id === 'v') g.rotate(Math.PI); g.beginPath(); g.moveTo(0, -42); g.lineTo(36, 0); g.lineTo(14, 0); g.lineTo(14, 38); g.lineTo(-14, 38); g.lineTo(-14, 0); g.lineTo(-36, 0); g.fill(); });
+const portalTex = {}; for (const id in TWIN) portalTex[id] = canvasTex(256, 256, (g) => {   // a round whirl, or a diamond one
+  g.translate(128, 128); const ring = (r) => { g.beginPath(); if (id === 't') g.arc(0, 0, r, 0, 7); else { g.moveTo(0, -r * 1.12); g.lineTo(r * 1.12, 0); g.lineTo(0, r * 1.12); g.lineTo(-r * 1.12, 0); g.closePath(); } };
+  ring(112); g.fillStyle = '#14213a'; g.fill(); g.strokeStyle = TWIN[id]; g.lineWidth = 20; g.stroke(); g.strokeStyle = '#fff'; g.lineWidth = 10; ring(74); g.stroke(); g.strokeStyle = TWIN[id]; g.lineWidth = 12; ring(44); g.stroke(); g.fillStyle = '#fff'; ring(16); g.fill();
 });
 const numTex = (n, col) => canvasTex(128, 128, (g) => { g.fillStyle = col; g.fillRect(0, 0, 128, 128); g.fillStyle = '#fff'; g.font = '900 92px Rubik, system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(n, 64, 70); });
 const youTex = (col) => canvasTex(208, 128, (g) => { g.fillStyle = '#14213a'; g.beginPath(); g.roundRect(8, 4, 192, 80, 24); g.fill(); g.beginPath(); g.moveTo(74, 80); g.lineTo(134, 80); g.lineTo(104, 124); g.fill(); g.lineWidth = 8; g.strokeStyle = col; g.beginPath(); g.roundRect(10, 6, 188, 76, 22); g.stroke(); g.fillStyle = '#fff'; g.font = '900 60px Rubik, system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('YOU', 104, 47); });
@@ -514,11 +635,50 @@ let room = null;                                              // everything buil
 const WALL = 0.6;                                             // inner walls are low, so nobody gets lost behind one
 function build(S) {
   if (room) { scene.remove(room.g); room.g.traverse((o) => { if (o.isMesh || o.isPoints) { o.geometry.dispose(); for (const m of [].concat(o.material)) m.dispose(); } }); for (const b of room.buddies) b.userData.num.material.map.dispose(); room.you?.material.map.dispose(); room.floorTex.dispose(); room.wallTex.dispose(); }
-  const L = Rules.level(S.level), N = L.w, g = new THREE.Group(), hue = HUES[S.level], X = (i) => i % N - (N - 1) / 2, Z = (i) => Math.floor(i / N) - (N - 1) / 2;
+  const L = Rules.level(S.level), N = L.w, g = new THREE.Group(), hue = HUES[S.level % HUES.length], X = (i) => i % N - (N - 1) / 2, Z = (i) => Math.floor(i / N) - (N - 1) / 2;
   scene.background = new THREE.Color(hue).multiplyScalar(0.16);
   const floorTex = tileTex.clone(); floorTex.wrapS = floorTex.wrapT = THREE.RepeatWrapping; floorTex.repeat.set(N, N);
   const wallTex = tileTex.clone(); wallTex.wrapS = wallTex.wrapT = THREE.RepeatWrapping; wallTex.repeat.set(N / 2, N / 2);
-  const floor = mesh(new THREE.PlaneGeometry(N, N), mat('#f3e6cd', { map: floorTex }), 0, 0, 0, false); floor.rotation.x = -Math.PI / 2; g.add(floor);
+  const holes = new Set(L.tile.flatMap((c, i) => (c === '_' ? [i] : [])));
+  if (!holes.size) { const floor = mesh(new THREE.PlaneGeometry(N, N), mat('#f3e6cd', { map: floorTex }), 0, 0, 0, false); floor.rotation.x = -Math.PI / 2; g.add(floor); }
+  else {                                                      // the floor square by square, and the sides of the holes going down into the dark
+    floorTex.repeat.set(1, 1);
+    const fm = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), mat('#f3e6cd', { map: floorTex }), N * N - holes.size), M = new THREE.Matrix4(); let k = 0;
+    const deep = 1.6, side = new THREE.MeshBasicMaterial({ vertexColors: true }), hi = new THREE.Color(hue).multiplyScalar(0.62), lo = new THREE.Color(hue).multiplyScalar(0.05);
+    for (let i = 0; i < N * N; i++) if (!holes.has(i)) fm.setMatrixAt(k++, M.makeTranslation(X(i), 0, Z(i)));
+    for (const i of holes) for (const [d, ry] of [[-N, 0], [-1, Math.PI / 2], [1, -Math.PI / 2]]) {
+      if (holes.has(i + d) && !(d === -1 && i % N === 0) && !(d === 1 && i % N === N - 1)) continue;
+      const q = new THREE.PlaneGeometry(1, deep); q.setAttribute('color', new THREE.BufferAttribute(new Float32Array([hi, hi, lo, lo].flatMap((c) => [c.r, c.g, c.b])), 3));
+      const m = new THREE.Mesh(q, side); m.rotation.y = ry; m.position.set(X(i) + (d === -1 ? -0.5 : d === 1 ? 0.5 : 0), -deep / 2, Z(i) - (d === -N ? 0.5 : 0)); g.add(m);
+    }
+    fm.receiveShadow = true; g.add(fm);
+  }
+  const of = (letters) => L.tile.flatMap((c, i) => (letters.includes(c) ? [{ i, c }] : []));
+  const ice = mat('#ffffff', { map: iceTex, roughness: 0.12, metalness: 0.1 }); for (const { i } of of('~')) { const m = mesh(new THREE.BoxGeometry(1, 0.03, 1), ice, X(i), 0.008, Z(i), false); g.add(m); }
+  const portals = of('ts').map(({ i, c }) => {
+    const flat = new THREE.Mesh(new THREE.PlaneGeometry(0.98, 0.98), new THREE.MeshBasicMaterial({ map: portalTex[c], transparent: true })); flat.rotation.x = -Math.PI / 2; flat.position.set(X(i), 0.015, Z(i)); g.add(flat);
+    const rings = [0, 1].map(() => { const m = new THREE.Mesh(new THREE.TorusGeometry(c === 't' ? 0.4 : 0.44, 0.022, 6, c === 't' ? 32 : 4), new THREE.MeshBasicMaterial({ color: TWIN[c], transparent: true, depthWrite: false })); m.rotation.x = -Math.PI / 2; m.position.set(X(i), 0.1, Z(i)); g.add(m); return m; });
+    return { i, rings };
+  });
+  const springs = of('j').map(({ i }) => {
+    const steel = mat('#d5dcec', { metalness: 0.5, roughness: 0.3 }), coil = [0, 1, 2].map((k) => { const m = mesh(new THREE.TorusGeometry(0.25, 0.04, 8, 20), steel, X(i), 0.05 + k * 0.07, Z(i)); m.rotation.x = Math.PI / 2; g.add(m); return m; });
+    const pad = mesh(new RoundedBoxGeometry(0.8, 0.09, 0.8, 3, 0.04), mat(SPRING, { roughness: 0.4 }), X(i), 0.24, Z(i)); g.add(pad);
+    const dot = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.26, 24), new THREE.MeshBasicMaterial({ color: '#ffffff' })); dot.rotation.x = -Math.PI / 2; dot.position.y = 0.047; pad.add(dot);
+    const go = [0, 1].map((k) => { const m = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.13, 4), new THREE.MeshBasicMaterial({ color: SPRING, transparent: true, depthWrite: false })); m.position.set(X(i), 0.5 + k * 0.2, Z(i)); g.add(m); return m; });      // two arrowheads bouncing up out of it, so it can be seen behind a wall
+    return { i, pad, coil, go, hop: 1 };
+  });
+  const pillars = of('v^').map(({ i, c }) => { const m = mesh(new THREE.BoxGeometry(0.97, WALL + 0.06, 0.97), mat('#ffffff', { map: arrowTex[c] }), X(i), 0, Z(i)); g.add(m); return { i, c, m, up: Rules.isUp(S, c) ? 1 : 0 }; });
+  const switches = of('g').map(({ i }) => {                   // shows the arrow of the pillars that stand up now
+    g.add(mesh(new RoundedBoxGeometry(0.94, 0.1, 0.94, 2, 0.04), mat('#8f9bb8', { metalness: 0.3, roughness: 0.4 }), X(i), 0.03, Z(i), false));
+    const face = Object.fromEntries(['v', '^'].map((c) => { const m = new THREE.Mesh(new THREE.CircleGeometry(0.4, 32), mat('#ffffff', { map: arrowTex[c], emissive: '#ffffff', emissiveMap: arrowTex[c], emissiveIntensity: 0.35 })); m.rotation.x = -Math.PI / 2; m.position.set(X(i), 0.085, Z(i)); g.add(m); return [c, m]; }));
+    return { i, face };
+  });
+  const lifts = L.lifts.map((z, k) => {                       // a platform has its button's colour and shape on it, and so has its track
+    const col = SIGN[z.id], a = Rules.liftCell(S, k, 0), b = Rules.liftCell(S, k, z.n), glow = new THREE.MeshBasicMaterial({ color: col });
+    for (const [i, j] of [[a, b]]) { const across = z.dir % 2, len = Math.hypot(X(j) - X(i), Z(j) - Z(i)); for (const s of [-0.3, 0.3]) g.add(new THREE.Mesh(new THREE.BoxGeometry(across ? len : 0.05, 0.05, across ? 0.05 : len), glow).translateX((X(i) + X(j)) / 2 + (across ? 0 : s)).translateY(-0.32).translateZ((Z(i) + Z(j)) / 2 + (across ? s : 0))); }
+    const end = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.7), new THREE.MeshBasicMaterial({ map: signTex[z.id], transparent: true, opacity: 0.5 })); end.rotation.x = -Math.PI / 2; end.position.set(X(b), -0.3, Z(b)); g.add(end);
+    const side = mat(col), top = mat('#ffffff', { map: signTex[z.id] }), m = mesh(new THREE.BoxGeometry(0.94, 0.22, 0.94), [side, side, top, side, side, side], X(a), -0.1, Z(a)); g.add(m); return { a, b, m };
+  });
   // the cube: five big inside faces and its glowing edges; the face nearest the players is left open to look in through
   const face = (x, y, z, ry, dim) => { const m = mesh(new THREE.PlaneGeometry(N, N), mat(new THREE.Color(hue).multiplyScalar(dim), { map: wallTex }), x, y, z, false); m.rotation.y = ry; g.add(m); };
   face(0, N / 2, -N / 2, 0, 1); face(-N / 2, N / 2, 0, Math.PI / 2, 0.82); face(N / 2, N / 2, 0, -Math.PI / 2, 0.82);
@@ -563,7 +723,7 @@ function build(S) {
   for (let i = 0; i < n; i++) { const c = new THREE.Color(COLOURS[i % 6]); cols.set([c.r, c.g, c.b], i * 3); pos.set([ex, 1.6, -H + 0.4], i * 3); const a = i * 2.399, v = 1.2 + (i % 7) * 0.45; vel.push([Math.cos(a) * v, 3.5 + (i % 5) * 0.9, 1.5 + Math.abs(Math.sin(a)) * v * 1.2]); }
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
   const confetti = new THREE.Points(geo, new THREE.PointsMaterial({ size: 0.17, vertexColors: true })); confetti.visible = false; confetti.frustumCulled = false; g.add(confetti);
-  scene.add(g); room = { g, N, L, ex, plates, doors, keys, blocks, lasers, buddies, mats, confetti, vel, floorTex, wallTex, you, downWas: {} };
+  scene.add(g); room = { g, N, L, X, Z, portals, springs, pillars, switches, lifts, ex, plates, doors, keys, blocks, lasers, buddies, mats, confetti, vel, floorTex, wallTex, you, downWas: {} };
 }
 
 const ease = (now, to, dt, rate) => now + (to - now) * (1 - Math.exp(-rate * dt));
@@ -575,14 +735,28 @@ function draw(S, alpha, dt, time) {
     const i = p.i, on = [...S.players, ...S.blocks].some((o) => o.y * N + o.x === i), any = Rules.pressed(S, p.id);
     p.m.position.y = ease(p.m.position.y, on ? 0.045 : 0.1, dt, 20); for (const m of p.glow) m.emissiveIntensity = ease(m.emissiveIntensity, any ? 0.55 : 0, dt, 12);
   }
-  const tops = new Map();
+  // gravity turns over: the room rolls on its side, and comes round from the other side with the other pillars up, so it is the same way up as before
+  const q = S.turn > 0 ? Math.min(1, (Rules.TURN - S.turn + alpha) / Rules.TURN) : 1, up = q < 0.5 ? !S.up : S.up, roll = calm || q === 1 ? 0 : (q < 0.5 ? 4 * q * q * q * 4 : -4 * (1 - q) ** 3 * 4) * Math.PI / 4;
+  room.g.rotation.z = roll; room.g.position.set(N / 2 * Math.sin(roll), N / 2 * (1 - Math.cos(roll)), 0);
+  const tops = new Map(), all = [...S.players, ...S.blocks];
+  for (const z of room.pillars) { const h = WALL + 0.06, to = (z.c === '^') === up ? 1 : 0; z.up = S.turn > 0 && !calm ? to : ease(z.up, to, dt, 11); const top = 0.03 + z.up * (h - 0.03); z.m.position.y = top - h / 2; tops.set(z.i, top); }
+  for (const z of room.switches) { z.face.v.visible = !up; z.face['^'].visible = up; }
+  for (const z of room.springs) {
+    const on = all.some((o) => o.y * N + o.x === z.i && o.m === 0), gone = all.some((o) => o.how === 6 && o.m > 0 && o.py * N + o.px === z.i); z.hop = ease(z.hop, gone ? 1.7 : on ? 0.6 : 1, dt, gone ? 30 : 14);
+    z.pad.position.y = 0.24 * z.hop; z.coil.forEach((c, k) => { c.position.y = (0.05 + k * 0.07) * z.hop; }); tops.set(z.i, z.pad.position.y + 0.045);
+    z.go.forEach((m, k) => { m.visible = !on; m.position.y = 0.5 + k * 0.2 + (calm ? 0 : Math.abs(Math.sin(time * 2.6)) * 0.2); });
+  }
+  for (const z of room.portals) { const busy = all.some((o) => (o.how === 2 || o.how === 3) && (o.y * N + o.x === z.i || o.py * N + o.px === z.i)); z.rings.forEach((m, k) => { const f = calm ? 0.3 + k * 0.4 : (time * (busy ? 1.6 : 0.5) + k / 2) % 1; m.position.y = 0.05 + f * 0.6; m.material.opacity = (1 - f) * (busy ? 1 : 0.7); }); }
+  room.lifts.forEach((z, k) => { const l = S.lifts[k], t = l.m > 0 ? Math.min(1, (Rules.MOVE - l.m + alpha) / Rules.MOVE) : 1, a = Rules.liftCell(S, k, l.from), b = Rules.liftCell(S, k, l.i); z.m.position.x = room.X(a) + (room.X(b) - room.X(a)) * t; z.m.position.z = room.Z(a) + (room.Z(b) - room.Z(a)) * t; });
   for (const d of room.doors) { d.up = ease(d.up, Rules.doorOpen(S, d.i % N, Math.floor(d.i / N)) ? 0 : 1, dt, 11); const h = WALL + 0.06, top = 0.025 + d.up * (h - 0.025); d.m.position.y = top - h / 2; tops.set(d.i, top); }
   const ground = (o) => { const t = o.m > 0 ? 1 - o.m / Rules.MOVE : 1, a = tops.get(o.y * N + o.x) ?? 0, b = tops.get(o.py * N + o.px) ?? 0; return t > 0.5 ? a : b; };
-  S.blocks.forEach((b, k) => { const [x, z] = slide(b); room.blocks[k].position.set(x, 0.42 + ground(b), z); });
+  // through a teleporter: gone at one end, then there at the other. Off a spring: up and over
+  const pop = (o, t) => (o.how === 3 && o.m > 0 ? [t < 0.5 ? o.px - c : o.x - c, t < 0.5 ? o.py - c : o.y - c, Math.max(0.02, Math.abs(1 - 2 * t))] : null), arc = (o, t) => (o.how === 6 && o.m > 0 ? Math.sin(t * Math.PI) * 1.15 : 0);
+  S.blocks.forEach((b, k) => { let [x, z, t] = slide(b), m = room.blocks[k], f = pop(b, t); if (f) [x, z] = f; m.scale.setScalar(f ? f[2] : 1); m.position.set(x, 0.42 * m.scale.x + ground(b) + arc(b, t), z); });
   for (const k of room.keys) { k.m.visible = !S.taken.includes(k.id); k.m.rotation.y = calm ? 0 : Math.sin(time * 1.8) * 0.6; k.m.position.y = 0.62 + (calm ? 0 : Math.sin(time * 2.6) * 0.06); }
   const same = S.players[0].x === S.players[1].x && S.players[0].y === S.players[1].y;
   S.players.forEach((P, p) => {
-    const b = room.buddies[p], u = b.userData; let [x, z, t] = slide(P), y = ground(P);
+    const b = room.buddies[p], u = b.userData; let [x, z, t] = slide(P), y = ground(P) + arc(P, t), f = pop(P, t); if (f) [x, z] = f; b.scale.setScalar(f ? f[2] : 1);
     u.spread = ease(u.spread, same ? (p ? 0.24 : -0.24) : 0, dt, 14);
     let yaw = [Math.PI, Math.PI / 2, 0, -Math.PI / 2][P.dir], turn = 0;
     if (P.zap > 0) { const q = Math.min(1, (36 - P.zap + alpha) / 18); x = P.px + (P.x - P.px) * q - c; z = P.py + (P.y - P.py) * q - c; y += Math.sin(q * Math.PI) * 0.8; turn = (1 - q) * Math.PI * 2; }
@@ -590,8 +764,8 @@ function draw(S, alpha, dt, time) {
     let d = yaw - u.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); u.yaw += d * (1 - Math.exp(-18 * dt));
     b.position.set(x + u.spread, y, z); b.rotation.y = u.yaw + turn; u.num.rotation.z = -b.rotation.y;      // the number always reads the right way up
    
-    const walk = P.m > 0 ? Math.sin(t * Math.PI) : 0; u.body.position.y = walk * 0.07; u.feet.forEach((f, i) => { f.position.z = 0.03 + (P.m > 0 ? Math.sin((t + i) * Math.PI) * (i ? 1 : -1) * 0.1 : 0); });
-    u.hands.forEach((h, i) => h.position.set((i ? 1 : -1) * (P.grip ? 0.24 : 0.36), 0.36, ease(h.position.z, P.grip ? 0.4 : 0.06, dt, 16)));
+    const own = P.m > 0 && (P.how === 0 || P.how === 5), walk = own ? Math.sin(t * Math.PI) : 0; u.body.position.y = walk * 0.07; u.feet.forEach((f, i) => { f.position.z = 0.03 + (own ? Math.sin((t + i) * Math.PI) * (i ? 1 : -1) * 0.1 : 0); });
+    u.hands.forEach((h, i) => h.position.set((i ? 1 : -1) * (P.grip ? 0.24 : 0.36), ease(h.position.y, P.m > 0 && !own ? 0.58 : 0.36, dt, 14), ease(h.position.z, P.grip ? 0.4 : 0.06, dt, 16)));
   });
   if (room.you) { const b = room.buddies[Two.me]; room.you.position.set(b.position.x, 1.05 + b.position.y + (calm ? 0 : Math.sin(time * 4) * 0.05), b.position.z - 0.35); room.you.visible = b.visible && !view.wonAt; }
   for (const z of room.lasers) {
@@ -731,20 +905,34 @@ const Net = {
 };
 const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
 // two pages only play together if their rules and levels are the same, letter for letter, and they speak the same messages
-const PAGE_V = (() => { let h = 0x811c9dc5; for (const c of '2' + $('cube-rules').textContent) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193); return (h >>> 0).toString(36); })();
+const PAGE_V = (() => { let h = 0x811c9dc5; for (const c of '3' + $('cube-rules').textContent) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193); return (h >>> 0).toString(36); })();
 // a state off the line, made again piece by piece from checked numbers; null if any part of it can't be true in level n
 function clean(s, n) {
   if (!s || typeof s !== 'object' || !int(n, 0, Rules.LEVELS.length - 1)) return null;
-  const L = Rules.level(n), ids = L.keys.map((k) => k.id), floor = (x, y) => int(x, 0, L.w - 1) && int(y, 0, L.h - 1) && L.tile[y * L.w + x] !== '#';
-  const body = (o, far) => (o && typeof o === 'object' && floor(o.x, o.y) && floor(o.px, o.py) && int(o.m, 0, Rules.MOVE) && (far || Math.abs(o.x - o.px) + Math.abs(o.y - o.py) <= 1) ? { x: o.x, y: o.y, px: o.px, py: o.py, m: o.m } : null);
+  const L = Rules.level(n), ids = L.keys.map((k) => k.id), flips = L.tile.includes('g'), cell = (x, y) => y * L.w + x;
+  if (typeof s.up !== 'boolean' || !int(s.turn, 0, Rules.TURN) || (!flips && (s.up || s.turn)) || !Array.isArray(s.lifts) || s.lifts.length !== L.lifts.length) return null;
+  const lifts = s.lifts.map((l, k) => (l && typeof l === 'object' && int(l.i, 0, L.lifts[k].n) && int(l.from, 0, L.lifts[k].n) && int(l.m, 0, Rules.MOVE) && Math.abs(l.i - l.from) === (l.m > 0 ? 1 : 0) ? { i: l.i, from: l.from, m: l.m } : null)); if (lifts.includes(null)) return null;
+  const here = lifts.map((l, k) => Rules.liftCell({ level: n }, k, l.i)), track = new Set(L.lifts.flatMap((z, k) => Array.from({ length: z.n + 1 }, (_, i) => Rules.liftCell({ level: n }, k, i))));
+  const floor = (x, y) => int(x, 0, L.w - 1) && int(y, 0, L.h - 1) && L.tile[cell(x, y)] !== '#';
+  // how a body moves (Rules: 0 its own doing, 1 slide, 2 waiting on a teleporter, 3 teleported, 4 riding, 5 on to a spring, 6 thrown) says how far it can have come;
+  // over a hole there must be a platform under it
+  const body = (o, far) => {
+    if (!o || typeof o !== 'object' || !floor(o.x, o.y) || !floor(o.px, o.py) || !int(o.m, 0, Rules.MOVE) || !int(o.how, 0, 6)) return null;
+    const to = cell(o.x, o.y), was = cell(o.px, o.py), dx = Math.abs(o.x - o.px), dy = Math.abs(o.y - o.py), T = L.tile[to], twin = L.twin[to] === was, thrown = L.tile[was] === 'j' && (dx === 2 && !dy || dy === 2 && !dx);
+    if (T === '_' && !here.includes(to)) return null;
+    if (L.tile[was] === '_' && !track.has(was)) return null;
+    if (o.m === 0 ? !(o.how === 0 || o.how === 2 && L.twin[to] !== undefined) || !(far || dx + dy <= 1 || twin || thrown)
+      : !{ 0: dx + dy <= 1, 1: dx + dy === 1 && (T === '~' || L.tile[was] === '~'), 3: twin, 4: dx + dy === 1 && T === '_', 5: dx + dy === 1 && T === 'j', 6: thrown }[o.how]) return null;
+    return { x: o.x, y: o.y, px: o.px, py: o.py, m: o.m, how: o.how };
+  };
   const some = (a, of) => (Array.isArray(a) && a.length <= of.length && a.every((k) => typeof k === 'string' && of.includes(k)) && new Set(a).size === a.length ? a.slice() : null);
   if (!int(s.tick, 0, 1e9) || typeof s.won !== 'boolean' || !Array.isArray(s.players) || s.players.length !== 2 || !Array.isArray(s.blocks) || s.blocks.length !== L.blocks.length) return null;
   const taken = some(s.taken, ids), opened = taken && some(s.opened, taken); if (!opened) return null;
-  const players = s.players.map((P) => { const b = body(P, true); return b && int(P.dir, 0, 3) && int(P.zap, 0, 36) && int(P.safe, 0, L.tile.length - 1) && L.tile[P.safe] !== '#' && typeof P.grip === 'boolean' ? { ...b, dir: P.dir, zap: P.zap, safe: P.safe, grip: P.grip } : null; });
+  const players = s.players.map((P) => { const b = body(P, true); return b && int(P.dir, 0, 3) && int(P.zap, 0, 36) && int(P.safe, 0, L.tile.length - 1) && !'#_'.includes(L.tile[P.safe]) && typeof P.grip === 'boolean' ? { ...b, dir: P.dir, zap: P.zap, safe: P.safe, grip: P.grip } : null; });
   const blocks = s.blocks.map((b) => body(b, false));
   if (players.includes(null) || blocks.includes(null)) return null;
-  const S = { level: n, tick: s.tick, won: s.won, taken, opened, blocks, players, events: [] };
-  return S.won && !(Rules.home(S) && players.every((P) => P.m === 0 && !P.zap)) ? null : S;
+  const S = { level: n, tick: s.tick, won: s.won, up: s.up, turn: s.turn, lifts, taken, opened, blocks, players, events: [] };
+  return S.won && !(Rules.home(S) && players.every((P) => P.m === 0 && !P.zap) && !S.turn) ? null : S;
 }
 // a room code is 4 of these pictures
 const PICS = [['cube', '<path fill="#c98a4b" d="M12 2 21 7v10l-9 5-9-5V7z"/><path fill="#f0c58c" d="m12 2 9 5-9 5-9-5z"/><path fill="#8a5526" d="M12 12v10l-9-5V7z"/>'],
@@ -911,6 +1099,8 @@ const Two = {
     if (S.taken.length > was.taken.length) Sound.key(); if (S.opened.length > was.opened.length) Sound.unlock();
     if (S.taken.length !== was.taken.length || S.opened.length !== was.opened.length) { showKeys(); hintUntil = Math.min(hintUntil, now + 0.01); }
     if (S.players.some((P, p) => P.zap > was.players[p].zap)) Sound.zap(); if (S.blocks.some((b, i) => b.x !== was.blocks[i].x || b.y !== was.blocks[i].y)) Sound.push();
+    const did = (how) => [...S.players, ...S.blocks].some((o, i) => { const w = [...was.players, ...was.blocks][i]; return o.how === how && o.m > 0 && (w.how !== how || w.x !== o.x || w.y !== o.y); });
+    if (did(3)) Sound.pop(); if (did(6)) Sound.boing(); if (S.up !== was.up) Sound.flip(); if (S.lifts.some((l, k) => l.i !== was.lifts[k].i)) Sound.lift();
     if (S.won && !view.wonAt) { Sound.won(); win(this.saw === this.run); }
     [0, 1].forEach(offer);
   },
@@ -973,7 +1163,8 @@ const Two = {
 $('two').onclick = (e) => { const b = e.target.closest('button'); if (b && !b.disabled) Two.act(b.dataset.a, +b.dataset.i); };
 
 // ---- the game: one state, moved on by Rules.step at 60 ticks a second
-let S = Rules.start(0), manual = false, acc = 0, last = 0, now = 0, picked = 0, hintUntil = 0, doneTimer = 0;
+let S = Rules.start(0), manual = false, acc = 0, last = 0, now = 0, picked = Math.max(0, Save.d.done.findIndex((d, n) => !d && unlocked(n))),      // the first cube not finished yet
+  hintUntil = 0, doneTimer = 0;
 const offer = (p) => { const on = view.state === 'play' && !S.won && (Two.at !== 'play' || p === Two.me) && Rules.blockBeside(S, p) >= 0; pads.offerGrab(p, on); $('tip' + p).classList.toggle('on', on); };
 function plateSounds() {
   const was = room.downWas, down = {};
@@ -983,9 +1174,9 @@ function plateSounds() {
 }
 function tick() {
   if (view.state !== 'play' || S.won || Two.follows()) return;           // on two devices only one of them runs the rules
-  const ready = S.players.map((P) => P.m <= 1 && !P.zap);
   Rules.step(S, [Input.read(0), Input.read(1)]);
-  ready.forEach((r, p) => { if (r || S.players[p].zap) Input.took(p); });
+  // a quick press is used up when the rules take it. One made during a slide, a ride or the room turning over waits until then
+  S.players.forEach((P, p) => { if (P.zap || S.events.some((e) => e.t === 'act' && e.p === p)) Input.took(p); });
   plateSounds();
   for (const e of S.events) { Sound[e.t]?.(); if (e.t === 'key' || e.t === 'unlock') { showKeys(); hintUntil = Math.min(hintUntil, now + 0.01); } if (e.t === 'won') win(); }
   [0, 1].forEach(offer);
