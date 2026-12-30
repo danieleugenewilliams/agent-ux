@@ -57,10 +57,12 @@
 // Every Chrome also checks there were no page errors.
 //
 // timing (#422): the 200 ms checks pass only on times really seen under 200 ms: 10 moves each way and a change each way. While they
-//   run (and through the rides and the game of tag after them) the pages do everything but the WebGL drawing itself (in software that stands a page still for 0.1 to 1 s a frame, and it
-//   isn't two-player code). Each page notes when it stood still, less the time its own code was running. A time of 200 ms or more is
+//   run (and through the rides and the game of tag after them) the pages do everything but the
+//   WebGL drawing itself (in software that stands a page still for 0.1 to 1 s a frame, and it isn't two-player code). Each page notes
+//   when it stood still, less the time its own code was running (no longer than the processor time Chrome says its thread had: a
+//   machine can stop a page halfway through its code). A time of 200 ms or more is
 //     - slow two-player code, if it's still 200 or more without the pauses of either page that the message or the drawing had to
-//       wait for: a FAIL at once, never retried;
+//       wait for (and, for a change, the wait for the page's next frame): a FAIL at once, never retried;
 //     - the machine, if not: that one is measured again, at most 5 times a check. A check that still hasn't enough good times is
 //       "not judged": not a pass and not a FAIL, and the script exits 2 (run it again on a quieter machine).
 //
@@ -197,7 +199,7 @@ async function connect(S, tag) {
     if (v.result?.exceptionDetails) throw new Error(tag + ': page threw: ' + (v.result.exceptionDetails.exception?.description || v.result.exceptionDetails.text));
     return v.result?.result?.value;
   };
-  await send('Runtime.enable'); await send('Page.enable'); await send('Log.enable'); await send('Network.enable');
+  await send('Runtime.enable'); await send('Page.enable'); await send('Log.enable'); await send('Network.enable'); await send('Performance.enable');
   // a headless page can turn "hidden" when keyboard focus leaves it (Tab past the last control), which stops its frames: keep it
   // focused and in front, as the one app on an iPad's screen is
   await send('Emulation.setFocusEmulationEnabled', { enabled: true }); await send('Page.bringToFront');
@@ -232,42 +234,51 @@ async function connect(S, tag) {
 // between them are one: a single turn isn't enough for a page to get to everything that's waiting)
 const LIMIT = 200, MOVES = 10, AGAIN = 5, GIVE_UP = 1500;   // ms the friend's screen has; moves each way; how many may be measured again; ms to wait for one
 const NOTES = String.raw`(() => {
-  const now = () => performance.timeOrigin + performance.now(), T = window.__time = { js: [], sent: [], got: [], w: null, now };
+  const now = () => performance.timeOrigin + performance.now(), T = window.__time = { js: [], sent: [], got: [], frames: [], w: null, now };
   const keep = (a, v) => { a.push(v); if (a.length > 3000) a.splice(0, 1500); };
   const note = (f) => typeof f !== 'function' ? f : function (...a) { const t = now(); try { return f.apply(this, a); } finally { queueMicrotask(() => keep(T.js, [t, now()])); } };
   const every = window.setInterval.bind(window), stop = window.clearInterval.bind(window), later = window.setTimeout.bind(window), raf = window.requestAnimationFrame.bind(window);
-  window.setInterval = (f, ...a) => every(note(f), ...a); window.setTimeout = (f, ...a) => later(note(f), ...a); window.requestAnimationFrame = (f) => raf(note(f));
+  window.setInterval = (f, ...a) => every(note(f), ...a); window.setTimeout = (f, ...a) => later(note(f), ...a); window.requestAnimationFrame = (f) => { const g = note(f); return raf((t) => { keep(T.frames, now()); g(t); }); };
   const d = Object.getOwnPropertyDescriptor(WebSocket.prototype, 'onmessage'), send = WebSocket.prototype.send;
   Object.defineProperty(WebSocket.prototype, 'onmessage', { ...d, set(f) { const g = note(f); d.set.call(this, typeof f !== 'function' ? f : function (e) { keep(T.got, [now(), e.data]); return g.call(this, e); }); } });
   WebSocket.prototype.send = function (m) { keep(T.sent, [now(), m]); return send.call(this, m); };
   // see(): null, or { at: when it came } once it shows
   T.watch = (see) => { if (T.w) stop(T.w.timer); const w = T.w = { seen: null, came: null, gaps: [], last: now() };
-    w.timer = every(() => { const t = now(); if (t - w.last > 12) { const g = w.gaps.at(-1); if (g && g[1] === w.last) g[1] = t; else w.gaps.push([w.last + 5, t]); } w.last = t; const v = see(w); if (v) { w.seen = now(); stop(w.timer); } }, 5); };
+    w.timer = every(() => { const t = now(); if (t - w.last > 12) { const g = w.gaps.at(-1); if (g && g[1] === w.last) g[1] = t; else w.gaps.push([w.last + 5, t]); } w.last = t; const v = see(w), u = now(); if (u - t > 1) keep(T.js, [t, u]); const g = w.gaps.at(-1); if (g && g[1] === t) g[1] = w.last = u; if (v) { w.seen = u; stop(w.timer); } }, 5); };   // looking is work of the page's own, never a pause
   T.done = () => stop(T.w.timer);
   // how long the machine held the page up on the way from a to the last of ends (the message handled, its position kept, it showing).
-  // Only a pause that one of those had to wait for counts (one it fell in, or came within 5 ms of the end of), from its start to
-  // that moment, less the page's own code running in it: any other pause delayed nothing
-  T.still = (a, ends) => { let n = 0;
-    for (const e of ends) { if (e == null || e < a) continue; const g = T.w.gaps.findLast(([g0, g1]) => e >= g0 && e <= g1 + 5);
-      if (g) { const lo = Math.max(g[0], a), hi = Math.min(g[1], e); let own = 0; for (const [j0, j1] of T.js) own += Math.max(0, Math.min(j1, hi) - Math.max(j0, lo)); n += Math.max(0, hi - lo - own); }
+  // Only a pause that one of those had to wait for counts (one it fell in, or came within 20 ms of the end of, while the page catches up), from its start to
+  // that moment, less the page's own code running in it: any other pause delayed nothing. frame: what's looked for only changes in a
+  // frame, so the wait from the message kept to the start of the first frame after it is the machine's too (what comes after isn't).
+  // cpu: the processor time the page's thread really had. Its code can't have worked longer than that: the rest of a long run of it is
+  // the machine stopping it halfway
+  T.still = (a, ends, cpu, frame) => { let n = 0; T.wait = 0;
+    const mine = (own) => { own = Math.min(own, cpu); cpu -= own; return own; };
+    for (const [i, e] of ends.entries()) { if (e == null || e < a) continue;
+      if (frame && i === 2 && ends[1] != null) { const f = Math.min(e, T.frames.find((t) => t >= a) ?? e); let own = 0; for (const [j0, j1] of T.js) own += Math.max(0, Math.min(j1, f) - Math.max(j0, a)); T.wait = Math.max(0, f - a - mine(own)); n += T.wait; a = f; }
+      const g = T.w.gaps.findLast(([g0, g1]) => e >= g0 && e <= g1 + 20);
+      if (g) { const lo = Math.max(g[0], a), hi = Math.min(g[1], e); let own = 0; for (const [j0, j1] of T.js) own += Math.max(0, Math.min(j1, hi) - Math.max(j0, lo)); n += Math.max(0, hi - lo - mine(own)); }
       a = e; }
     return n; };
 })()`;
 const drawing = (C, on) => C.ev(`(() => { const r = window.__ww.renderer; if (${on}) { if (window.__render) r.render = window.__render; } else { window.__render = r.render; r.render = () => {}; } return true; })()`);
 // one timing: Cs watches for see (page code, given w), then act (page code on Cm, giving { t: when it was done, ... }) does it.
 // sent: page code that picks the message out of the ones Cm sent. Gives the times in ms after t and the verdict: ok | code | machine
-async function timeOne(Cm, Cs, act, see, sent) {
+const cpuOf = async (C) => 1000 * (await C.send('Performance.getMetrics')).result.metrics.find((m) => m.name === 'ThreadTime').value;
+async function timeOne(Cm, Cs, act, see, sent, frame = false) {
   await Cs.ev(`window.__time.watch((w) => { ${see} }); true`); await Cm.ev('window.__time.watch(() => null); true');
+  const [um, us] = [await cpuOf(Cm), await cpuOf(Cs)];
   const a = await Cm.ev(`(() => { const r = ${act}; window.__time.js.push([r.t, window.__time.now()]); return r; })()`), t0 = Date.now(); let w;
   do { await sleep(20); w = await Cs.ev('(() => { const { seen, came } = window.__time.w; return { seen, came }; })()'); } while (!w.seen && Date.now() - t0 < GIVE_UP);
   const end = w.seen ?? await Cs.ev('window.__time.now()');
+  const [cm, cs] = [await cpuOf(Cm) - um, await cpuOf(Cs) - us];
   const first = (C, list, from) => C.ev(`(() => { for (const [t, d] of window.__time.${list}) if (t >= ${from}) { const m = JSON.parse(d); if (m.t === 'st' && (${sent})) return t; } return null; })()`);
-  const out = await first(Cm, 'sent', a.t), got = await first(Cs, 'got', a.t), held = await Cm.ev(`window.__time.done(), window.__time.still(${a.t}, [${out}])`);
-  const still = held + await Cs.ev(`window.__time.done(), window.__time.still(${out ?? a.t}, [${got}, ${w.came}, ${end}])`);
+  const out = await first(Cm, 'sent', a.t), got = await first(Cs, 'got', a.t), held = await Cm.ev(`window.__time.done(), window.__time.still(${a.t}, [${out}], ${cm})`);
+  const still = held + await Cs.ev(`window.__time.done(), window.__time.still(${out ?? a.t}, [${got}, ${w.came}, ${end}], ${cs}, ${frame})`), wait = frame ? await Cs.ev('window.__time.wait') : null;
   const r = (v) => v == null ? null : Math.round(v - a.t), ms = end - a.t;
-  return { ms: Math.round(ms), shown: !!w.seen, sent: r(out), came: r(w.came), still: Math.round(still), verdict: w.seen && ms < LIMIT ? 'ok' : ms - still >= LIMIT ? 'code' : 'machine', a };
+  return { ms: Math.round(ms), shown: !!w.seen, sent: r(out), came: r(w.came), still: Math.round(still), wait: wait == null ? null : Math.round(wait), verdict: w.seen && ms < LIMIT ? 'ok' : ms - still >= LIMIT ? 'code' : 'machine', a };
 }
-const tell = (r) => `${r.shown ? r.ms : 'not seen in ' + r.ms} ms (sent after ${r.sent ?? '-'}, the message there after ${r.came ?? '-'}; the machine held the pages up for ${r.still} of it)`;
+const tell = (r) => `${r.shown ? r.ms : 'not seen in ' + r.ms} ms (sent after ${r.sent ?? '-'}, the message there after ${r.came ?? '-'}; the machine held the pages up for ${r.still} of it${r.wait == null ? '' : `, ${r.wait} waiting for a frame`})`;
 // measures until there are `need` good times, a slow one that is the code's, or too many the machine spoiled; again() goes before a repeat
 async function timeMany(need, one, again) {
   const good = [], spoiled = [];
@@ -458,7 +469,7 @@ async function runTogether(CA, CB) {
   const change = async (Cm, Cs, form) => {
     let first = null; const see = (f) => `const p = window.__ww.peer(); if (!w.came && p.last && p.last.f === '${f}') w.came = p.formAt; return p.model && p.model.form === '${f}';`;
     const t = await timeMany(1, async () => {
-      const r = await timeOne(Cm, Cs, `(() => { const W = window.__ww; W.meet('${form}'); let t = window.__time.now(), mode = null; if (W.requestChange('${form}') === 'gated') { const q = W.prompt(); mode = q.mode; t = window.__time.now(); W.answer(q.word); } return { t, mode, form: W.state().form }; })()`, see(form), `m.f === '${form}'`);
+      const r = await timeOne(Cm, Cs, `(() => { const W = window.__ww; W.meet('${form}'); let t = window.__time.now(), mode = null; if (W.requestChange('${form}') === 'gated') { const q = W.prompt(); mode = q.mode; t = window.__time.now(); W.answer(q.word); } return { t, mode, form: W.state().form }; })()`, see(form), `m.f === '${form}'`, true);
       first ||= r.a; return r;
     }, async () => { await inPage(Cm, `return become('human');`); await Cs.until('window.__ww.peer().model.form === "human"', 5000); });
     return { t, mode: first.mode, form: first.form, say: t.pass ? `${tell(t.good[0])}${t.say}` : t.say };
