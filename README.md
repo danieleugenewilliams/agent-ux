@@ -11,7 +11,7 @@ Single-file browser games and scenes. Each one is a self-contained HTML page: op
 | `neon-dash.html` | **Neon Dash**, a 2.5D rhythm runner built from the boys' own runner game. 1 player, or a 2-player split-screen race. |
 | `robot-battle.html` | **Robot Battle**, a mech fight-and-fix game. Beat glitched robots and bosses, fix them into your squad with multiplication and division facts and wiring puzzles, and build your mech in the garage and body shop. Each player has their own profile, and a parent view shows their progress. |
 | `wild-world.html` | **Wild World**, an endless 3D world full of animals. Meet an animal, then spell its name to change into it and use its power. 29 animals across 8 places (farm, forest, savanna, water, snowy peaks, jungle, desert and cave), and two players can explore together on two iPads over the home Wi-Fi (`node scripts/ww-relay.mjs`). |
-| `cube-cooperation.html` | **Cube Cooperation**, a puzzle game for two players together on one screen. You're both inside a big 3D cube, and you can only get out by helping each other. 5 levels, no timer. |
+| `cube-cooperation.html` | **Cube Cooperation**, a puzzle game for two players together, on one screen or on two devices over the home Wi-Fi (`node scripts/ww-relay.mjs`). You're both inside a big 3D cube, and you can only get out by helping each other. 5 levels, no timer. |
 
 ## Running
 
@@ -156,7 +156,7 @@ For tests, `window.__ww` exposes the game, and `node scripts/ww-world.mjs`, `nod
 
 ## Cube Cooperation (cube-cooperation.html)
 
-Two players, one screen, five cubes to get out of. Neither player can get out alone: a cube is done when both of you stand on the yellow way out.
+Two players, five cubes to get out of, on one screen or on two devices. Neither player can get out alone: a cube is done when both of you stand on the yellow way out.
 
 - **Buttons** open the door with the same colour and shape, but only while someone (or a block) is on them.
 - **Blocks** can be pushed by walking into them, and pulled by grabbing them.
@@ -173,6 +173,23 @@ There's no timer and nothing to lose. No position in any level is a dead end, an
 | Player 2 | Arrows | hold Enter, `/` or right Shift |
 | Touch, each player | your own stick | tap GRAB to hold on, tap again to let go (it only shows beside a block) |
 
-Esc pauses. On a phone or tablet Player 1 has the left side and Player 2 the right.
+Esc pauses. On a phone or tablet Player 1 has the left side and Player 2 the right. On two devices each one has a single stick, or either set of keys, for its own player.
 
-For tests, `window.__cc` exposes the game. `node scripts/cc-levels.mjs` plays every level to the end with real key presses and touches, and searches every position to check that neither player can get out while the other stands still. It takes about 10 minutes.
+**On two devices**
+
+It uses the same game server on the Mac as Wild World, and the devices must be on the same Wi-Fi.
+
+1. On the Mac, in this folder, run `node scripts/ww-relay.mjs`. If it's already running for another game, leave it as it is.
+2. On both devices open `http://<mac-name>.local:8160/cube-cooperation.html`: the address the server prints for Wild World, with this page's name at the end.
+3. On one, tap **On two devices**, then **Host**. It shows 4 pictures.
+4. On the other, tap **On two devices**, then **Join**, then the same 4 pictures.
+
+The one who hosts is Player 1, and picks the cube, restarts it and goes on to the next. A YOU sign floats over your own player. Pausing on either device pauses both.
+
+If a device drops out, its page is closed or its player leaves, the other keeps the cube and shows the pictures. Join with them again and you carry on from the same place. If the host left or their page was closed, the other player picks the cubes from then on.
+
+If both devices are gone for more than about half a minute (tablets that lock themselves, say), or the game server is restarted, the old pictures stop working. A device with the cube then shows new ones, or asks for the ones on your friend's screen. If you both see pictures, one of you taps **Join**. If you're asked for pictures and your friend has none, tap **Show my pictures**. A friend who comes back by hosting a new game is fine too: tap their pictures and your cube goes on, unless they're already in the middle of another one. Closing or reloading the page, or tapping **Leave**, gives up that device's own copy of the cube.
+
+Both devices save the cubes you finish together, each in its own browser. The game server's copy keeps its own saves, separate from the Pages copy. The Pages copy (`https`) can't reach the game server, so there **On two devices** just explains that; one screen works everywhere. Only moves and the state of the cube pass between the devices, never names or typed words.
+
+For tests, `window.__cc` exposes the game. `node scripts/cc-levels.mjs` plays every level to the end with real key presses and touches, and searches every position to check that neither player can get out while the other stands still. It takes about 10 minutes. `node scripts/cc-two.mjs` joins two browsers through a game server of its own and checks two-device play: every level, dropping out and coming back, every way of being left alone with a cube, leaving, junk messages, and the controls at 8 screen sizes.
