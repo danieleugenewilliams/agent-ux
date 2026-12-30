@@ -34,8 +34,9 @@ export function withLevels(text, k) {
   const at = text.indexOf('  // ---- the parts of a level that never change'); if (at < 0) throw new Error('no place for more levels');
   return text.slice(0, at) + `  for (let i = 0; LEVELS.length < ${k}; i++) LEVELS.push(LEVELS[i]);\n` + text.slice(at);
 }
-// the page as it was with its first five levels (#423): for saves and devices that still have it
-export const oldPage = () => execFileSync('git', ['-C', path.dirname(fileURLToPath(import.meta.url)), 'show', 'dcdb9f6:../cube-cooperation.html'], { maxBuffer: 1 << 26 });
+// the page as it was with its first five levels (#423), or its first ten (TEN, #434): for saves and devices that still have it
+export const TEN = '22d5478';
+export const oldPage = (at = 'dcdb9f6') => execFileSync('git', ['-C', path.dirname(fileURLToPath(import.meta.url)), 'show', `${at}:../cube-cooperation.html`], { maxBuffer: 1 << 26 });
 
 export const bodiesOf = (S) => [...S.players, ...S.blocks];
 // is anybody where they can't be? Players may share ordinary floor, as they always could; everything else has a square to itself

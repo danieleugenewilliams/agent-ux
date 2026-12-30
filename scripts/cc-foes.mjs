@@ -224,3 +224,21 @@ export function winFrom(Rules, n, P, from = null, max = 3000) {
   }
   return S.won ? { beats, S } : { stuck: 'too long', beats, S };
 }
+
+// one beat with the page's own rules
+export const playBeat = (Rules, S, s) => { for (let t = 0; t < Rules.MOVE; t++) Rules.step(S, [0, 1].map((p) => (s?.p === p ? (s.use ? { use: !t } : { dir: t ? null : s.dir, grab: s.grab }) : {}))); return S; };
+// a game in which want(S) comes true at the end of a beat, from the start to the win: the way out as winFrom plays it, then (if it doesn't happen there) somebody
+// wandering off it at random; once it has happened nobody presses for `hold` beats, and from there winFrom goes on to the end. { beats, at } or null
+export function gameWith(Rules, n, P, want, hold = 5, seed = 3) {
+  const way = winFrom(Rules, n, P); if (way.stuck) return null; const S = Rules.start(n), on = [copy(S)]; let begin = null;
+  const rnd = () => ((seed = Math.imul(seed ^ seed >>> 15, 2246822519) + 0x9e3779b9 | 0) >>> 0) / 2 ** 32;
+  for (const [i, s] of way.beats.entries()) { playBeat(Rules, S, s); if (S.won) break; on.push(copy(S)); if (want(S)) { begin = way.beats.slice(0, i + 1); break; } }
+  for (let g = 0; g < 4000 && !begin; g++) {
+    const k = Math.floor(rnd() * on.length), T = copy(on[k]), more = [];
+    for (let b = 0; b < 40 && !T.won; b++) { let s = { p: rnd() < 0.5 ? 0 : 1, dir: Math.floor(rnd() * 4), grab: false }; const U = copy(T); Rules.step(U, [0, 1].map((p) => (p === s.p ? { dir: s.dir } : {})));
+      if (rnd() < 0.2 || !atRest(Rules, T) || !U.events.some((e) => e.t === 'act' && e.p === s.p)) s = null; more.push(s);      // only presses that do something at once: the page keeps the others for later
+      playBeat(Rules, T, s); if (want(T)) { begin = [...way.beats.slice(0, k), ...more]; break; } }
+  }
+  if (!begin) return null; const T = Rules.start(n), beats = [...begin, ...Array(hold).fill(null)]; for (const s of beats) playBeat(Rules, T, s);
+  const end = winFrom(Rules, n, P, T); return end.stuck ? null : { beats: [...beats, ...end.beats], at: begin.length };
+}
