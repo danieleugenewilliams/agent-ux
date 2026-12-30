@@ -326,9 +326,10 @@ async function runThings(ok, A, B, R) {
   // in real time, one device much slower than the other. Each press waits until both show everything at rest where the rules say it should be
   const spots = (S) => JSON.stringify([bodies(S).map((o) => [o.x, o.y, o.m]), S.lifts.map((l) => [l.i, l.m]), S.taken, S.opened, S.up, S.turn]), LOOK = `(() => { const S = window.__cc.state; return JSON.stringify([[...S.players, ...S.blocks].map((o) => [o.x, o.y, o.m]), S.lifts.map((l) => [l.i, l.m]), S.taken, S.opened, S.up, S.turn]); })()`;
   const live = async (n) => {
-    const M = Rules.start(n); await begin(L, F, n, false);
+    const off = `(Rules.LEVELS[${n}].lasers = Rules.LEVELS[${n}].lasers.filter((z) => !z.on), true)`, still = loadRules((LV) => { LV[n].lasers = LV[n].lasers.filter((z) => !z.on); });      // waiting for both screens takes longer than a blink, so blinking lasers are off here (the levels run plays them)
+    await L.ev(off); await F.ev(off); const M = still.start(n); await begin(L, F, n, false);
     for (const [i, s] of (await planFor(n)).filter(Boolean).entries()) {
-      const C = devs[s.p]; for (let t = 0; t < 12; t++) Rules.step(M, input(s, t)); for (let t = 0; t < 600 && !M.won && (t < 2 || !atRest(Rules, M)); t++) Rules.step(M, [{}, {}]);
+      const C = devs[s.p]; for (let t = 0; t < 12; t++) still.step(M, input(s, t)); for (let t = 0; t < 600 && !M.won && (t < 2 || !atRest(still, M)); t++) still.step(M, [{}, {}]);
       if (s.grab) await C.key('down', 'Space'); await C.press(ARROW[s.dir]); const want = JSON.stringify(spots(M)), there = (await L.until(`${LOOK} === ${want}`)) && (await F.until(`${LOOK} === ${want}`)); if (s.grab) await C.key('up', 'Space');
       if (!there) return { press: i, s, wanted: spots(M), leader: await L.ev(LOOK), follower: await F.ev(LOOK), two: [await L.two(), await F.two()] };
     }
