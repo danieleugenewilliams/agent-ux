@@ -37,7 +37,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { useRulesOf, loadRules, explore, ARROWS, shortest, planFor, plans, atRest, withLevels, oldPage } from './cc-solver.mjs';
+import { useRulesOf, loadRules, explore, ARROWS, shortest, planFor, plans, atRest, carried, withLevels, oldPage } from './cc-solver.mjs';
 
 // touch-play goes through every level at the pace of real touches, so it gets longer; it prints as it goes, so a slow one can be seen moving
 const RUN_TIMEOUT_MS = { keys: 30, touch: 30, 'touch-play': 60, saves: 30 }, SAVE = 'cube-cooperation:v1';
@@ -80,8 +80,7 @@ function lint(Rules, n) {
   if (/_/.test(all) && !D.lifts?.length) bad.push('holes and no platform');
   for (const l of D.lifts || []) for (let i = 0; i <= l.n; i++) { const x = l.x + Rules.DX[l.dir] * i, y = l.y + Rules.DY[l.dir] * i, at = `${x},${y}`; if (D.map[y]?.[x] !== '_') bad.push(`platform ${l.id} leaves its hole at ${at}`); if (tracks.has(at)) bad.push(`platforms cross at ${at}`); tracks.set(at, l.id); }
   // a laser never reaches a square where somebody might be moving by themselves, or be put down by something that moves them
-  const T = (x, y) => D.map[y]?.[x], near = (x, y, c, far) => [0, 1, 2, 3].some((d) => T(x + Rules.DX[d] * far, y + Rules.DY[d] * far) === c);
-  for (const i of L.danger) { const x = i % L.w, y = Math.floor(i / L.w); if (Rules.single(T(x, y)) || near(x, y, '~', 1) || near(x, y, 'j', 2)) bad.push(`a laser at ${x},${y}, where somebody may be carried`); }
+  for (const i of carried(Rules, n)) bad.push(`a laser at ${i % L.w},${Math.floor(i / L.w)}, where somebody may be carried`);
   return bad;
 }
 const bodiesOf = (S) => [...S.players, ...S.blocks];

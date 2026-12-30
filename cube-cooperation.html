@@ -295,9 +295,14 @@ const Rules = (() => {
 
   // ---- the parts of a level that never change
   const cache = [];
+  // A cube somebody made (#430) has a number of its own, far from the built-in ones: LEVELS never grows, so nothing that counts or saves the
+  // built-in cubes can see it. There is one at a time; whoever changes it must start a new state with it.
+  const DESIGN = 1000; let design = null;
+  const def = (n) => (n === DESIGN ? design : LEVELS[n]), has = (n) => Number.isInteger(n) && n >= 0 && (n < LEVELS.length || (n === DESIGN && !!design));
+  const setDesign = (D) => { const was = design; design = D; delete cache[DESIGN]; return was; };
   function level(n) {
     if (cache[n]) return cache[n];
-    const D = LEVELS[n], h = D.map.length, w = D.map[0].length;
+    const D = def(n), h = D.map.length, w = D.map[0].length;
     const L = { n, w, h, name: D.name, hint: D.hint, tile: D.map.join('').split(''), lasers: D.lasers, starts: [], blocks: [], keys: [], exits: [], plates: [], doors: [], lifts: D.lifts || [], twin: {} };
     L.tile.forEach((c, i) => {
       if (c === '1' || c === '2') L.starts[c - 1] = i;
@@ -450,7 +455,368 @@ const Rules = (() => {
     if (home(S) && S.players.every((P) => P.m === 0 && !P.zap)) { S.won = true; S.events.push({ t: 'won' }); }
     return S;
   }
-  return { MOVE, TURN, DX, DY, LEVELS, level, start, step, move, arrive, land, carry, sendBack, pressed, doorOpen, isOpen, isDoor, isUp, single, liftCell, blockAt, blockBeside, lit, beam, home };
+  return { MOVE, TURN, DX, DY, LEVELS, DESIGN, def, has, setDesign, level, start, step, move, arrive, land, carry, sendBack, pressed, doorOpen, isOpen, isDoor, isUp, single, liftCell, blockAt, blockBeside, lit, beam, home };
+})();
+</script>
+
+<script id="cube-solver">
+/* ===========================================================================
+Can a cube be finished? A search through every position the players can bring about, made only of the game's own rules (Rules.move, land,
+carry, arrive, sendBack). Pure, like the rules. scripts/cc-levels.mjs checks the built-in cubes with it, and the level designer (#430)
+checks the ones people make, in a Worker.
+=========================================================================== */
+const Solver = (() => {
+  // ---- the search: every position the players can bring about, found with the game's own Rules.move, land, carry, arrive and sendBack
+  // who: the players that may move. lasers 'harmless': a beam never has to stop anybody, so this allows more than the real game does;
+  // 'real': a beam that never blinks always hits, and a blinking one may hit or may be waited out. avoid: only moves without a hit,
+  // nobody left standing in a blinking beam while the friend moves, and stop at the first way to win.
+  //
+  // Ice and platforms (#429) keep things moving after a key press. So there are two kinds of position: at rest, and on the move.
+  //  - A press with everything at rest runs on, square by square in the game's own order, until all is at rest again. The way out and the
+  //    'no dead ends' answer use only these, so what they promise never needs anybody to be quick.
+  //  - The friend may also press while something is still moving. So from every position on the move, whatever is moving may finish its square
+  //    in any order, and any player who is free may press in between. That covers every timing there can be (and some there can't), and
+  //    whatever comes to rest from it has to have a way out too.
+  // A plain step, a teleport, a spring's throw and the room turning over have nothing half-way that a friend could change, so those are finished at once.
+  // more: goal(S) is what counts as a win (else both on the way out); limit is the most positions to look at (cut: it stopped there, so
+  // what it did not find may still be there); pause() is waited for now and then.
+  async function explore(Rules, n, who, lasers, avoid = false, { goal = Rules.home, limit = Infinity, pause = null } = {}) {
+    const L = Rules.level(n), N = L.w * L.h, ids = L.keys.map((k) => k.id), nb = L.blocks.length, danger = Uint8Array.from({ length: N }, (_, i) => +L.danger.has(i));
+    const nl = L.lifts.length, flips = L.tile.includes('g'), waits = Object.keys(L.twin).length > 0, SLIDE = 1, WAIT = 2;
+    // squares are numbered without the walls, and a safe square only counts where there are lasers, so that a cube can have more blocks
+    const open = L.tile.flatMap((t, i) => (t === '#' ? [] : [i])), M = open.length, no = new Int32Array(N); open.forEach((i, k) => { no[i] = k; }); const MS = L.danger.size ? M : 1, loose = danger.map((d, i) => +(d || L.tile[i] === '_'));
+    if (M ** (2 + nb) * MS ** 2 * 4 ** ids.length * (flips ? 2 : 1) * (waits ? 2 ** (2 + nb) : 1) > Number.MAX_SAFE_INTEGER) throw new Error('level ' + (n + 1) + ' has too many positions to number');
+    const xy = (o, i) => { o.x = o.px = i % L.w; o.y = o.py = Math.floor(i / L.w); o.m = 0; o.how = 0; };
+    const S = Rules.start(n), bodies = [...S.players, ...S.blocks], at = (o) => o.y * L.w + o.x;
+    const enc = (T) => {
+      let k = 0; const c = (o) => o.y * L.w + o.x;
+      for (const P of T.players) k = (k * M + no[c(P)]) * MS + (MS > 1 && loose[c(P)] ? no[P.safe] : 0);
+      for (const b of T.blocks) k = k * M + no[c(b)];
+      for (const id of ids) k = k * 4 + (T.taken.includes(id) ? 1 : 0) + (T.opened.includes(id) ? 2 : 0);
+      if (flips) k = k * 2 + (T.up ? 1 : 0);
+      if (waits) for (const o of [...T.players, ...T.blocks]) k = k * 2 + (o.how === WAIT ? 1 : 0);
+      return k;
+    };
+    const moving = () => { for (const o of bodies) if (o.m > 0) return true; for (const l of S.lifts) if (l.m > 0) return true; return false; };
+    const way = (o) => Rules.DX.findIndex((dx, d) => o.px + dx === o.x && o.py + Rules.DY[d] === o.y);
+    const key = () => { const k = enc(S); return moving() ? k + ':' + bodies.map((o) => (o.m ? o.how * 4 + way(o) : '')).join() + ':' + S.lifts.map((l) => l.i + (l.m ? (l.i > l.from ? '+' : '-') : '')).join() : k; };
+    const dec = (id) => {
+      let k = id, on = null; if (typeof id === 'string') { on = id.split(':'); k = +on[0]; }
+      S.taken = []; S.opened = []; S.events = []; S.turn = 0;
+      let wait = 0; if (waits) { const w = 2 ** (2 + nb); wait = k % w; k = (k - wait) / w; }
+      if (flips) { S.up = k % 2 === 1; k = (k - k % 2) / 2; }
+      for (let i = ids.length - 1; i >= 0; i--) { const f = k % 4; k = (k - f) / 4; if (f & 1) S.taken.push(ids[i]); if (f & 2) S.opened.push(ids[i]); }
+      for (let i = nb - 1; i >= 0; i--) { const c = k % M; k = (k - c) / M; xy(S.blocks[i], open[c]); }
+      for (let p = 1; p >= 0; p--) { const s = open[k % MS]; k = (k - k % MS) / MS; const c = open[k % M]; k = (k - k % M) / M; const P = S.players[p]; xy(P, c); P.safe = MS > 1 && loose[c] ? s : c; P.zap = 0; }
+      if (wait) bodies.forEach((o, i) => { if (wait >> (bodies.length - 1 - i) & 1) o.how = WAIT; });
+      if (on) {
+        on[1].split(',').forEach((q, i) => { if (q === '') return; const o = bodies[i], d = q % 4; o.how = (q - d) / 4; o.m = 1; o.px = o.x - Rules.DX[d]; o.py = o.y - Rules.DY[d]; });
+        if (nl) on[2].split(',').forEach((q, i) => { const l = S.lifts[i]; l.i = parseInt(q); l.m = /[+-]$/.test(q) ? 1 : 0; l.from = l.i - (q.endsWith('+') ? 1 : q.endsWith('-') ? -1 : 0); });
+      } else if (nl) S.lifts.forEach((l, i) => { l.m = 0; l.i = l.from = Rules.pressed(S, L.lifts[i].id) ? L.lifts[i].n : 0; });      // at rest, a platform is where its button says
+    };
+    // ---- the game's own steps, a square at a time. A laser's square is never one where something moves by itself or comes to rest after it
+    // (cc-levels.mjs checks the levels for it), so nothing is ever hit while it moves by itself.
+    const stop = (o) => { o.m = 0; const p = S.players.indexOf(o); if (p >= 0) Rules.arrive(S, p); Rules.land(S, o); S.turn = 0; o.px = o.m ? o.px : o.x; o.py = o.m ? o.py : o.y; };
+    const plain = !nl && !waits && !flips && !L.tile.includes('~') && !L.tile.includes('j');              // levels 1 to 5: nothing ever moves by itself
+    const quick = () => {
+      if (plain) { S.players.forEach((P, p) => { if (P.m > 0) { P.m = 0; P.px = P.x; P.py = P.y; Rules.arrive(S, p); } }); for (const b of S.blocks) { b.m = 0; b.px = b.x; b.py = b.y; } return; }
+      for (let go = true; go;) { go = false; for (const o of [...S.blocks, ...S.players]) if (o.m > 0 && o.how !== SLIDE && !(nl && S.lifts.some((l, k) => l.m > 0 && Rules.liftCell(S, k) === at(o)))) { stop(o); go = true; } if (nl || waits) Rules.carry(S); if (waits && bodies.some((o) => o.m > 0 && o.how === 3)) go = true; }
+    };
+    // A cube somebody made may have a laser where things do move by themselves. When only safe moves are wanted, a beam that never blinks
+    // spoils a move it hits half-way; otherwise see `struck` below, and carried() for what can't be promised about such a cube.
+    const lit = L.steady.size > 0 && !plain; let burnt = false;
+    const feel = () => { if (lit && avoid && !burnt) { const now = hits(true); burnt = S.players.some((P) => !(P.how === 6 && P.m > 0) && now.has(at(P))); } };
+    const lift = (k) => { const c = Rules.liftCell(S, k); S.lifts[k].m = 0; for (const o of bodies) if (o.m > 0 && at(o) === c) stop(o); };
+    const settle = () => {                                  // nobody presses anything until all is at rest
+      quick();
+      for (let t = 0; moving(); t++) {
+        if (t > 4 * N) throw new Error('something never comes to rest: ' + key());
+        const slides = [...S.blocks, ...S.players].filter((o) => o.m > 0 && o.how === SLIDE), up = S.lifts.map((l, k) => k).filter((k) => S.lifts[k].m > 0);
+        for (const o of slides) stop(o); quick(); for (const k of up) lift(k); quick(); feel();
+      }
+    };
+    const strike = (q) => { const P = S.players[q]; Rules.sendBack(S, q); P.zap = 0; P.px = P.x; P.py = P.y; };
+    // Positions are kept in plain number arrays (this has to run on a phone too): a number for one at rest; the few on the move are text, on the side
+    const more = (a) => { const b = new a.constructor(a.length * 2); b.set(a); return b; };
+    let size = 0, keys = new Float64Array(1 << 12), from = new Int32Array(1 << 12), how = new Uint8Array(1 << 12), slots = new Int32Array(1 << 13);
+    const texts = new Map(), textAt = new Map(), keyOf = (i) => (keys[i] < 0 ? textAt.get(i) : keys[i]);
+    const slot = (k) => { let h = Math.imul(k % 4294967296 ^ Math.imul(k / 4294967296, 0x9e3779b1), 0x85ebca6b); h = (h ^ h >>> 15) & slots.length - 1; while (slots[h] && keys[slots[h] - 1] !== k) h = h + 1 & slots.length - 1; return h; };
+    const find = (k) => (typeof k === 'string' ? texts.get(k) ?? -1 : slots[slot(k)] - 1);
+    const put = (k, i, step) => {
+      const j = size++; if (size > keys.length) { keys = more(keys); from = more(from); how = more(how); }
+      from[j] = i; how[j] = step ? 1 + (step.p === undefined ? 0 : 1 + step.p * 8 + step.dir * 2 + step.grab) + (step.zap ? 32 : 0) : 0;
+      if (typeof k === 'string') { keys[j] = -1; texts.set(k, j); textAt.set(j, k); return j; }
+      keys[j] = k; slots[slot(k)] = j + 1;
+      if (size * 2 > slots.length) { slots = new Int32Array(slots.length * 2); for (let q = 0; q < size; q++) if (keys[q] >= 0) slots[slot(keys[q])] = q + 1; }
+      return j;
+    };
+    const stepOf = (i) => { const h = how[i], q = (h & 31) - 2, zap = h & 32 ? { zap: true } : {}; if (q < 0) return zap; dec(keyOf(from[i])); const P = S.players[q >> 3]; return { p: q >> 3, dir: q >> 1 & 3, grab: !!(q & 1), from: [P.x, P.y], ...zap }; };
+    put(key(), -1, null);
+    const edges = { a: new Int32Array(1 << 16), n: 0, push(i, j) { if (this.n + 2 > this.a.length) this.a = more(this.a); this.a[this.n++] = i; this.a[this.n++] = j; } };                     // [from, to] pairs, only the ones that need no laser hit from a blinking beam
+    const exit = [false, false]; let won = -1, rest = 0, cut = false;
+    const wins = [], none = new Set();
+    const hits = (steadyOnly) => { const out = new Set(); for (const z of L.lasers) if (!steadyOnly || !z.on) for (const c of Rules.beam(S, z)) out.add(c); return out; };
+    for (let i = 0; i < size; i++) {
+      if (pause && i % 20000 === 19999) await pause(i);
+      if (size > limit) { cut = true; break; }
+      const here = keyOf(i); dec(here);
+      S.players.forEach((P, p) => { if (L.tile[at(P)] === 'E') exit[p] = true; });
+      const still = typeof here === 'number'; if (still) rest++;
+      if (still && goal(S)) { wins.push(i); if (won < 0) won = i; if (avoid) break; }
+      let dirty = false;
+      const add = (step, sure) => {
+        const k = key(); let j = find(k); if (j < 0) j = put(k, i, step);
+        if (sure && !avoid) edges.push(i, j);
+      };
+      const back = () => { if (dirty) { dec(here); dirty = false; } };
+      // struck: a door, a pillar or a block that moved after the press may have let a beam through to somebody who is standing still
+      if (!plain && !avoid) S.players.map((P, q) => (danger[at(P)] && P.m === 0 ? q : -1)).filter((q) => q >= 0).forEach((q) => {
+        back(); if (!hits(false).has(at(S.players[q]))) return;
+        dirty = true; strike(q); quick(); if (moving()) { add({ zap: true }, false); settle(); } add({ zap: true }, false);
+      });
+      back();
+      if (!still) {
+        // on the move: anything may be the next to finish its square
+        const on = bodies.map((o, q) => (o.m > 0 && o.how === SLIDE ? q : -1)).filter((q) => q >= 0), up = S.lifts.map((l, k) => (l.m > 0 ? k : -1)).filter((k) => k >= 0);
+        for (const q of on) { back(); dirty = true; stop(bodies[q]); quick(); add(null, false); }
+        for (const k of up) { back(); dirty = true; lift(k); quick(); add(null, false); }
+        back(); dirty = true; settle(); add(null, true);
+      }
+      for (const p of who) for (let dir = 0; dir < 4; dir++) for (const grab of [false, true]) {
+        back();
+        if (S.players[p].m > 0) continue;
+        // pulling needs to face the block first: turning to it is walking into it, so try the pull from the side the block is on
+        if (grab) { S.players[p].dir = (dir + 2) % 4; if (!nb || !Rules.blockAt(S, S.players[p].x - Rules.DX[dir], S.players[p].y - Rules.DY[dir])) continue; }
+        const a = S.players[p].x, b = S.players[p].y, op = S.opened.length;
+        const moved = Rules.move(S, p, dir, grab);
+        if (!moved && S.opened.length === op) continue;
+        dirty = true;
+        const step = { p, dir, grab, from: [a, b] };
+        // beams that never blink hit at once; a player walking out of or into one is sent back
+        const near = danger[b * L.w + a] || S.players.some((P) => danger[at(P)]);
+        let hit = false;
+        if (near && lasers !== 'harmless') { const now = hits(true); S.players.map((P, q) => now.has(at(P)) || (q === p && now.has(b * L.w + a))).forEach((h, q) => { if (h) { strike(q); hit = true; } }); }
+        const any = near && !hit && !avoid && S.players.some((P) => danger[at(P)]) ? hits(false) : none, caught = [0, 1].filter((q) => any.has(at(S.players[q])));
+        burnt = false; quick(); feel();
+        if (moving()) { if (!avoid) add(hit ? { ...step, zap: true } : step, false); settle(); }        // the friend may press before it has all stopped
+        if (burnt) continue;
+        if (avoid && danger[at(S.players[1 - p])] && hits(false).has(at(S.players[1 - p]))) continue;
+        if (hit) { if (!avoid) add({ ...step, zap: true }, still); continue; }
+        add(step, still);
+        // a blinking beam (or, when harmless, any beam) may also catch either player on the way there
+        for (const q of caught) {
+          dec(here); if (grab) S.players[p].dir = (dir + 2) % 4;
+          Rules.move(S, p, dir, grab); strike(q); quick();
+          if (moving()) { add({ ...step, zap: true }, false); settle(); } add({ ...step, zap: true }, false);
+        }
+      }
+    }
+    const path = (i) => { const out = []; for (; from[i] >= 0; i = from[i]) if (how[i]) out.push(stepOf(i)); return out.reverse(); };
+    // every position from which the way out can still be reached, walking the sure edges backwards
+    const stuck = () => {
+      const m = size, head = new Int32Array(m).fill(-1), next = new Int32Array(edges.n / 2), src = new Int32Array(edges.n / 2);
+      for (let e = 0; e < next.length; e++) { src[e] = edges.a[2 * e]; next[e] = head[edges.a[2 * e + 1]]; head[edges.a[2 * e + 1]] = e; }
+      const good = new Uint8Array(m), q = [...wins]; for (const w of wins) good[w] = 1;
+      for (let i = 0; i < q.length; i++) for (let e = head[q[i]]; e >= 0; e = next[e]) if (!good[src[e]]) { good[src[e]] = 1; q.push(src[e]); }
+      const bad = []; for (let i = 0; i < m; i++) if (!good[i]) bad.push(i);
+      return bad;
+    };
+    const show = (i) => { dec(keyOf(i)); return JSON.stringify({ p: S.players.map((P) => [P.x, P.y]), b: S.blocks.map((b) => [b.x, b.y]), taken: S.taken, opened: S.opened, ...(flips && { up: S.up }), ...(moving() && { moving: keyOf(i) }) }); };
+    return { size, cut, rest, exit, won, plan: won >= 0 ? path(won) : null, stuck, show, path, has: (T) => find(enc(T)) >= 0 };
+  }
+
+  // ---- a way out, as one input per beat (one square's worth of ticks), with waits put in so that no blinking laser hits anybody, and so
+  // that nobody presses anything before all that slides, rides, flies or turns over has come to rest
+  function atRest(Rules, S) {
+    const L = Rules.level(S.level);
+    return !S.turn && [...S.players, ...S.blocks].every((o) => o.m === 0) && S.lifts.every((l, k) => l.m === 0 && l.i === (Rules.pressed(S, L.lifts[k].id) ? L.lifts[k].n : 0));
+  }
+  // the squares where a laser may catch somebody who isn't moving by their own doing: on or beside something that moves people. The search
+  // takes such a trip as one go, so there "no" and "never stuck" can't be promised. The built-in cubes have none (cc-levels.mjs)
+  function carried(Rules, n) {
+    const L = Rules.level(n), T = (x, y) => (x >= 0 && y >= 0 && x < L.w && y < L.h ? L.tile[y * L.w + x] : undefined), near = (x, y, c, far) => [0, 1, 2, 3].some((d) => T(x + Rules.DX[d] * far, y + Rules.DY[d] * far) === c);
+    return [...L.danger].filter((i) => { const x = i % L.w, y = Math.floor(i / L.w); return Rules.single(T(x, y)) || near(x, y, '~', 1) || near(x, y, 'j', 2); });
+  }
+  function schedule(Rules, n, plan) {
+    const clone = (S) => JSON.parse(JSON.stringify(S));
+    const beat = (S, s) => { let hit = false; for (let t = 0; t < Rules.MOVE; t++) { Rules.step(S, [0, 1].map((p) => (s && s.p === p ? { dir: t ? null : s.dir, grab: s.grab } : {}))); hit ||= S.events.some((e) => e.t === 'zap'); } return hit; };
+    // the same step at the same point of the lasers' cycle always goes the same way, so each is only tried once
+    const cycle = Rules.level(n).lasers.reduce((c, z) => (z.on ? c * (z.on + z.off) : c), 1), failed = new Set();
+    const go = (S, i) => {
+      if (i === plan.length) return [];
+      const id = i * cycle + (S.tick / Rules.MOVE) % cycle; if (failed.has(id)) return null; failed.add(id);
+      const W = clone(S);
+      for (let w = 0; w < 30; w++) {
+        const T = clone(W); let hit = beat(T, plan[i]), more = 0;
+        // a square's last tick is the next beat's first, so after a plain step everybody is at rest one tick from now
+        const busy = () => { const R = clone(T); Rules.step(R, [{}, {}]); return !atRest(Rules, R); };
+        for (; !hit && busy(); more++) { if (more > 60) return null; hit = beat(T, null); }
+        if (!hit) { const rest = go(T, i + 1); if (rest) return [...Array(w).fill(null), plan[i], ...Array(more).fill(null), ...rest]; }
+        if (beat(W, null)) return null;
+      }
+      return null;
+    };
+    return go(Rules.start(n), 0);
+  }
+  return { explore, atRest, schedule, carried };
+})();
+</script>
+
+<script id="cube-design">
+/* ===========================================================================
+Cubes people make (#430). Pure, like the rules: what the pieces are, how a cube is written as a short code, what still needs doing before it
+can be played, and the answer to "can it be finished?".
+A cube is { size, pic, hue, cells }: cells holds one piece number for each square, row by row, and everything else follows from that. So the
+squared paper, the screen and the code all say the same thing, and a piece that works another (a button and its door) is known by its sign alone.
+
+To add a piece: put a row at the END of PIECES (a piece's place in the table is its number in every code there is, so rows never move), give
+it a symbol (SYMBOL, in the drawing part) and, if it isn't one letter in the rules' map, a line in compile(). The tools, the paper sheet, the
+code and the checks all read this table. Codes made before still open.
+=========================================================================== */
+const Design = (() => {
+  // c: its letter in the rules' map. kit: the tool it belongs to. max: how many a cube can have. brush: a finger can paint with it
+  const PIECES = [
+    { c: '.', kit: 'floor', brush: true }, { c: '#', kit: 'wall', brush: true },
+    { c: '1', kit: 'start1', keep: 1 }, { c: '2', kit: 'start2', keep: 1 }, { c: 'E', kit: 'exit', keep: 2 },
+    ...['a', 'b', 'c', 'd'].map((sign) => ({ c: sign, kit: 'button', sign })),
+    ...['a', 'b', 'c', 'd'].map((sign) => ({ c: sign.toUpperCase(), kit: 'door', sign })),
+    { c: 'k', kit: 'key', sign: 'k', max: 1 }, { c: 'm', kit: 'key', sign: 'm', max: 1 },
+    { c: 'K', kit: 'lock', sign: 'k' }, { c: 'M', kit: 'lock', sign: 'm' },
+    { c: 'o', kit: 'block', max: 12 },                           // on two devices every block is in every message, and a message has a limit
+    { c: '~', kit: 'ice', brush: true },
+    { c: 't', kit: 'ring', sign: 't', max: 2 }, { c: 's', kit: 'ring', sign: 's', max: 2 },
+    { c: '_', kit: 'hole', brush: true },
+    ...['a', 'b', 'c', 'd'].map((sign) => ({ c: '_', kit: 'lift', sign, max: 1 })),
+    ...['a', 'b', 'c', 'd'].map((sign) => ({ c: '_', kit: 'stop', sign, max: 1 })),
+    { c: 'v', kit: 'pillar', sign: 'v' }, { c: '^', kit: 'pillar', sign: '^' },
+    { c: 'g', kit: 'flip' }, { c: 'j', kit: 'spring' },
+    ...[1, 3].flatMap((dir) => [0, 1, 2].map((beat) => ({ c: '#', kit: 'laser', dir, beat }))),      // a wall with a laser in it. beat 0: always on; 1 and 2 blink in turn
+  ];
+  const FLOOR = 0, WALL = 1, EXIT = 4, SIZES = [7, 9, 11], PICS = 8, HUES = 10, BLINK = 7;
+  const NAMES = ['Crate', 'Key', 'Star', 'Heart', 'Moon', 'Sun', 'Tree', 'Fish'];
+  const find = (kit, sign) => PIECES.findIndex((P) => P.kit === kit && (sign === undefined || P.sign === sign));
+  const count = (d, i) => d.cells.reduce((n, c) => n + (c === i), 0), where = (d, i) => d.cells.flatMap((c, k) => (c === i ? [k] : []));
+
+  function blank(size, pic = 0, hue = 0) {                      // the players and the way out are always there: they can move but not go
+    const cells = Array(size * size).fill(FLOOR), m = size >> 1;
+    cells[m - 1] = cells[m] = EXIT; cells[size * (size - 1) + m - 1] = 2; cells[size * (size - 1) + m + 1] = 3;
+    return { size, pic, hue, cells };
+  }
+  // is this a cube at all, half made or not? The screen never makes one that isn't
+  function sound(d) {
+    if (!d || !SIZES.includes(d.size) || !Number.isInteger(d.pic) || d.pic < 0 || d.pic >= PICS || !Number.isInteger(d.hue) || d.hue < 0 || d.hue >= HUES || !Array.isArray(d.cells) || d.cells.length !== d.size ** 2) return false;
+    if (!d.cells.every((c) => Number.isInteger(c) && c >= 0 && c < PIECES.length)) return false;
+    if (PIECES.some((P, i) => (P.keep && count(d, i) !== P.keep) || (P.max && count(d, i) > P.max))) return false;
+    const [a, b] = where(d, EXIT); return b === a + 1 && b < d.size;      // the way out is two squares of the back wall
+  }
+
+  // ---- a change on the squares: put piece i on square k. Returns the new cells, or a word for why not
+  function put(d, k, i) {
+    const N = d.size, P = PIECES[i], old = PIECES[d.cells[k]], cells = d.cells.slice();
+    if (P.kit === 'exit') {
+      const x = Math.min(k % N, N - 2); if ([x, x + 1].some((q) => cells[q] === 2 || cells[q] === 3)) return 'keep';
+      for (const q of where(d, EXIT)) cells[q] = FLOOR; cells[x] = cells[x + 1] = EXIT; return cells;
+    }
+    if (d.cells[k] === i) return cells;
+    if (old.keep) return 'keep';
+    const has = where(d, i), most = P.keep || P.max;
+    if (most && has.length >= most) { if (P.kit === 'block') return 'full'; cells[has[0]] = P.kit === 'lift' || P.kit === 'stop' ? find('hole') : FLOOR; }   // the only one there can be moves here
+    cells[k] = i;
+    if (P.kit === 'lift' || P.kit === 'stop') { const t = track({ ...d, cells }, P.sign); if (t) for (const q of t.between) if (cells[q] === FLOOR) cells[q] = find('hole'); }
+    return cells;
+  }
+  // platform and stop with one sign, in line with each other
+  function track(d, sign) {
+    const N = d.size, a = d.cells.indexOf(find('lift', sign)), b = d.cells.indexOf(find('stop', sign)); if (a < 0 || b < 0) return null;
+    const dx = b % N - a % N, dy = Math.floor(b / N) - Math.floor(a / N); if (dx && dy) return null;
+    const n = Math.abs(dx + dy), dir = dx > 0 ? 1 : dx < 0 ? 3 : dy > 0 ? 2 : 0, by = Math.sign(dx) + Math.sign(dy) * N;
+    return { id: sign, x: a % N, y: Math.floor(a / N), dir, n, between: Array.from({ length: n - 1 }, (_, i) => a + by * (i + 1)) };
+  }
+
+  // ---- what has to be put right before it can be played: [{ why, sign, at }]
+  function problems(d) {
+    const out = [], used = new Set();
+    for (const sign of ['t', 's']) { const at = where(d, find('ring', sign)); if (at.length === 1) out.push({ why: 'twin', sign, at }); }
+    for (const sign of ['a', 'b', 'c', 'd']) {
+      const a = where(d, find('lift', sign)), b = where(d, find('stop', sign)), at = [...a, ...b]; if (!at.length) continue;
+      if (!b.length) { out.push({ why: 'stop', sign, at }); continue; } if (!a.length) { out.push({ why: 'lift', sign, at }); continue; }
+      const t = track(d, sign); if (!t) { out.push({ why: 'line', sign, at }); continue; }
+      if (t.between.some((q) => d.cells[q] !== find('hole'))) out.push({ why: 'holes', sign, at });
+      else if (t.between.some((q) => used.has(q))) out.push({ why: 'cross', sign, at });
+      for (const q of t.between) used.add(q);
+    }
+    return out;
+  }
+  // things that do nothing yet: worth saying, but never in the way
+  function loose(d) {
+    const out = [], one = (why, from, to) => { for (const sign of ['a', 'b', 'c', 'd', 'k', 'm']) { const at = from.flatMap((kit) => { const i = find(kit, sign); return i < 0 ? [] : where(d, i); }); if (at.length && !to.some((kit) => { const i = find(kit, sign); return i >= 0 && d.cells.includes(i); })) out.push({ why, sign, at }); } };
+    one('nobutton', ['door', 'lift'], ['button']); one('nodoor', ['button'], ['door', 'lift']); one('nokey', ['lock'], ['key']); one('nolock', ['key'], ['lock']);
+    return out;
+  }
+  // the cube as the rules want it (see Rules.LEVELS), or null if it isn't ready
+  function compile(d) {
+    if (!sound(d) || problems(d).length) return null;
+    const N = d.size, map = []; for (let y = 0; y < N; y++) map.push(d.cells.slice(y * N, y * N + N).map((c) => PIECES[c].c).join(''));
+    const lasers = d.cells.flatMap((c, k) => { const P = PIECES[c]; return P.kit === 'laser' ? [{ x: k % N, y: Math.floor(k / N), dir: P.dir, ...(P.beat && { on: BLINK, off: BLINK, at: P.beat === 1 ? 0 : BLINK }) }] : []; });
+    const lifts = ['a', 'b', 'c', 'd'].map((sign) => track(d, sign)).filter(Boolean).map(({ id, x, y, dir, n }) => ({ id, x, y, dir, n }));
+    return { name: NAMES[d.pic] + ' cube', hint: 'Get both players to the way out.', hue: d.hue, map, lasers, lifts };
+  }
+
+  // ---- the code: letters and numbers that are hard to mix up (no I, L, O or U), 5 bits each.
+  // '1' (which kind of code this is), then the size, picture and colour, then the squares, then 4 letters that catch a slip.
+  // A square is 0 floor | 10 wall | 110 the same as the one before | 111 and 6 bits: any other piece
+  const ABC = '0123456789ABCDEFGHJKMNPQRSTVWXYZ', KIND = '1', LONGEST = 400;
+  const sum = (t) => { let h = 0x811c9dc5; for (const c of t) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193); h = Math.imul(h ^ h >>> 15, 0x2c1b3c6d); h ^= h >>> 13; let out = ''; for (let i = 0; i < 4; i++) out += ABC[h >>> i * 5 & 31]; return out; };
+  function encode(d) {
+    let bits = ''; const add = (v, n) => { bits += v.toString(2).padStart(n, '0'); };
+    add(SIZES.indexOf(d.size), 2); add(d.pic, 3); add(d.hue, 4);
+    d.cells.forEach((c, k) => { if (c === FLOOR) add(0, 1); else if (c === WALL) add(2, 2); else if (k && d.cells[k - 1] === c) add(6, 3); else { add(7, 3); add(c, 6); } });
+    while (bits.length % 5) bits += '0';
+    let t = KIND; for (let i = 0; i < bits.length; i += 5) t += ABC[parseInt(bits.slice(i, i + 5), 2)];
+    return t + sum(t);
+  }
+  const tidy = (text) => text.toUpperCase().replace(/[\s-]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');
+  // whatever comes in, from a friend's page, a paste or the browser's own storage: { d } if every part of it is right, else { why }
+  function decode(text) {
+    if (typeof text !== 'string' || text.length > LONGEST) return { why: 'bad' };
+    const t = tidy(text), body = t.slice(0, -4); if (!/^[0-9A-HJKMNP-TV-Z]{8,}$/.test(t) || sum(body) !== t.slice(-4)) return { why: 'bad' };
+    if (t[0] !== KIND) return { why: 'newer' };                  // whole, but of a kind this page doesn't know
+    let bits = '', at = 0; for (const c of body.slice(1)) bits += ABC.indexOf(c).toString(2).padStart(5, '0');
+    const take = (n) => { if (at + n > bits.length) throw 0; const v = parseInt(bits.slice(at, at + n), 2); at += n; return v; };
+    try {
+      const size = SIZES[take(2)], pic = take(3), hue = take(4), cells = []; if (!size) return { why: 'newer' };
+      while (cells.length < size * size) {
+        if (!take(1)) cells.push(FLOOR); else if (!take(1)) cells.push(WALL); else if (!take(1)) { if (!cells.length) return { why: 'bad' }; cells.push(cells[cells.length - 1]); }
+        else { const c = take(6); if (c >= PIECES.length) return { why: 'newer' }; cells.push(c); }
+      }
+      const d = { size, pic, hue, cells }; return sound(d) && encode(d) === t ? { d } : { why: 'bad' };      // one cube, one code
+    } catch { return { why: 'bad' }; }
+  }
+
+  // ---- can it be finished? Answers come one by one through say(), so that whatever is known is kept if this has to stop early:
+  //   can:   'yes'  a way out was found, and it was played through the game itself, tick by tick, to a win
+  //          'no'   every position there is was looked at, and none is a win
+  //          'unsure'  anything else: too many positions, or a way that needs quick timing or a laser hit
+  //   solo:  for each player: true, they can reach the way out while the other never moves (played through too); false, they can't; null, not known
+  //   stuck: true, they may get into a position with no way out left; false, never; null, not known
+  async function check(Rules, Solver, n, { limit, pause, say = () => {} }) {
+    const out = { can: 'unsure', solo: [null, null], stuck: null, size: 0 }, sure = !Solver.carried(Rules, n).length;
+    const go = async (who, avoid, goal) => { try { const r = await Solver.explore(Rules, n, who, 'real', avoid, { limit, pause, ...(goal && { goal }) }); out.size += r.size; return r; } catch { return null; } };      // it throws if there are too many positions to number
+    const proved = (r, goal) => {
+      const beats = r?.plan && Solver.schedule(Rules, n, r.plan); if (!beats) return false;
+      const S = Rules.start(n); for (const s of [...beats, null]) for (let t = 0; t < Rules.MOVE; t++) Rules.step(S, [0, 1].map((p) => (s && s.p === p ? { dir: t ? null : s.dir, grab: s.grab } : {})));
+      return goal(S);
+    };
+    const there = (p) => (S) => { const L = Rules.level(n), P = S.players[p]; return L.tile[P.y * L.w + P.x] === 'E'; };
+    const quick = await go([0, 1], true); let full = null;
+    if (proved(quick, (S) => S.won)) out.can = 'yes';
+    else { full = await go([0, 1], false); if (full && !full.cut && full.won < 0 && sure) out.can = 'no'; }
+    say(out); if (out.can !== 'yes') return out;
+    for (const p of [0, 1]) { const goal = there(p); if (proved(await go([p], true, goal), goal)) out.solo[p] = true; else { const r = await go([p], false); if (r && !r.cut && sure && !r.exit[p]) out.solo[p] = false; } say(out); }
+    full = await go([0, 1], false); if (full && !full.cut) { const bad = full.stuck().length; if (bad) out.stuck = true; else if (sure) out.stuck = false; }
+    say(out); return out;
+  }
+  return { PIECES, SIZES, PICS, HUES, NAMES, LONGEST, FLOOR, WALL, EXIT, find, where, count, blank, sound, put, track, problems, loose, compile, encode, decode, tidy, check };
 })();
 </script>
 
@@ -905,10 +1271,10 @@ const Net = {
 };
 const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
 // two pages only play together if their rules and levels are the same, letter for letter, and they speak the same messages
-const PAGE_V = (() => { let h = 0x811c9dc5; for (const c of '3' + $('cube-rules').textContent) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193); return (h >>> 0).toString(36); })();
+const PAGE_V = (() => { let h = 0x811c9dc5; for (const c of '4' + $('cube-rules').textContent + $('cube-design').textContent) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193); return (h >>> 0).toString(36); })();
 // a state off the line, made again piece by piece from checked numbers; null if any part of it can't be true in level n
 function clean(s, n) {
-  if (!s || typeof s !== 'object' || !int(n, 0, Rules.LEVELS.length - 1)) return null;
+  if (!s || typeof s !== 'object' || !Rules.has(n)) return null;
   const L = Rules.level(n), ids = L.keys.map((k) => k.id), flips = L.tile.includes('g'), cell = (x, y) => y * L.w + x;
   if (typeof s.up !== 'boolean' || !int(s.turn, 0, Rules.TURN) || (!flips && (s.up || s.turn)) || !Array.isArray(s.lifts) || s.lifts.length !== L.lifts.length) return null;
   const lifts = s.lifts.map((l, k) => (l && typeof l === 'object' && int(l.i, 0, L.lifts[k].n) && int(l.from, 0, L.lifts[k].n) && int(l.m, 0, Rules.MOVE) && Math.abs(l.i - l.from) === (l.m > 0 ? 1 : 0) ? { i: l.i, from: l.from, m: l.m } : null)); if (lifts.includes(null)) return null;
