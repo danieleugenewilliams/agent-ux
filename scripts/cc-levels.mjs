@@ -31,13 +31,13 @@
 //   node scripts/cc-levels.mjs path.html --shots dir
 // Chrome: CHROME=/path, else Playwright's chrome-headless-shell, else Google Chrome / Chromium. Node 22+.
 // Exit 0 only if every check in every run passes with no page errors; 1 on a failed check; 2 if a run could not finish.
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { useRulesOf, loadRules, explore, ARROWS, shortest, planFor, plans, atRest } from './cc-solver.mjs';
+import { useRulesOf, loadRules, explore, ARROWS, shortest, planFor, plans, atRest, withLevels, oldPage } from './cc-solver.mjs';
 
 // touch-play goes through every level at the pace of real touches, so it gets longer; it prints as it goes, so a slow one can be seen moving
 const RUN_TIMEOUT_MS = { keys: 20, touch: 20, 'touch-play': 45, saves: 15 }, SAVE = 'cube-cooperation:v1';
@@ -57,33 +57,164 @@ try { useRulesOf(page); } catch (e) { console.error(e.message); process.exit(2);
 const checker = () => { const out = []; return [out, (name, pass, got) => { out.push({ name, pass: !!pass, got: pass ? undefined : got }); return !!pass; }]; };
 
 // ---- levels
+const FIRST_FIVE = [22, 34, 48, 52, 86];                  // levels 1 to 5 take as many moves as they always did (#407)
+const FEATURES = [                                         // what a level can be made of, and a cut that takes it away
+  ['if the block never moves', (D) => /o/.test(D.map.join('')), (D) => { D.map = D.map.map((r) => r.replace(/o/g, '#')); }],
+  ['if the blinking lasers never go off', (D) => D.lasers.some((z) => z.on), (D) => { for (const z of D.lasers) delete z.on; }],
+  ['if the ice is wall', (D) => /~/.test(D.map.join('')), (D) => { D.map = D.map.map((r) => r.replace(/~/g, '#')); }],
+  ['if the springs are floor', (D) => /j/.test(D.map.join('')), (D) => { D.map = D.map.map((r) => r.replace(/j/g, '.')); }],
+  ['if the teleporters are floor', (D) => /[ts]/.test(D.map.join('')), (D) => { D.map = D.map.map((r) => r.replace(/[ts]/g, '.')); }],
+  ['if the platforms never move', (D) => D.lifts?.length, (D) => { D.lifts = []; }],
+  ['if gravity never turns over', (D) => /g/.test(D.map.join('')), (D) => { D.map = D.map.map((r) => r.replace(/g/g, '.')); }],
+];
+// what's wrong with how a level is put together; [] when nothing is
+function lint(Rules, n) {
+  const D = Rules.LEVELS[n], all = D.map.join(''), L = Rules.level(n), bad = [], count = (c) => all.split(c).length - 1, tracks = new Map();
+  if (!D.map.every((r) => r.length === D.map.length)) bad.push('not square');
+  if (/[^.#12EokmKMa-dA-D~tsj_vg^]/.test(all)) bad.push('a letter nobody knows');
+  if (count('1') !== 1 || count('2') !== 1 || count('E') < 2) bad.push('starts or way out');
+  for (const c of 'ts') if (count(c) !== 0 && count(c) !== 2) bad.push(`teleporter ${c} has no twin`);
+  for (const [k, K] of ['kK', 'mM']) if (count(k) !== (count(K) ? 1 : 0)) bad.push(`key ${k}`);
+  for (const id of 'abcd') { const used = count(id.toUpperCase()) + (D.lifts || []).filter((l) => l.id === id).length; if (!count(id) !== !used) bad.push(`button ${id} and what it works`); }
+  if (/[v^]/.test(all) !== /g/.test(all)) bad.push('pillars and gravity switches');
+  if (/_/.test(all) && !D.lifts?.length) bad.push('holes and no platform');
+  for (const l of D.lifts || []) for (let i = 0; i <= l.n; i++) { const x = l.x + Rules.DX[l.dir] * i, y = l.y + Rules.DY[l.dir] * i, at = `${x},${y}`; if (D.map[y]?.[x] !== '_') bad.push(`platform ${l.id} leaves its hole at ${at}`); if (tracks.has(at)) bad.push(`platforms cross at ${at}`); tracks.set(at, l.id); }
+  // a laser never reaches a square where somebody might be moving by themselves, or be put down by something that moves them
+  const T = (x, y) => D.map[y]?.[x], near = (x, y, c, far) => [0, 1, 2, 3].some((d) => T(x + Rules.DX[d] * far, y + Rules.DY[d] * far) === c);
+  for (const i of L.danger) { const x = i % L.w, y = Math.floor(i / L.w); if (Rules.single(T(x, y)) || near(x, y, '~', 1) || near(x, y, 'j', 2)) bad.push(`a laser at ${x},${y}, where somebody may be carried`); }
+  return bad;
+}
+const bodiesOf = (S) => [...S.players, ...S.blocks];
+// is anybody where they can't be? Players may share ordinary floor, as they always could; everything else has a square to itself
+function clash(Rules, S) {
+  const L = Rules.level(S.level), all = bodiesOf(S), c = (o) => o.y * L.w + o.x;
+  for (let i = 0; i < all.length; i++) {
+    const t = L.tile[c(all[i])];
+    if (t === undefined || t === '#' || (t === '_' && !S.lifts.some((l, k) => Rules.liftCell(S, k) === c(all[i])))) return `body ${i} is on ${t}`;
+    for (let j = i + 1; j < all.length; j++) if (c(all[i]) === c(all[j]) && (i > 1 || j > 1 || Rules.single(t))) return `bodies ${i} and ${j} are in one square`;
+  }
+  return null;
+}
+// two players pressing anything at all
+function randomPlay(Rules, n, found, games = 60, ticks = 3000) {
+  let seed = 11 + n; const r = () => ((seed = Math.imul(seed ^ seed >>> 15, 2246822519) + 0x9e3779b9 | 0) >>> 0) / 2 ** 32, wrong = []; let rests = 0, total = 0;
+  for (let g = 0; g < games && wrong.length < 3; g++) {
+    const S = Rules.start(n), I = [{}, {}], f = 0.02 + 0.1 * r(), blocks = S.blocks.length; let taken = 0, opened = 0;
+    for (let t = 0; t < ticks && !S.won && wrong.length < 3; t++, total++) {
+      for (const p of [0, 1]) if (r() < f) I[p] = { dir: r() < 0.15 ? null : Math.floor(r() * 4), grab: r() < 0.3 };
+      Rules.step(S, I);
+      const c = clash(Rules, S); if (c) wrong.push({ g, t, c, S: JSON.stringify(S) });
+      if (S.blocks.length !== blocks || S.taken.length < taken || S.opened.length < opened) wrong.push({ g, t, c: 'lost something' }); taken = S.taken.length; opened = S.opened.length;
+      if (!S.won && atRest(Rules, S) && !waiting(Rules, S)) { rests++; if (!found.has(S)) wrong.push({ g, t, c: 'at rest where the search never was', S: JSON.stringify(S) }); }
+    }
+  }
+  return { wrong, rests, total };
+}
+const waiting = (Rules, S) => { const T = JSON.parse(JSON.stringify(S)); Rules.carry(T); return bodiesOf(T).some((o) => o.m) || T.lifts.some((l) => l.m); };   // a teleporter that's just about to go
+
 async function runLevels() {
   const [out, ok] = checker(), Rules = loadRules(), all = Rules.LEVELS.map((L) => L.map.join('')), has = (re) => all.some((m) => re.test(m));
-  ok('there are exactly 5 levels', Rules.LEVELS.length === 5, Rules.LEVELS.length);
-  ok('every map is a square room with two starts and a way out', Rules.LEVELS.every((L) => L.map.every((r) => r.length === L.map.length) && /1/.test(L.map.join('')) && /2/.test(L.map.join('')) && /E/.test(L.map.join(''))), all);
+  ok('there are at least 10 levels', Rules.LEVELS.length >= 10, Rules.LEVELS.length);
   ok('buttons and their doors, blocks, lasers, and keys and locks are all used', has(/a/) && has(/A/) && has(/o/) && has(/k/) && has(/K/) && Rules.LEVELS.some((L) => L.lasers.length), all);
+  ok('ice, springs, teleporters, platforms and gravity switches are all used', has(/~/) && has(/j/) && has(/t/) && has(/g/) && Rules.LEVELS.some((L) => L.lifts?.length), all);
   let before = 0;
   for (const [n, D] of Rules.LEVELS.entries()) {
-    const name = `level ${n + 1} "${D.name}"`;
+    const name = `level ${n + 1} "${D.name}"`, wrong = lint(Rules, n);
+    ok(`${name}: the map is put together properly`, !wrong.length, wrong);
     for (const p of [0, 1]) { const r = await explore(Rules, n, [p], 'harmless'); ok(`${name}: player ${p + 1} alone can't reach the way out (${r.size} positions)`, !r.exit[p] && r.won < 0, r.exit); }
     const { plan } = await shortest(n);
     ok(`${name}: together they get out, in ${plan?.length} moves at best, changing over ${plan?.filter((s, i, a) => i && a[i - 1].p !== s.p).length} times`, plan, 'no way out');
+    if (FIRST_FIVE[n]) ok(`${name}: as many moves as it always took`, plan?.length === FIRST_FIVE[n], plan?.length);
     if (n) ok(`${name}: longer than the one before (${before} moves)`, plan?.length > before, plan?.length); before = plan?.length ?? before;
     const full = await explore(Rules, n, [0, 1], 'real'), bad = full.stuck();
     ok(`${name}: the way out can still be reached from all ${full.size} positions they can get into`, full.won >= 0 && bad.length === 0, { stuck: bad.length, such_as: bad.slice(0, 3).map(full.show) });
-    const without = async (what, edit) => { const r = await explore(loadRules(edit), n, [0, 1], 'real', true); ok(`${name}: can't be won ${what}`, !r.plan, r.plan?.map((s) => s.p + 1 + ARROWS[s.dir]).join(' ')); };
-    if (/o/.test(all[n])) await without('if the block never moves', (Ls) => { Ls[n].map = Ls[n].map.map((r) => r.replace('o', '#')); });
-    if (D.lasers.some((z) => z.on)) await without('if the blinking lasers never go off', (Ls) => { for (const z of Ls[n].lasers) delete z.on; });
+    const rp = randomPlay(Rules, n, full); ok(`${name}: ${rp.total} ticks of random play keep everybody apart, and come to rest (${rp.rests} times) only where the search has been`, !rp.wrong.length && rp.rests > 1000, rp);
+    for (const [what, used, cut] of FEATURES) if (used(D)) { const r = await explore(loadRules((Ls) => cut(Ls[n])), n, [0, 1], 'real', true); ok(`${name}: can't be won ${what}`, !r.plan, r.plan?.map((s) => s.p + 1 + ARROWS[s.dir]).join(' ')); }
   }
   return out;
 }
 
+// ---- cases: small made-up maps, through the game's own step
+async function runCases() {
+  const [out, ok] = checker();
+  const make = (map, lifts = [], lasers = []) => {
+    const w = Math.max(...map.map((r) => r.length)), Rules = loadRules((Ls) => { Ls.length = 0; Ls.push({ name: 'x', hint: '', map: [...map.map((r) => r.padEnd(w, '#')), 'EE'.padStart(w, '#')], lifts, lasers }); });
+    const G = { Rules, S: Rules.start(0), seen: [], bad: null };
+    G.tick = (I = [{}, {}]) => { Rules.step(G.S, I); G.seen.push(...G.S.events.map((e) => e.t)); G.bad ??= clash(Rules, G.S); return G; };
+    G.wait = (n) => { for (let i = 0; i < n; i++) G.tick(); return G; };
+    G.rest = () => { for (let i = 0; i < 900; i++) { G.tick(); if (atRest(Rules, G.S) && !waiting(Rules, G.S)) return G; } G.bad ??= 'never at rest'; return G; };
+    G.go = (p, keys, grab) => { for (const k of keys) { G.tick([0, 1].map((q) => (q === p ? { dir: ARROWS.indexOf(k), grab } : {}))); G.rest(); } return G; };
+    G.press = (p, k, grab) => G.tick([0, 1].map((q) => (q === p ? { dir: ARROWS.indexOf(k), grab } : {})));
+    G.at = () => bodiesOf(G.S).map((o) => `${o.x},${o.y}`).join(' ');
+    return G;
+  };
+  const is = (name, G, want, more = true) => ok(name, !G.bad && G.at() === want && more, { at: G.at(), want, bad: G.bad, seen: G.seen.join(), S: JSON.stringify(G.S) });
+  let G;
+  // ice
+  is('a player on ice slides until something stops them', make(['1.~~~#', '2']).go(0, '>>'), '4,0 0,1');
+  is('a player slides off the end of the ice and stops on the floor', make(['1~~~..', '2']).go(0, '>'), '4,0 0,1');
+  is('a friend standing on the way stops a slide', make(['1~~~2.']).go(0, '>'), '3,0 4,0');
+  is('two players sliding at each other stop in squares of their own', make(['1~~~~2']).press(0, '>').press(1, '<').rest(), '2,0 3,0');
+  is('a block pushed on to ice slides on until something stops it', make(['1o~~~#', '2']).go(0, '>'), '1,0 0,1 4,0');
+  is('a sliding block stops short of a player', make(['1o~~~2']).go(0, '>'), '1,0 5,0 4,0');
+  is('a sliding block never goes on to the way out', make(['1o~~E', '2']).go(0, '>'), '1,0 0,1 3,0');
+  is('pulling a block back over ice takes one square at a time', make(['~~~1o', '2']).go(0, '<', true), '3,0 0,1 4,0'.replace('3,0', '2,0').replace('4,0', '3,0'));
+  // teleporters
+  is('a teleporter takes a player to its twin, once', make(['1t#t.', '2']).go(0, '>'), '3,0 0,1');
+  is('a block pushed into a teleporter comes out of the twin', make(['1ot#t.', '2']).go(0, '>'), '1,0 0,1 4,0');
+  G = make(['1ot#t.', '..2']).go(1, '^'); ok('a player who is on the far end...', G.at() === '0,0 2,1 1,0' || G.at() === '0,0 4,0 1,0', G.at());
+  G.go(0, '>'); is('a block pushed in while the far end is taken waits', G, '1,0 4,0 2,0'); G.go(1, '>'); is('... and goes as soon as it is free', G, '1,0 5,0 4,0');
+  G = make(['1t#t.', '.2']).go(1, '^').go(0, '>'); is('a player who steps in while the far end is taken waits', G, '1,0 3,0'); is('... and can just walk away', G.go(0, 'v'), '1,1 3,0');
+  is('... or goes when the friend moves off', make(['1t#t.', '.2']).go(1, '^').go(0, '>').go(1, '>'), '3,0 4,0');
+  is('two players stepping into both ends at once are never in one square', make(['1t#t2']).press(0, '>').press(1, '<').rest(), '1,0 3,0');
+  is('pulling a block backwards into a teleporter sends the player and leaves the block', make(['t#t1o', '2']).go(0, '<', true), '0,0 0,1 3,0');
+  // springs
+  is('a spring throws a player over a wall', make(['1j#.', '2']).go(0, '>'), '3,0 0,1');
+  is('... over a hole, a shut door, a friend or a block', ['_', 'A'].reduce((q, t) => (q.at() === '3,0 0,1' && !q.bad ? make([`1j${t}..`, '2'], t === '_' ? [{ id: 'a', x: 2, y: 0, dir: 1, n: 0 }] : []).go(0, '>') : q), make(['1j#.', '2']).go(0, '>')), '3,0 0,1', make(['1j2.']).go(0, '>').at() === '3,0 2,0' && make(['1jo.', '2']).go(0, '>').at() === '3,0 0,1 2,0');
+  is('nobody is thrown when the landing square is a wall', make(['1j.#', '2']).go(0, '>'), '1,0 0,1');
+  G = make(['1j#2']).go(0, '>'); is('... or has a friend on it: they wait on the spring', G, '1,0 3,0');
+  G = make(['1j#2.']).go(0, '>').go(1, '>').go(0, '<>'); is('... and off and on again throws them once it is free', G, '3,0 4,0');
+  is('... or has a block on it', make(['1j#o', '2']).go(0, '>'), '1,0 0,1 3,0');
+  is('a block pushed on to a spring is thrown too', make(['1oj#.', '2']).go(0, '>'), '1,0 0,1 4,0');
+  is('... but never on to the way out', make(['1oj#E', '2']).go(0, '>'), '1,0 0,1 2,0');
+  is('pulling a block back over a spring throws nobody', make(['.#j1o', '2']).go(0, '<', true), '2,0 0,1 3,0');
+  is('landing on ice slides on', make(['1j#~~~.', '2']).go(0, '>'), '6,0 0,1');
+  is('landing on a teleporter goes through it', make(['1j#t#t', '2']).go(0, '>'), '5,0 0,1');
+  is('landing on another spring throws again', make(['1j#j#.', '2']).go(0, '>'), '5,0 0,1');
+  G = make(['1j#gv', '2']).go(0, '>'); is('landing on a gravity switch turns gravity over', G, '3,0 0,1', G.S.up);
+  const ferry = [{ id: 'a', x: 3, y: 0, dir: 1, n: 2 }];
+  is('landing on a waiting platform is a landing', make(['1j#___.', '2.a...'], ferry).go(0, '>'), '3,0 0,1');
+  is('... no platform there, no throw', make(['1j#___.', '2a....'], ferry).go(1, '>').go(0, '>'), '1,0 1,1');
+  G = make(['1g.j#.', '2v^']).go(0, '>'); is('a spring works the same when gravity is flipped', G.go(0, '>>'), '5,0 0,1', G.S.up);
+  G = make(['1j...', '2'], [], [{ x: 2, y: -1, dir: 2 }]).go(0, '>'); is('somebody a spring has thrown goes over a laser', G, '3,0 0,1', !G.seen.includes('zap'));
+  // platforms
+  const F = [{ id: 'a', x: 1, y: 0, dir: 1, n: 3 }], fmap = ['1____.', '2a....'];
+  G = make(fmap, F).go(0, '>').go(1, '>'); is('a platform carries whoever stands on it to the other side', G, '4,0 1,1'); is('... where they walk off', G.go(0, '>'), '5,0 1,1');
+  G = make(fmap, F).go(0, '>').press(1, '>').wait(22); const far = G.S.players[0].x; G.press(1, '<').rest(); is('letting go half-way brings the platform and its rider back', G, '1,0 0,1', far > 1 && far < 4);
+  G = make(fmap, F).go(1, '>').go(0, '>'); is('nobody walks into the hole while the platform is away', G, '0,0 1,1');
+  G = make(fmap, F).press(1, '>').press(0, '>').rest(); is('a platform never sets off from under somebody stepping on', G, G.S.players[0].x === 0 ? '0,0 1,1' : '4,0 1,1');
+  is('a block rides a platform by itself', make(['1o____', '.2a...'], [{ id: 'a', x: 2, y: 0, dir: 1, n: 3 }]).go(0, '>').go(1, '>'), '1,0 2,1 5,0');
+  G = make(['1____o#', '2a....#'], F).go(0, '>').go(1, '>').go(0, '>'); is('a block where the platform stops: the rider stays on', G, '4,0 1,1 5,0'); is('... and rides back', G.go(1, '<'), '1,0 0,1 5,0');
+  G = make(['#o....', '#____.', '.1a...', '2.....'], [{ id: 'a', x: 1, y: 1, dir: 1, n: 3 }]).go(0, '^'); G.press(1, '^', false).rest();
+  for (const k of '>>') { G.press(1, k); for (let i = 0; i < 11; i++) G.tick([{ grab: true }, {}]); } G.rest(); is('a rider holding a block lets go of it and is carried off', G, `${G.S.players[0].x},1 ${G.S.players[1].x},2 1,0`, G.S.players[0].x === 4 || G.S.players[1].x !== 2);
+  // gravity
+  G = make(['1gv^.', '2']); const v0 = [G.Rules.isOpen(G.S, 2, 0), G.Rules.isOpen(G.S, 3, 0)]; G.go(0, '>'); ok('a gravity switch swaps which pillars stand', v0.join() === 'false,true' && G.Rules.isOpen(G.S, 2, 0) && !G.Rules.isOpen(G.S, 3, 0) && G.S.up, v0);
+  G = make(['1o..', '2g.v']); G.press(0, '>').press(1, '>').rest(); is('gravity turns over while a block is being pushed: nothing changes square', G, '1,0 1,1 2,0', G.S.up);
+  G = make(['.1o', '2gv']); const hold = [{ grab: true }, {}]; G.tick(hold); G.tick([{ grab: true }, { dir: 1 }]); for (let i = 0; i < 80; i++) G.tick(hold); is('gravity turns over while somebody holds a block: they still hold it', G, '1,0 1,1 2,0', G.S.players[0].grip && G.S.up);
+  G.tick([{ grab: true, dir: 3 }, {}]); G.rest(); is('... and can go on pulling it', G, '0,0 1,1 1,0');
+  G = make(['1____.', '#o#..#', '2.ag.v'], F).go(0, '>'); G.go(1, '>'); G.press(1, '>').wait(13); G.press(1, '>').wait(14); const mid = G.S.turn > 0 && G.S.players[0].x; G.rest(); is('gravity turns over with somebody on a platform: they stay on it', G, '1,0 3,2 1,1', G.S.up && mid >= 1);
+  G = make(['1.^.', '2g.v']).go(0, '>>').go(1, '>'); is('a pillar rising under somebody lifts them on top', G, '2,0 1,1', !G.Rules.isOpen(G.S, 2, 0)); G.go(1, '>^'); is('... nobody else can come in', G, '2,0 2,1'); is('... and they can hop off', G.go(0, '>'), '3,0 2,1');
+  G = make(['1g', '2g', 'v.']); G.tick([{ dir: 1 }, { dir: 1 }]).rest(); is('two players reaching switches together turn it over once', G, '1,0 1,1', G.S.up && G.seen.filter((e) => e === 'flip').length === 1);
+  is('pulling a block back over a switch turns gravity over', make(['.g1o', '2v']).go(0, '<', true), '1,0 0,1 2,0');
+  return out;
+}
+
 // ---- the server: the page at /cube-cooperation.html, nothing else from the disk
-let server = null, base = null;
+let server = null, base = null, served = null;            // served: other text for the page, for the saves run
 async function serve() {
   server = http.createServer((req, res) => {
     if (new URL(req.url, 'http://x').pathname !== '/cube-cooperation.html') { res.writeHead(404); res.end(); return; }
-    res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' }); res.end(fs.readFileSync(page));
+    res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' }); res.end(served ?? fs.readFileSync(page));
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}/`;
@@ -178,10 +309,11 @@ async function connect(S) {
   return C;
 }
 const KEYS = [['KeyW', 'KeyD', 'KeyS', 'KeyA', 'Space'], ['ArrowUp', 'ArrowRight', 'ArrowDown', 'ArrowLeft', 'Enter']];
+const things = (S) => JSON.stringify([bodiesOf(S).map((o) => [o.x, o.y, o.m, o.how]), S.lifts, S.up, S.turn, S.taken, S.opened, S.tick]);
 const where = (S) => S.players.map((P) => [P.x, P.y]).join(' | ');
 
 // play a level's way out, one beat at a time. act(s) presses, then(s) lets go. Returns what went wrong, or null
-async function play(C, n, act, then, shotAt) {
+async function play(C, n, act, then, shotAt, look = things) {
   const beats = await planFor(n); if (!beats) return 'no way out was found';
   const mirror = loadRules(), M = mirror.start(n);
   for (let i = 0; i < beats.length; i++) {
@@ -189,7 +321,7 @@ async function play(C, n, act, then, shotAt) {
     if (s) await act(s); await C.step(12); if (s) await then(s, beats.slice(i + 1).find((q) => q && q.p === s.p));
     for (let t = 0; t < 12; t++) mirror.step(M, [0, 1].map((p) => (s && s.p === p ? { dir: t ? null : s.dir, grab: s.grab } : {})));
     const S = await C.state();
-    if (where(S) !== where(M) || JSON.stringify(S.blocks.map((b) => [b.x, b.y])) !== JSON.stringify(M.blocks.map((b) => [b.x, b.y])) || S.players.some((P) => P.zap)) return { beat: i, step: s, page: S, expected: M };
+    if (look(S) !== look(M) || S.players.some((P) => P.zap)) return { beat: i, step: s, page: S, expected: M };
     if (shotAt && i === Math.floor(beats.length * shotAt.at)) await C.shot(shotAt.name);
   }
   await C.step(2); const S = await C.state(); return S.won ? null : { won: false, S };
@@ -197,29 +329,29 @@ async function play(C, n, act, then, shotAt) {
 
 // ---- keys
 async function runKeys(C) {
-  const [out, ok] = checker();
+  const [out, ok] = checker(), N = loadRules().LEVELS.length, FRESH = '1'.padEnd(N, '0');
   await C.size(1280, 800); await C.open();
   const others = { 'fk-test': '{"a":1}', 'rb.save.test': 'keep me', 'ww:test': '[1,2,3]' };
   await C.ev(`(() => { const o = ${JSON.stringify(others)}; for (const k in o) localStorage.setItem(k, o[k]); return true; })()`);
   await C.open(); await C.shot('desk-title');
-  ok('at first only level 1 can be picked', await C.ev(`[...document.querySelectorAll('.lv')].map((b) => +!b.disabled).join('')`) === '10000', null);
+  ok('at first only level 1 can be picked', await C.ev(`[...document.querySelectorAll('.lv')].map((b) => +!b.disabled).join('')`) === FRESH, null);
   await C.ev('window.__cc.manual(true), true'); await C.press('Enter');
   ok('Enter on the title starts level 1', await C.ev('window.__cc.screen === "play" && window.__cc.state.level === 0'), await C.ev('window.__cc.screen'));
-  for (let n = 0; n < 5; n++) {
+  for (let n = 0; n < N; n++) {
     await C.shot(`desk-level-${n + 1}`);
     let tip = null;
-    const wrong = await play(C, n, async (s) => { if (s.grab && !tip) { tip = await C.ev(`[0, 1].map((p) => document.getElementById('tip' + p).classList.contains('on'))`); tip = { p: s.p, tip }; if (shots) await new Promise((r) => setTimeout(r, 300)); await C.shot(`desk-tip-${n + 1}`); } if (s.grab) await C.key('down', KEYS[s.p][4]); await C.key('down', KEYS[s.p][s.dir]); }, async (s) => { await C.key('up', KEYS[s.p][s.dir]); if (s.grab) await C.key('up', KEYS[s.p][4]); }, { at: 0.6, name: `desk-level-${n + 1}-mid` });
+    const wrong = await play(C, n, async (s) => { if (s.grab && !tip) { tip = await C.ev(`[0, 1].map((p) => document.getElementById('tip' + p).classList.contains('on'))`); const near = await C.ev(`window.__cc.state.players.map((q) => window.__cc.state.blocks.some((b) => Math.abs(b.x - q.x) + Math.abs(b.y - q.y) === 1))`); tip = { p: s.p, tip, near }; if (shots) await new Promise((r) => setTimeout(r, 300)); await C.shot(`desk-tip-${n + 1}`); } if (s.grab) await C.key('down', KEYS[s.p][4]); await C.key('down', KEYS[s.p][s.dir]); }, async (s) => { await C.key('up', KEYS[s.p][s.dir]); if (s.grab) await C.key('up', KEYS[s.p][4]); }, { at: 0.6, name: `desk-level-${n + 1}-mid` });
     ok(`level ${n + 1}: both players get out with real key presses (${plans[n]?.length} beats, no laser hits)`, !wrong, wrong);
-    if (wrong) { await C.ev(`window.__cc.start(${Math.min(4, n + 1)}), true`); continue; }
-    if (n > 2) ok(`level ${n + 1}: beside a block, that player's grab key is shown and the friend's isn't`, tip?.tip[tip.p] === true && tip.tip[1 - tip.p] === false, tip);
-    ok(`level ${n + 1}: the "got out" screen comes up`, await C.until('window.__cc.screen === "done"'), await C.ev('window.__cc.screen')); if (n === 0 || n === 4) await C.shot(`desk-done-${n + 1}`);
-    if (n < 4) { await C.press('Enter'); ok(`Enter goes on to level ${n + 2}`, await C.ev(`window.__cc.screen === "play" && window.__cc.state.level === ${n + 1}`), await C.ev('window.__cc.state')); }
+    if (wrong) { await C.ev(`window.__cc.start(${Math.min(N - 1, n + 1)}), true`); continue; }
+    if (plans[n].some((s) => s?.grab)) ok(`level ${n + 1}: beside a block, that player's grab key is shown, and the friend's only if they are beside one too`, tip?.tip[tip.p] === true && tip.tip[1 - tip.p] === tip.near[1 - tip.p], tip);
+    ok(`level ${n + 1}: the "got out" screen comes up`, await C.until('window.__cc.screen === "done"'), await C.ev('window.__cc.screen')); if (n === 0 || n === N - 1) await C.shot(`desk-done-${n + 1}`);
+    if (n < N - 1) { await C.press('Enter'); ok(`Enter goes on to level ${n + 2}`, await C.ev(`window.__cc.screen === "play" && window.__cc.state.level === ${n + 1}`), await C.ev('window.__cc.state')); }
   }
   const keys = await C.ev('Object.fromEntries(Object.entries(localStorage))');
   ok(`progress is saved under ${SAVE} and nothing else is touched`, Object.keys(keys).length === 4 && Object.entries(others).every(([k, v]) => keys[k] === v) && JSON.parse(keys[SAVE] ?? '{}').done?.every(Boolean), keys);
-  await C.open(); ok('after a reload all five levels can be picked and have their star', await C.ev(`document.querySelectorAll('.lv:not(:disabled) svg').length`) === 5, null);
+  await C.open(); ok('after a reload all the levels can be picked and have their star', await C.ev(`document.querySelectorAll('.lv:not(:disabled) svg').length`) === N, null);
   await C.ev(`localStorage.setItem('${SAVE}', '{"done":7,"colours":[3,3]}'), true`); await C.open();
-  ok('a damaged save still opens, as a new game', await C.ev(`[...document.querySelectorAll('.lv')].map((b) => +!b.disabled).join('')`) === '10000', null);
+  ok('a damaged save still opens, as a new game', await C.ev(`[...document.querySelectorAll('.lv')].map((b) => +!b.disabled).join('')`) === FRESH, null);
 
   // a laser hit: walk player 2 into level 4's steady beam while player 1 holds the door
   await C.ev('window.__cc.manual(true), window.__cc.start(3), true');
@@ -236,6 +368,24 @@ async function runKeys(C) {
   // both players' keys at the same moment
   await C.ev('window.__cc.start(0), true'); await C.key('down', 'KeyW'); await C.key('down', 'ArrowUp'); await C.step(20); await C.key('up', 'KeyW'); await C.step(12); await C.key('up', 'ArrowUp'); await C.step(12); S = await C.state();
   ok('both players walk at once, and one letting go leaves the other walking', S.players[0].y === 5 && S.players[1].y === 4, where(S));
+
+  // a quick press made while something else is moving that player counts once they have come to rest. On small floors made for it
+  const SMALL = [
+    ['a slide', { map: ['1~~~..', '......', 'E2....'] }, [], [0, 1], [0, 2]],
+    ['a teleporter', { map: ['1t....', '......', '...t..', 'E2....'] }, [], [0, 1], [0, 1]],
+    ['a throw by a spring', { map: ['1j#...', '......', 'E2....'] }, [], [0, 1], [0, 2]],
+    ['a platform ride', { map: ['1__...', '#.....', 'E2a...'], lifts: [{ id: 'a', x: 1, y: 0, dir: 1, n: 1 }] }, [[0, 1]], [1, 1], [0, 1]],
+    ['gravity turning over', { map: ['1g....', '......', 'E2....'] }, [], [0, 1], [0, 2]]];
+  const text = fs.readFileSync(page, 'utf8'), at = text.indexOf('  // ---- the parts of a level that never change');
+  served = text.slice(0, at) + `  LEVELS.push(...${JSON.stringify(SMALL.map(([name, D]) => ({ name, hint: '', lasers: [], ...D })))});\n` + text.slice(at); await C.open();
+  for (const [i, [what, , before, go, then]] of SMALL.entries()) {
+    const quick = async ([p, d]) => C.press(KEYS[p][d]), spot = async () => { const S = await C.state(); return JSON.stringify([where(S), S.lifts, S.up, S.turn]); };
+    const begin = async () => { await C.ev(`window.__cc.manual(true), window.__cc.start(${N + i}), true`); for (const b of before) { await quick(b); await C.step(120); } await quick(go); };
+    await begin(); await C.step(200); const one = await spot(); await quick(then); await C.step(200); const two = await spot();
+    await begin(); let busy = false; for (let t = 0; t < 40 && !busy; t++) { await C.step(1); const S = await C.state(), P = S.players[then[0]]; busy = S.turn > 0 || (P.m > 0 && P.how > 0); } await C.step(3); await quick(then); await C.step(200); const got = await spot();
+    ok(`a quick press in the middle of ${what} isn't lost: it counts as soon as that is over`, busy && one !== two && got === two, { busy, one, two, got });
+  }
+  served = null; await C.open();
 
   // in real time: no winding the clock by hand
   for (const n of [0, 1]) {
@@ -267,7 +417,7 @@ async function runTouch(C) {
     await C.step(20); const S1 = await C.state(); await C.touch('touchEnd', [[1, ax - 30, ay]]); await C.step(24); const S2 = await C.state(); await C.touch('touchEnd', []); await C.step(14); const S3 = await C.state(); await C.step(24); const S4 = await C.state();
     ok(`${at}: two fingers steer both players at once`, S1.players[0].x === 1 && S1.players[0].y === 7 && S1.players[1].x === 5 && S1.players[1].y === 5, where(S1));
     ok(`${at}: one finger lifting leaves the other player going, then both stop`, S2.players[0].x === S1.players[0].x && S2.players[1].y < S1.players[1].y && where(S3) === where(S4), [S1, S2, S3, S4].map(where));
-    for (let n = 0; n < 5; n++) {
+    for (let n = 0; n < loadRules().LEVELS.length; n++) {
       await C.ev(`window.__cc.start(${n}), true`); await C.shot(`touch-${at}-level-${n + 1}`);
       const g = await C.ev(`(() => { const r = document.getElementById('pauseBtn').getBoundingClientRect(); const q = document.getElementById('hint').getBoundingClientRect(); return { f: window.__cc.floor, pads: window.__cc.pads, hint: { x: q.x, y: q.y, w: q.width, h: q.height }, pause: { x: r.x, y: r.y, w: r.width, h: r.height } }; })()`), F = { x: g.f.x0, y: g.f.y0, w: g.f.x1 - g.f.x0, h: g.f.y1 - g.f.y0 }, inside = (b) => b.x >= -0.5 && b.y >= -0.5 && b.x + b.w <= w + 0.5 && b.y + b.h <= h + 0.5;
       const bits = [F, g.pads[0].zone, g.pads[1].zone, g.pause, g.hint], clash = []; bits.forEach((a, i) => { if (!inside(a)) clash.push(['off screen', i, a]); bits.slice(i + 1).forEach((b, j) => { if (!apart(a, b)) clash.push([i, i + 1 + j, a, b]); }); });
@@ -281,7 +431,9 @@ async function runTouch(C) {
 async function runTouchPlay(C) {
   const [out, ok] = checker(), mid = (b) => [b.x + b.w / 2, b.y + b.h / 2], V = [[0, -30], [30, 0], [0, 30], [-30, 0]];
   // each level to the end by touch: phones for some, tablets for others, both ways up
-  for (const [n, [w, h]] of [[844, 390], [390, 844], [1024, 768], [667, 375], [820, 1180]].entries()) {
+  const sizes = [[844, 390], [390, 844], [1024, 768], [667, 375], [820, 1180]];
+  for (let n = 0; n < loadRules().LEVELS.length; n++) {
+    const [w, h] = sizes[n % sizes.length], t0 = Date.now();
     await C.size(w, h, true); await C.open(); await C.ev(`window.__cc.manual(true), window.__cc.start(${n}), true`);
     const held = [false, false];
     const wrong = await play(C, n, async (s) => {
@@ -291,24 +443,49 @@ async function runTouchPlay(C) {
       await C.touch('touchEnd', []);
       if (held[s.p] && !next?.grab) { const g = (await C.ev('window.__cc.pads'))[s.p].grab; if (g) { await C.touch('touchStart', [[5, ...mid(g)]]); await C.touch('touchEnd', []); } held[s.p] = false; }
     });
-    ok(`level ${n + 1} by touch alone at ${w}x${h}: both players get out`, !wrong, wrong);
+    ok(`level ${n + 1} by touch alone at ${w}x${h}: both players get out`, !wrong, wrong); console.log(`  ... level ${n + 1} at ${w}x${h}: ${wrong ? 'FAIL' : 'ok'} (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
   }
   return out;
 }
 
+// ---- saves: made by playing the page as it was before #429, never written by hand
+const starred = `[...document.querySelectorAll('.lv')].map((b) => (b.disabled ? '-' : b.querySelector('svg') ? '*' : 'o')).join('')`, chosen = `[...document.querySelectorAll('.lv')].findIndex((b) => b.getAttribute('aria-pressed') === 'true' || b.classList.contains('on'))`;
+async function runSaves(C) {
+  const [out, ok] = checker(), N = loadRules().LEVELS.length, hit = async (s) => { if (s.grab) await C.key('down', KEYS[s.p][4]); await C.key('down', KEYS[s.p][s.dir]); }, lift = async (s) => { await C.key('up', KEYS[s.p][s.dir]); if (s.grab) await C.key('up', KEYS[s.p][4]); };
+  await C.size(1280, 800);
+  served = oldPage(); await C.open();
+  ok('the old page has five levels', await C.ev(`document.querySelectorAll('.lv').length`) === 5, null);
+  const through = async (list) => { for (const n of list) { await C.ev(`window.__cc.manual(true), window.__cc.start(${n}), true`); const wrong = await play(C, n, hit, lift, null, where); if (!ok(`the old page: level ${n + 1} finished with real keys`, !wrong && await C.until('window.__cc.screen === "done"'), wrong)) return; } };
+  const save = () => C.ev(`localStorage.getItem('${SAVE}')`);
+  await through([0, 1]); const two = await save(); served = null; await C.open();
+  ok('a save with levels 1 and 2 finished opens with both finished and level 3 next', await C.ev(starred) === '**o'.padEnd(N, '-') && await C.ev(chosen) === 2, [two, await C.ev(starred), await C.ev(chosen)]);
+  ok('opening it changes nothing in the save', await save() === two, await save());
+  served = oldPage(); await C.open(); await through([2, 3, 4]); const five = await save(); served = null; await C.open();
+  ok('a save with all five old levels finished opens with all five finished and level 6 next', await C.ev(starred) === '*****o'.padEnd(N, '-') && await C.ev(chosen) === 5, [five, await C.ev(starred), await C.ev(chosen)]);
+  await C.shot('save-old'); await C.ev('window.__cc.manual(true), true'); await C.press('Enter'); ok('Enter starts level 6', await C.ev('window.__cc.screen === "play" && window.__cc.state.level === 5'), await C.ev('window.__cc.state.level'));
+  // the last level of this page finished, then a page with more of them
+  const last = N - 1; for (let n = 5; n < N; n++) { await C.ev(`window.__cc.start(${n}), true`); const wrong = await play(C, n, hit, lift); ok(`level ${n + 1} finished with real keys on top of the old save`, !wrong && await C.until('window.__cc.screen === "done"'), wrong); }
+  const more = Math.max(15, N + 1); served = withLevels(fs.readFileSync(page, 'utf8'), more); await C.open();
+  ok(`with ${more} levels on the page, that save opens level ${last + 2} next`, await C.ev(starred) === '*'.repeat(N).padEnd(N + 1, 'o').padEnd(more, '-') && await C.ev(chosen) === last + 1, [await C.ev(starred), await C.ev(chosen)]);
+  for (const [w, h] of SIZES) { await C.size(w, h, true); await C.open(); const b = await C.ev(titleButtons); ok(`${w}x${h}: with ${more} levels every title button is on screen, at least 44 px, and clear of the others`, b.fits, b.all); await C.shot(`more-levels-${w}x${h}`); }
+  served = null; return out;
+}
+const titleButtons = `(() => { const all = [...document.querySelectorAll('#title button')].filter((b) => b.getClientRects().length).map((b) => b.getBoundingClientRect()); return { all: all.map((r) => [r.x, r.y, r.width, r.height].map(Math.round).join()),
+  fits: all.every((r, i) => r.x >= 0 && r.y >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && Math.min(r.width, r.height) >= 44 && all.slice(i + 1).every((q) => r.right <= q.x + 0.5 || q.right <= r.x + 0.5 || r.bottom <= q.y + 0.5 || q.bottom <= r.y + 0.5)) }; })()`;
+
 async function main() {
   const all = [], unfinished = [];
-  if (runs.some((r) => r !== 'levels')) await serve();
+  if (runs.some((r) => r !== 'levels' && r !== 'cases')) await serve();
   for (const run of runs) {
-    const job = { levels: runLevels, keys: runKeys, touch: runTouch, 'touch-play': runTouchPlay }[run]; if (!job) { unfinished.push(run + ': unknown run'); continue; }
+    const job = { levels: runLevels, cases: runCases, saves: runSaves, keys: runKeys, touch: runTouch, 'touch-play': runTouchPlay }[run]; if (!job) { unfinished.push(run + ': unknown run'); continue; }
     const t0 = Date.now(); let timer, S = null;
     try {
       let res;
-      if (run === 'levels') res = await job();
+      if (run === 'levels' || run === 'cases') res = await job();
       else {
-        for (let n = 0; n < 5; n++) await planFor(n);          // found before Chrome starts, so its time limit is only for playing
+        for (let n = 0; n < loadRules().LEVELS.length; n++) await planFor(n);          // found before Chrome starts, so its time limit is only for playing
         S = launch(); const C = await connect(S);
-        res = await Promise.race([job(C), new Promise((_, j) => { timer = setTimeout(() => j(new Error(`over ${RUN_TIMEOUT_MS / 60000} min: killed`)), RUN_TIMEOUT_MS); })]);
+        res = await Promise.race([job(C), new Promise((_, j) => { timer = setTimeout(() => j(new Error(`over ${RUN_TIMEOUT_MS[run]} min: killed`)), RUN_TIMEOUT_MS[run] * 60000); })]);
         res.push({ name: run + ': no page errors', pass: C.errs.length === 0, got: C.errs.length ? C.errs.slice(0, 10) : undefined });
       }
       all.push(...res); const bad = res.filter((r) => !r.pass);
