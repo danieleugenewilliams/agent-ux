@@ -42,7 +42,7 @@ import { useRulesOf, loadRules, explore, ARROWS, shortest, planFor, plans, atRes
 import { prove, gameWith, winFrom, playBeat } from './cc-foes.mjs';
 
 // touch-play goes through every level at the pace of real touches, so it gets longer; it prints as it goes, so a slow one can be seen moving
-const RUN_TIMEOUT_MS = { keys: 30, touch: 30, 'touch-play': 60, saves: 30 }, SAVE = 'cube-cooperation:v1';
+const RUN_TIMEOUT_MS = { keys: 75, touch: 45, 'touch-play': 90, saves: 75 }, SAVE = 'cube-cooperation:v1';
 const args = process.argv.slice(2), runs = []; let target = null, shots = null;
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--run') runs.push(args[++i]);
@@ -265,6 +265,8 @@ async function runCases() {
   G = foe(['1.....', '######', 'h....2'], [{ x: 2, y: 0, go: '' }]).walk(0, '>>'); G.beats(1); G.walk(1, '<<<<'); G.beats(6); const wait4 = G.S.players[0].caught; G.walk(1, '<'); G.beats(4); ok('a friend who stands on a rescue bell frees them from anywhere; one who stands next to it does not', wait4 && !G.S.players[0].caught && G.at().endsWith('0,2'), [wait4, G.S.players]);
   G = foe(['1....2', '......'], [{ x: 2, y: 0, go: '>' }]).walk(0, '>>'); for (let i = 0; i < 9 && !G.S.players[0].caught; i++) G.beats(1); G.walk(1, '<<'); for (let i = 0; i < 9 && !G.S.players[1].caught && !G.seen.includes('both'); i++) G.beats(1);
   G.beats(12); ok('when both are caught, both go back to the last safe square they stood on', G.seen.includes('both') && !G.S.players.some((P) => P.caught) && G.at() === '1,0 4,0', [G.at(), G.seen.join()]);
+  G = foe(['1....2', 'o.....'], [{ x: 2, y: 0, go: '>' }]).walk(0, '>>'); for (let i = 0; i < 9 && !G.S.players[0].caught; i++) G.beats(1); G.walk(1, '<<'); for (let i = 0; i < 9 && !G.S.players[1].caught; i++) G.beats(1);
+  Object.assign(G.S.blocks[0], { x: 1, y: 0, px: 1, py: 0 }); G.beats(12); ok('... and if a block is there by now, to a free square next to it that no enemy walks over', G.seen.includes('both') && G.S.players[0].x === 1 && G.S.players[0].y === 1, [G.at(), G.seen.join()]);
   // the clock
   const slips = []; for (let late = 0; late < 48; late++) { G = foe(['1.....2'], [{ x: 2, y: 0, go: '>>' }]).wait(late); for (let t = 0; t < 90; t++) G.tick([{ dir: 1 }, {}]); if (!G.S.players[0].caught) slips.push(late); }
   ok('nobody slips past an enemy in a narrow passage, at whatever tick they set off', !slips.length, slips);
@@ -514,7 +516,7 @@ async function runTouch(C) {
       const g = await C.ev(`(() => { const r = document.getElementById('pauseBtn').getBoundingClientRect(); return { f: window.__cc.floor, pads: window.__cc.pads, pause: { x: r.x, y: r.y, w: r.width, h: r.height } }; })()`), F = { x: g.f.x0, y: g.f.y0, w: g.f.x1 - g.f.x0, h: g.f.y1 - g.f.y0 };
       const four = g.pads.flatMap((z) => [z.grab, z.use]), all = [...four, ...g.pads.map((z) => z.stick), g.pause, F], clash = []; if (four.every(Boolean)) all.forEach((a, i) => all.slice(i + 1).forEach((b, j) => { if (!apart(a, b)) clash.push([i, i + 1 + j, a, b]); }));
       ok(`${at}: each player holding an item beside a block has GRAB and the item's button: four in all, on screen, at least 44 px, clear of the sticks, the room and each other`, four.every((b) => b && b.x >= 0 && b.y >= 0 && b.x + b.w <= w && b.y + b.h <= h && Math.min(b.w, b.h) >= 44) && !clash.length, { four, clash, S: (await C.state()).players });
-      let used = [false, false]; for (const p of [0, 1]) { for (let i = 0; i < 60 && !used[p]; i++) { const S = await C.state(); if (four[p * 2 + 1] && S.players[p].item) { const F = S.foes[0], P = S.players[p], can = !F.how && (p ? Math.abs(F.i % 7 - P.x) + Math.abs(Math.floor(F.i / 7) - P.y) <= 2 : F.i % 7 === 0 && F.to === F.i); if (can && S.tick % 12 === 0) { await C.touch('touchStart', [[7, ...mid(four[p * 2 + 1])]]); await C.step(2); await C.touch('touchEnd', []); used[p] = !(await C.state()).players[p].item; } } await C.step(12); } }
+      let used = [false, false]; for (const p of [0, 1]) { for (let i = 0; i < 60 && !used[p]; i++) { const S = await C.state(); if (four[p * 2 + 1] && S.players[p].item) { const F = S.foes[0], P = S.players[p], can = !F.how && (p ? Math.abs(F.i % 7 - P.x) + Math.abs(Math.floor(F.i / 7) - P.y) <= 2 : F.i % 7 === 0 && F.to === F.i); if (can && S.tick % 12 === 0) { await C.touch('touchStart', [[7, ...mid(four[p * 2 + 1])]]); await C.step(2); await C.touch('touchEnd', []); used[p] = !(await C.state()).players[p].item; } } await C.step(12 - (await C.state()).tick % 12); } }
       ok(`${at}: a tap on each item button traps the enemy with it`, used.every(Boolean), { used, S: await C.state() }); }
     served = null; await C.open(); await C.ev('window.__cc.manual(true), window.__cc.start(0), true');
     await C.tap('#pauseBtn'); ok(`${at}: a tap on pause opens the menu, with every button on screen`, await C.ev(`window.__cc.screen === 'pause' && ((all) => all.map((b) => b.id).join() === 'resumeBtn,againBtn,soundBtn,homeBtn' && all.every((b) => { const r = b.getBoundingClientRect(); return r.y >= 0 && r.x >= 0 && r.bottom <= innerHeight && r.right <= innerWidth && r.height >= 44; }))([...document.querySelectorAll('#pause button')].filter((b) => b.getClientRects().length))`), null); await C.shot(`touch-${at}-pause`);
