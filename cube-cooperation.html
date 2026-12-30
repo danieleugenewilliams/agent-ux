@@ -525,7 +525,8 @@ const Solver = (() => {
   //
   // Ice and platforms (#429) keep things moving after a key press. So there are two kinds of position: at rest, and on the move.
   //  - A press with everything at rest runs on, square by square in the game's own order, until all is at rest again. The way out and the
-  //    'no dead ends' answer use only these, so what they promise never needs anybody to be quick.
+  //    'no dead ends' answer use only these, so what they promise never needs anybody to press quicker than the beat. The dead ends
+  //    also go by when each blinking laser is really on (`ends`): the search itself lets every one of them be waited out.
   //  - The friend may also press while something is still moving. So from every position on the move, whatever is moving may finish its square
   //    in any order, and any player who is free may press in between. That covers every timing there can be (and some there can't), and
   //    whatever comes to rest from it has to have a way out too.
@@ -534,7 +535,7 @@ const Solver = (() => {
   // switch, in the same instant. Then both wait, or the room turns over once and not twice. So that step counts as being on the move (`mids`).
   // more: goal(S) is what counts as a win (else both on the way out); limit is the most positions to look at (cut: it stopped there, so
   // what it did not find may still be there); pause() is waited for now and then, and stops it by giving back false;
-  // dead: false when stuck() will not be asked for, which saves half the memory.
+  // dead: false when ends() will not be asked for, which saves half the memory.
   async function explore(Rules, n, who, lasers, avoid = false, { goal = Rules.home, limit = Infinity, pause = null, dead = !avoid } = {}) {
     const L = Rules.level(n), N = L.w * L.h, ids = L.keys.map((k) => k.id), nb = L.blocks.length, danger = Uint8Array.from({ length: N }, (_, i) => +L.danger.has(i));
     const nl = L.lifts.length, flips = L.tile.includes('g'), waits = Object.keys(L.twin).length > 0, SLIDE = 1, WAIT = 2;
@@ -552,6 +553,13 @@ const Solver = (() => {
       if (waits) for (const o of [...T.players, ...T.blocks]) k = k * 2 + (o.how === WAIT ? 1 : 0);
       return k;
     };
+    // Which beams reach a player who stands still here, one bit for each way of blinking there is: bit 0 for the beams that never do. A step
+    // is kept with the beams that have to be off for that one square, or MAYBE when it isn't certain that it can be done. HIT: sent back.
+    // GOES: it is not one player's plain step, so nothing is said about the time it takes. SECOND: the step is player 2's.
+    const MAYBE = 128, HIT = 64, GOES = 32, SECOND = 16, blinks = [], blinky = new Uint8Array(N), bit = L.lasers.map((z) => { if (!z.on) return 1; let k = blinks.findIndex((q) => q.on === z.on && q.off === z.off && (q.at - z.at) % (z.on + z.off) === 0); if (k < 0) k = blinks.push(z) - 1; return 2 << k; });
+    if (blinks.length > 3) throw new Error('level ' + (n + 1) + ' has too many ways of blinking');
+    for (const z of L.lasers) if (z.on) for (let x = z.x + Rules.DX[z.dir], y = z.y + Rules.DY[z.dir]; x >= 0 && y >= 0 && x < L.w && y < L.h && L.tile[y * L.w + x] !== '#'; x += Rules.DX[z.dir], y += Rules.DY[z.dir]) blinky[y * L.w + x] = 1;
+    const beams = (cells) => { let m = 0; if (cells.some((c) => danger[c])) L.lasers.forEach((z, k) => { if (!(m & bit[k]) && Rules.beam(S, z).some((c) => cells.includes(c))) m |= bit[k]; }); return m; };
     const moving = () => { for (const o of bodies) if (o.m > 0) return true; for (const l of S.lifts) if (l.m > 0) return true; return false; };
     const way = (o) => Rules.DX.findIndex((dx, d) => dx === Math.sign(o.x - o.px) && Rules.DY[d] === Math.sign(o.y - o.py));
     const key = () => { const k = enc(S); return moving() ? k + ':' + bodies.map((o) => (o.m ? o.how * 4 + way(o) : '')).join() + ':' + S.lifts.map((l) => l.i + (l.m ? (l.i > l.from ? '+' : '-') : '')).join() : k; };
@@ -571,7 +579,8 @@ const Solver = (() => {
     };
     // ---- the game's own steps, a square at a time. A laser's square is never one where something moves by itself or comes to rest after it
     // (cc-levels.mjs checks the levels for it), so nothing is ever hit while it moves by itself.
-    const stop = (o) => { o.m = 0; const p = S.players.indexOf(o); if (p >= 0) Rules.arrive(S, p); Rules.land(S, o); S.turn = 0; o.px = o.m ? o.px : o.x; o.py = o.m ? o.py : o.y; };
+    let far = false;                                        // did anything go on moving after the one square that was pressed for?
+    const stop = (o) => { o.m = 0; const p = S.players.indexOf(o); if (p >= 0) Rules.arrive(S, p); Rules.land(S, o); if (S.turn || o.m || o.how) far = true; S.turn = 0; o.px = o.m ? o.px : o.x; o.py = o.m ? o.py : o.y; };
     const plain = !nl && !waits && !flips && !L.tile.includes('~') && !L.tile.includes('j');              // levels 1 to 5: nothing ever moves by itself
     let mids = [];
     const joint = (o) => o.m > 0 && o.how !== 3 && (L.twin[at(o)] !== undefined || L.tile[at(o)] === 'g');
@@ -589,7 +598,7 @@ const Solver = (() => {
       for (let t = 0; moving(); t++) {
         if (t > 4 * N) throw new Error('something never comes to rest: ' + key());
         const slides = [...S.blocks, ...S.players].filter((o) => o.m > 0 && o.how === SLIDE), up = S.lifts.map((l, k) => k).filter((k) => S.lifts[k].m > 0);
-        for (const o of slides) stop(o); quick(); for (const k of up) lift(k); quick(); feel();
+        far = true; for (const o of slides) stop(o); quick(); for (const k of up) lift(k); quick(); feel();
       }
     };
     const strike = (q) => { const P = S.players[q]; Rules.sendBack(S, q); P.zap = 0; P.px = P.x; P.py = P.y; };
@@ -609,7 +618,8 @@ const Solver = (() => {
     };
     const stepOf = (i) => { const h = how[i], q = (h & 31) - 2, zap = h & 32 ? { zap: true } : {}; if (q < 0) return zap; dec(keyOf(from[i])); const P = S.players[q >> 3]; return { p: q >> 3, dir: q >> 1 & 3, grab: !!(q & 1), from: [P.x, P.y], ...zap }; };
     put(key(), -1, null);
-    const edges = { a: new Int32Array(1 << 16), n: 0, push(i, j) { if (this.n + 2 > this.a.length) this.a = more(this.a); this.a[this.n++] = i; this.a[this.n++] = j; } };                     // [from, to] pairs, only the ones that need no laser hit from a blinking beam
+    const edges = { a: new Int32Array(1 << 16), kind: new Uint8Array(1 << 15), n: 0, push(i, j, kind) { if (this.n + 2 > this.a.length) { this.a = more(this.a); this.kind = more(this.kind); } this.kind[this.n >> 1] = kind; this.a[this.n++] = i; this.a[this.n++] = j; } };                     // [from, to] pairs
+    let cover = new Uint8Array(1 << 12);                    // for each position: which beams reach somebody there
     const exit = [false, false]; let won = -1, rest = 0, cut = false;
     const wins = [], none = new Set();
     const hits = (steadyOnly) => { const out = new Set(); for (const z of L.lasers) if (!steadyOnly || !z.on) for (const c of Rules.beam(S, z)) out.add(c); return out; };
@@ -619,35 +629,41 @@ const Solver = (() => {
       const here = keyOf(i); dec(here);
       S.players.forEach((P, p) => { if (L.tile[at(P)] === 'E') exit[p] = true; });
       const still = typeof here === 'number'; if (still) rest++;
+      if (dead) { if (i >= cover.length) cover = more(cover); cover[i] = beams(S.players.map(at)); }
       if (still && goal(S)) { wins.push(i); if (won < 0) won = i; if (avoid) break; }
       let dirty = false;
-      const add = (step, sure) => {
-        for (const k of mids) if (find(k) < 0) put(k, i, step);
+      const add = (step, kind) => {
+        for (const k of mids) { let j = find(k); if (j < 0) j = put(k, i, step); if (dead) edges.push(i, j, kind | MAYBE); }
         mids = [];
         const k = key(); let j = find(k); if (j < 0) j = put(k, i, step);
-        if (sure && dead) edges.push(i, j);
+        if (dead) edges.push(i, j, kind);
       };
+      const calm = () => S.players.every((P) => !blinky[at(P)]);
       const back = () => { if (dirty) { dec(here); dirty = false; } };
       // struck: a door, a pillar or a block that moved after the press may have let a beam through to somebody who is standing still
-      if (!plain && !avoid) S.players.map((P, q) => (danger[at(P)] && P.m === 0 ? q : -1)).filter((q) => q >= 0).forEach((q) => {
+      // (and two players may be hit at once). Whoever waits in a beam is hit for certain; where that ends is certain if the friend is out of it all.
+      if (!avoid) S.players.map((P, q) => (danger[at(P)] && P.m === 0 ? q : -1)).filter((q) => q >= 0).forEach((q) => {
         back(); if (!hits(false).has(at(S.players[q]))) return;
-        dirty = true; strike(q); quick(); if (moving()) { add({ zap: true }, false); settle(); } add({ zap: true }, false);
+        dirty = true; const alone = still && !danger[at(S.players[1 - q])]; strike(q); quick(); if (moving()) { add({ zap: true }, MAYBE | HIT); settle(); } add({ zap: true }, HIT | (alone && calm() ? 0 : MAYBE));
       });
       back();
       if (!still) {
         // on the move: anything may be the next to finish its square
         const on = bodies.map((o, q) => (o.m > 0 && o.how === SLIDE ? q : -1)).filter((q) => q >= 0), up = S.lifts.map((l, k) => (l.m > 0 ? k : -1)).filter((k) => k >= 0);
-        for (const q of on) { back(); dirty = true; stop(bodies[q]); quick(); add(null, false); }
-        for (const k of up) { back(); dirty = true; lift(k); quick(); add(null, false); }
+        for (const q of on) { back(); dirty = true; stop(bodies[q]); quick(); add(null, MAYBE | GOES); }
+        for (const k of up) { back(); dirty = true; lift(k); quick(); add(null, MAYBE | GOES); }
         const flip = flips ? bodies.map((o, q) => (o.m > 0 && L.tile[at(o)] === 'g' ? q : -1)).filter((q) => q >= 0) : [];
-        if (flip.length > 1) { back(); dirty = true; const up = S.up; for (const q of flip) stop(bodies[q]); S.up = !up; quick(); add(null, false); }
-        back(); dirty = true; settle(); add(null, true);
+        if (flip.length > 1) { back(); dirty = true; const up = S.up; for (const q of flip) stop(bodies[q]); S.up = !up; quick(); add(null, MAYBE | GOES); }
+        back(); dirty = true; settle(); add(null, MAYBE | GOES);
       }
       for (const p of who) for (let dir = 0; dir < 4; dir++) for (const grab of [false, true]) {
         back();
         if (S.players[p].m > 0) continue;
         // pulling needs to face the block first: turning to it is walking into it, so try the pull from the side the block is on
         if (grab) { S.players[p].dir = (dir + 2) % 4; if (!nb || !Rules.blockAt(S, S.players[p].x - Rules.DX[dir], S.players[p].y - Rules.DY[dir])) continue; }
+        // with a second block beside them, they can only take hold of this one if walking into it doesn't push it
+        let grip = true;
+        if (grab && [0, 1, 2, 3].some((d) => d !== S.players[p].dir && Rules.blockAt(S, S.players[p].x + Rules.DX[d], S.players[p].y + Rules.DY[d]))) { grip = !cover[i] && !Rules.move(S, p, (dir + 2) % 4, false); dec(here); S.players[p].dir = (dir + 2) % 4; }
         const a = S.players[p].x, b = S.players[p].y, op = S.opened.length;
         const moved = Rules.move(S, p, dir, grab);
         if (!moved && S.opened.length === op) continue;
@@ -655,35 +671,96 @@ const Solver = (() => {
         const step = { p, dir, grab, from: [a, b] };
         // beams that never blink hit at once; a player walking out of or into one is sent back
         const near = danger[b * L.w + a] || S.players.some((P) => danger[at(P)]);
-        let hit = false;
+        let hit = false; const was = b * L.w + a, F = S.players[1 - p];
+        const need = near && dead ? beams([was, ...S.players.map(at)]) : 0, clear = still && grip && !blinky[was] && !blinky[at(S.players[p])] && !danger[at(F)]; far = false;
         if (near && lasers !== 'harmless') { const now = hits(true); S.players.map((P, q) => now.has(at(P)) || (q === p && now.has(b * L.w + a))).forEach((h, q) => { if (h) { strike(q); hit = true; } }); }
         const any = near && !hit && !avoid && S.players.some((P) => danger[at(P)]) ? hits(false) : none, caught = [0, 1].filter((q) => any.has(at(S.players[q])));
         burnt = false; quick(); feel();
-        if (moving()) { if (!avoid) add(hit ? { ...step, zap: true } : step, false); settle(); }        // the friend may press before it has all stopped
+        if (moving()) { if (!avoid) add(hit ? { ...step, zap: true } : step, MAYBE | GOES); settle(); }        // the friend may press before it has all stopped
         if (burnt) continue;
         if (avoid && danger[at(S.players[1 - p])] && hits(false).has(at(S.players[1 - p]))) continue;
-        if (hit) { if (!avoid) add({ ...step, zap: true }, still); continue; }
-        add(step, still);
+        // it takes just the one square, or else no beam that blinks may come near it
+        const kind = hit || far ? (clear && calm() ? 0 : MAYBE) | GOES : (still && grip ? need : MAYBE) | (p ? SECOND : 0);
+        if (hit) {
+          if (avoid) continue;
+          add({ ...step, zap: true }, kind);
+          // They are half-way in before the beam gets them. The friend can set off meanwhile, just by holding a key: through a door that
+          // was only open for that moment, say
+          const f = 1 - p; if (!who.includes(f)) continue;
+          for (let d = 0; d < 4; d++) for (const g of [false, true]) {
+            const again = () => { dec(here); if (grab) S.players[p].dir = (dir + 2) % 4; Rules.move(S, p, dir, grab); }; again();
+            if (S.players[f].m > 0) continue; if (g) { S.players[f].dir = (d + 2) % 4; if (!nb || !Rules.blockAt(S, S.players[f].x - Rules.DX[d], S.players[f].y - Rules.DY[d])) continue; }
+            const from = at(S.players[f]); if (hits(true).has(from) || !Rules.move(S, f, d, g)) continue;
+            const now = hits(true), got = S.players.map((P, q) => now.has(at(P)) || now.has(q === p ? was : from)); got.forEach((h, q) => { if (h) strike(q); });
+            quick(); if (moving()) { add({ ...step, zap: true }, MAYBE | GOES); settle(); } add({ ...step, zap: true }, MAYBE | GOES);
+          }
+          continue;
+        }
+        add(step, kind);
         // a blinking beam (or, when harmless, any beam) may also catch either player on the way there
         for (const q of caught) {
           dec(here); if (grab) S.players[p].dir = (dir + 2) % 4;
           Rules.move(S, p, dir, grab); strike(q); quick();
-          if (moving()) { add({ ...step, zap: true }, false); settle(); } add({ ...step, zap: true }, false);
+          const struck = MAYBE | (q === p ? HIT : p ? SECOND : 0);        // when it's the friend who is hit, the step itself still takes its beat
+          if (moving()) { add({ ...step, zap: true }, struck); settle(); } add({ ...step, zap: true }, struck);
         }
       }
     }
     const path = (i) => { const out = []; for (; from[i] >= 0; i = from[i]) if (how[i]) out.push(stepOf(i)); return out.reverse(); };
-    // every position from which the way out can still be reached, walking the sure edges backwards
-    const stuck = () => {
-      const m = size, head = new Int32Array(m).fill(-1), next = new Int32Array(edges.n / 2), src = new Int32Array(edges.n / 2);
-      for (let e = 0; e < next.length; e++) { src[e] = edges.a[2 * e]; next[e] = head[edges.a[2 * e + 1]]; head[edges.a[2 * e + 1]] = e; }
-      const good = new Uint8Array(m), q = [...wins]; for (const w of wins) good[w] = 1;
-      for (let i = 0; i < q.length; i++) for (let e = head[q[i]]; e >= 0; e = next[e]) if (!good[src[e]]) { good[src[e]] = 1; q.push(src[e]); }
-      const bad = []; for (let i = 0; i < m; i++) if (!good[i]) bad.push(i);
-      return bad;
-    };
+    // Can they always still get out? Goes by the lasers' real timing: one square is one beat, and the beams come round every `cycle` beats.
+    // Where no beam reaches anybody they can wait for any beat they like; anywhere else, each beat is looked at by itself.
+    //   dead:  positions they really can get into, with no way out left whatever they do and however quick they are
+    //   doubt: positions at rest from which no way out is certain. When there are none, nobody can ever get stuck
+    // null: stopped by pause()
+    const gcd = (a, b) => (b ? gcd(b, a % b) : a);
+    async function ends() {
+      const m = size, E = edges.n / 2, cycle = blinks.reduce((c, z) => c / gcd(c, z.on + z.off) * (z.on + z.off), 1), lit = Uint8Array.from({ length: cycle }, (_, t) => blinks.reduce((k, z, b) => k | (Rules.lit(z, t * Rules.MOVE) ? 2 << b : 0), 1));
+      // when nothing can ever get in the way of a beam, even two very quick players need it to be off; otherwise that is left open
+      const fixed = !nb && L.tile.every((t, i) => !danger[i] || !(Rules.isDoor(t) || t === 'v' || t === '^')), open = new Uint8Array(m), won = new Set(wins); let ticks = 0;
+      // back: from the wins, everything that leads to them; otherwise from the start, everything it leads to. certain: only steps that are sure
+      // to work, one after the other; otherwise each player may take one step a beat, which nobody can beat however they time it
+      const spread = async (back, certain) => {
+        const cov = certain || fixed ? cover : open, us = certain ? 1 : 4, beats = cycle * us, slot = new Int32Array(m).fill(-1); let slots = 0; for (let i = 0; i < m; i++) if (cov[i]) slot[i] = slots++;
+        // b: the beat, and (times cycle) who has taken their step in it. Where a step of each sort ends when it's begun at b, and the other way round
+        const sort = (kind) => (kind & HIT || (!certain && kind & GOES) ? 0 : kind & SECOND ? 2 : 1), blocked = (off, b) => (off & lit[b % cycle]) > 0;
+        const ends = [0, 1, 2].map((p) => Array.from({ length: beats }, (_, b) => { const t = b % cycle, u = (b - t) / cycle; return !p ? b : certain ? (t + 1) % cycle : u & p ? (t + 1) % cycle + p * cycle : t + (u | p) * cycle; }));
+        const goes = ends.map((to) => to.map((e, b) => (back ? to.flatMap((x, a) => (x === b ? [a] : [])) : [e])));
+        const next = new Int32Array(E), head = new Int32Array(m).fill(-1); for (let e = 0; e < E; e++) { const at = edges.a[2 * e + (back ? 1 : 0)]; next[e] = head[at]; head[at] = e; }
+        // First to be looked at: where nobody has to wait for a beat, which is most of them and the quickest. The others take turns, each with all
+        // the beats that are new for it. Certain ways out are all found once nobody at rest is left without one, long before every beat has been tried
+        const seen = new Uint8Array(m), when = new Uint8Array(slots * beats), queued = new Uint8Array(m), hot = new Int32Array(slots + 1); let calm = new Int32Array(1 << 12), nc = 0, h0 = 0, h1 = 0, left = Infinity;
+        if (back && certain) { left = 0; for (let i = 0; i < m; i++) if (!cover[i] && keys[i] >= 0) left++; }
+        const mark = (i, b) => {
+          if (slot[i] < 0) { if (seen[i]) return; seen[i] = 1; if (keys[i] >= 0) left--; if (nc === calm.length) calm = more(calm); calm[nc++] = i; return; }
+          const w = slot[i] * beats + b; if (when[w]) return; when[w] = 1; seen[i] = 1; if (!queued[i]) { queued[i] = 1; hot[h1++] = i; if (h1 > slots) h1 = 0; }
+        };
+        const all = Array.from({ length: beats }, (_, b) => b);
+        if (back) { for (const w of wins) for (const b of all) if (!blocked(cov[w], b)) mark(w, b); } else mark(0, 0);
+        for (let k = 1; (nc || h0 !== h1) && left > 0; k++) {
+          if (k % 5000 === 0 && pause && await pause(ticks += 5000) === false) return null;
+          let i, now = all; const any = nc > 0;
+          if (any) i = calm[--nc]; else { i = hot[h0++]; if (h0 > slots) h0 = 0; queued[i] = 0; const w = slot[i] * beats; now = all.filter((b) => when[w + b] === 1); for (const b of now) when[w + b] = 2; }
+          if (!back && won.has(i)) continue;
+          if (!any) for (const b of now) {                    // wait there for a beat
+            const t = back ? (b % cycle + cycle - 1) % cycle : b % cycle; if (blocked(cov[i], t)) continue; if (!back) mark(i, (t + 1) % cycle); else if (b < cycle) for (let u = 0; u < us; u++) mark(i, t + u * cycle);
+          }
+          for (let e = head[i]; e >= 0; e = next[e]) {
+            const kind = edges.kind[e], j = edges.a[2 * e + (back ? 0 : 1)]; if ((certain && kind & MAYBE) || (seen[j] && slot[j] < 0)) continue;
+            const off = kind & HIT ? 0 : cov[back ? j : i] | (certain ? kind & 15 : 0), to = goes[sort(kind)];
+            if (!off && slot[j] < 0) { mark(j, 0); continue; }
+            for (const b of now) for (const c of to[b]) if (!blocked(off, back ? c : b)) mark(j, c);
+          }
+        }
+        return seen;
+      };
+      const good = await spread(true, true); if (!good) return null;
+      const doubt = []; for (let i = 0; i < m; i++) if (!good[i] && !cover[i] && keys[i] >= 0) doubt.push(i);
+      if (!doubt.length) return { dead: [], doubt };
+      const hope = await spread(true, false), been = hope && await spread(false, true); if (!been) return null;
+      return { dead: doubt.filter((i) => been[i] && !hope[i]), doubt };
+    }
     const show = (i) => { dec(keyOf(i)); return JSON.stringify({ p: S.players.map((P) => [P.x, P.y]), b: S.blocks.map((b) => [b.x, b.y]), taken: S.taken, opened: S.opened, ...(flips && { up: S.up }), ...(moving() && { moving: keyOf(i) }) }); };
-    return { size, cut, rest, exit, won, plan: won >= 0 ? path(won) : null, stuck, show, path, has: (T) => find(enc(T)) >= 0 };
+    return { size, cut, rest, exit, won, plan: won >= 0 ? path(won) : null, ends, show, path, has: (T) => find(enc(T)) >= 0 };
   }
 
   // ---- a way out, as one input per beat (one square's worth of ticks), with waits put in so that no blinking laser hits anybody, and so
@@ -859,7 +936,8 @@ const Design = (() => {
   //          'no'   every position there is was looked at, and none is a win
   //          'unsure'  anything else: too many positions, or a way that needs quick timing or a laser hit
   //   solo:  for each player: true, they can reach the way out while the other never moves (played through too); false, they can't; null, not known
-  //   stuck: true, they may get into a position with no way out left; false, never; null, not known
+  //   stuck: true, they can get into a position with no way out left; false, never; null, not known, as when the only way out of
+  //          somewhere needs a press between two beats, or a laser hit. It goes by when each blinking laser is really on
   async function check(Rules, Solver, n, { limit, pause, say = () => {} }) {
     const out = { can: 'unsure', solo: [null, null], stuck: null, size: 0 }, sure = !Solver.carried(Rules, n).length;
     const go = async (who, avoid, goal, dead = !avoid) => { try { const r = await Solver.explore(Rules, n, who, 'real', avoid, { limit, pause, dead, ...(goal && { goal }) }); out.size += r.size; return r; } catch { return null; } };      // it throws if there are too many positions to number
@@ -874,7 +952,8 @@ const Design = (() => {
     else { const full = await go([0, 1], false, null, false); if (full && !full.cut && full.won < 0 && sure) out.can = 'no'; }
     say(out); if (out.can !== 'yes') return out;
     for (const p of [0, 1]) { const goal = there(p); if (proved(await go([p], true, goal), goal)) out.solo[p] = true; else { const r = await go([p], false, null, false); if (r && !r.cut && sure && !r.exit[p]) out.solo[p] = false; } say(out); }
-    const full = await go([0, 1], false); if (full && !full.cut) { const bad = full.stuck().length; if (bad) out.stuck = true; else if (sure) out.stuck = false; }
+    const full = await go([0, 1], false); const ends = sure && full && !full.cut ? await full.ends().catch(() => null) : null;      // (out of memory: couldn't tell)
+    if (ends?.dead.length) out.stuck = true; else if (ends && !ends.doubt.length) out.stuck = false;
     say(out); return out;
   }
   return { PIECES, SIZES, PICS, HUES, NAMES, LONGEST, FLOOR, WALL, EXIT, find, where, count, blank, sound, put, track, problems, loose, compile, encode, decode, tidy, check };

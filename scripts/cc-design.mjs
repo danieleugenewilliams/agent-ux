@@ -7,6 +7,8 @@
 //   verdicts - no browser. "Can it be finished?", "does it need both?" and "can you get stuck?" on cubes where the answer is known, "couldn't
 //              tell" when there is too much to try, and made-up cubes (the same ones every time) played at random by two players through the
 //              game's own step: never won after a no, never out alone after "needs help", never at rest where the search says nobody can be.
+//              Then small cubes with blinking lasers, where everything two players can do, pressing on the beat, is played out through that same step, with
+//              none of the page's search in it, and every definite answer has to agree.
 //   edit     - a cube with every piece, by mouse and again by touch; dragging, changing your mind, undo and redo, the players and the way out.
 //   saves    - reload, change, delete; progress on the built-in cubes is byte for byte the same throughout; a damaged, newer, full or blocked storage.
 //   check    - the answers on the screen, the page alive meanwhile, stopping, giving up, and a browser without Workers.
@@ -17,7 +19,7 @@
 //   paper    - the sheet: one US Letter page, no colour, a picture of every piece, letters and numbers.
 //
 // Usage:
-//   node scripts/cc-design.mjs                    # everything (about 7 minutes; longer on a busy laptop)
+//   node scripts/cc-design.mjs                    # everything (about 12 minutes; longer on a busy laptop)
 //   node scripts/cc-design.mjs --run edit         # one run (repeatable)
 //   node scripts/cc-design.mjs path/cube-cooperation.html --shots dir
 // Chrome: CHROME=/path, else Playwright's chrome-headless-shell, else Google Chrome / Chromium. Node 22+.
@@ -62,9 +64,18 @@ const KNOWN = {                                              // what is true of 
   'a lock and its key': [['##EE###', '#.....#', '###K###', '#.....#', '#..k..#', '#.....#', '#.1.2.#'], { can: 'yes', solo: [true, true] }],
   'a lock without a key': [['##EE###', '#.....#', '###K###', '#.....#', '#.....#', '#.....#', '#.1.2.#'], { can: 'no' }],
   'a laser that is always on': [['##EE###', '#.....#', '>.....<', '#.....#', '#.....#', '#.....#', '#.1.2.#'], { can: 'no' }],
-  'a laser that blinks': [['##EE###', '#.....#', '}......', '#.....#', '#.....#', '#.....#', '#.1.2.#'], { can: 'yes' }],
+  'a laser that blinks': [['##EE###', '#.....#', '}......', '#.....#', '#.....#', '#.....#', '#.1.2.#'], { can: 'yes', solo: [true, true], stuck: false }],
   'teleporters over a wall': [['..EE...', '...t...', '#######', '.......', '...t...', '.......', '..1.2..'], { can: 'yes', solo: [true, true], stuck: false }],
   'a pillar and no switch': [['##EE###', '#.....#', '###v###', '#.....#', '#.....#', '#.....#', '#.1.2.#'], { can: 'no' }],
+  // thrown over a wall, and the way back crosses or follows blinking lasers (#434): each beam is off for 7 squares' time
+  'thrown over a wall, and two lasers that take turns keep the way back lit': ['100E4T083RC7171R13RR7KG0K1V1', { can: 'yes', solo: [true, true], stuck: true }],
+  'thrown into a pit, and 10 squares back along one blinking laser': ['1G03H6000713GR00Y22NAN9AM2ANAJ00YDANANANANANANAS3H3', { can: 'yes', solo: [true, true], stuck: true }],
+  // (nobody can really get back over these 8, but the answer only says so when there is a whole beat to spare)
+  '8 squares back along a blinking laser: too close to call': [['EE12.j#.#', '.######.#', '.######.#', '........{', '#########', '#########', '#########', '#########', '#########'], { can: 'yes', solo: [true, true], stuck: null }],
+  '7 squares back: only for somebody quicker than the beat, so couldn\'t tell': [['EE12j#.##', '.#####.##', '.#####.##', '.......{#', '#########', '#########', '#########', '#########', '#########'], { can: 'yes', solo: [true, true], stuck: null }],
+  '6 squares back: there is always time': [['EE12j#.##', '#.####.##', '#.####.##', '#......{#', '#########', '#########', '#########', '#########', '#########'], { can: 'yes', solo: [true, true], stuck: false }],
+  // player 1 is hit on the button every time, but the friend, holding their key, is through the door before that
+  'a door open for only a moment': [['##EE###', '#b....#', '#B###A#', '#1###2#', '#a....<', '#######', '#######'], { can: 'unsure' }],
   'a pillar and a switch': [['##EE###', '#.....#', '###v###', '#.....#', '#..g..#', '#.....#', '#.1.2.#'], { can: 'yes', solo: [true, true] }],
 };
 const EVERY = ['####EE#####', 'kmKMo.ottss', 'abcdABCDv^g', 'w_W.x_Xy__Y', 'z_Z.~~~.j..', '>.........<', '}.........{', '].........[', '...........', '.o.........', '....1.2....'];      // every piece there is
@@ -116,11 +127,68 @@ async function runCodes(ok) {
 }
 const pool = []; const madeUpOnce = (r, i) => (pool[i % 60] ??= madeUp(r));
 
+// ---- everything two players can do in a cube, by playing it: only Rules.start and Rules.step. Both choose again every `every` ticks.
+// bad: whatever they can get into from which it is never won
+function played(Rules, n, { who = [0, 1], limit = 60000, every = Rules.MOVE } = {}) {
+  const L = Rules.level(n), round = Rules.MOVE * L.lasers.reduce((c, z) => (z.on ? Math.max(c, z.on + z.off) : c), 1), nb = L.blocks.length;      // (designed lasers all come round together)
+  const copy = (S) => ({ ...S, lifts: S.lifts.map((o) => ({ ...o })), taken: [...S.taken], opened: [...S.opened], blocks: S.blocks.map((o) => ({ ...o })), players: S.players.map((o) => ({ ...o })), events: [] });
+  const name = (S) => JSON.stringify([S.tick % round, S.up, S.turn, S.lifts, [...S.taken].sort(), [...S.opened].sort(), [...S.blocks, ...S.players].map((o) => (o.m || o.how ? [o.x, o.y, o.px, o.py, o.m, o.how] : [o.x, o.y])), S.players.map((P) => [nb ? P.dir : 0, P.zap, P.safe])]);
+  const keys = (S, p) => {
+    const P = S.players[p], out = [{}]; if (!who.includes(p) || P.zap >= every || P.m >= every) return out; const g = nb && Rules.blockBeside(S, p) >= 0;
+    for (let dir = 0; dir < 4; dir++) { const x = P.x + Rules.DX[dir], y = P.y + Rules.DY[dir]; if (!nb && (L.tile[y * L.w + x] ?? '#') === '#') continue; out.push({ dir }); if (g) out.push({ dir, grab: true }); } return out;
+  };
+  const all = [Rules.start(n)], ids = new Map([[name(all[0]), 0]]), back = [[]], wins = [], out = [false, false];
+  for (let i = 0; i < all.length; i++) {
+    const S = all[i]; S.players.forEach((P, p) => { if (L.tile[P.y * L.w + P.x] === 'E') out[p] = true; });
+    if (S.won) { wins.push(i); continue; } if (all.length > limit) return null;
+    for (const a of keys(S, 0)) for (const b of keys(S, 1)) {
+      const T = copy(S); for (let t = 0; t < every; t++) Rules.step(T, t ? [{ grab: a.grab }, { grab: b.grab }] : [a, b]);
+      const k = T.won ? 'won' : name(T); let j = ids.get(k); if (j === undefined) { j = all.length; ids.set(k, j); all.push(T); back.push([]); } back[j].push(i);
+    }
+  }
+  const good = new Set(wins); for (const i of good) for (const j of back[i]) good.add(j);
+  return { won: wins.length > 0, out, bad: all.flatMap((S, i) => (good.has(i) ? [] : [S])) };
+}
+// small cubes with blinking lasers, for that. pit: a spring throws you in, and the way back follows a lane with lasers in it. Else: passages anyhow
+function blinking(r, pit) {
+  const ri = (n) => Math.floor(r() * n), N = pit ? 9 : 7, wall = 1, f = (ch) => MARK.indexOf(ch);
+  for (;;) {
+    const g = Array(N * N).fill(wall), free = () => g.flatMap((c, i) => (c ? [] : [i])), put = (ch) => { const at = free(); if (at.length) g[at[ri(at.length)]] = f(ch); };
+    if (pit) {
+      const far = ri(2), c = ri(4), row = 3, x = 6 + far;
+      [...('EE12.'.slice(0, 4 + far) + 'j#.')].forEach((ch, i) => { g[i] = f(ch); }); for (let y = 1; y < row; y++) g[y * N + x] = g[y * N + c] = 0; for (let i = c; i <= x; i++) g[row * N + i] = 0;
+      const right = r() < 0.7, left = c > 0 && (!right || r() < 0.45); if (right || !left) g[row * N + x + 1] = f('{['[ri(2)]); if (left) g[row * N + c - 1] = f('}]'[ri(2)]);
+      if (r() < 0.3) g[N + (r() < 0.5 ? c : x) + 1] = f('{');
+    } else {
+      let x = ri(N), y = ri(N), n = 0; const most = 6 + ri(9);
+      for (let i = 0; i < 200 && n < most; i++) for (let d = ri(4), k = 1 + ri(6); k > 0; k--) { const X = x + [0, 1, 0, -1][d], Y = y + [-1, 0, 1, 0][d]; if (X < 0 || Y < 0 || X >= N || Y >= N) break; x = X; y = Y; if (g[y * N + x]) { g[y * N + x] = 0; n++; } }
+      const e = free().filter((i) => i % N < N - 1 && !g[i + 1]); if (!e.length) continue; const E = e[ri(e.length)]; g[E] = g[E + 1] = f('E'); put('1'); put('2');
+      for (let i = 1 + ri(3); i > 0; i--) { const at = g.flatMap((c, k) => (c === wall && ((k % N < N - 1 && g[k + 1] !== wall) || (k % N && g[k - 1] !== wall)) ? [k] : [])); if (!at.length) break; const k = at[ri(at.length)], right = k % N < N - 1 && g[k + 1] !== wall && (k % N === 0 || g[k - 1] === wall || r() < 0.5); g[k] = f((right ? '>}]' : '<{[')[r() < 0.12 ? 0 : 1 + ri(2)]); }
+      for (const ch of ['j', 'jaA', 'jo', 'aaA', 'tt', 'gv'][ri(6)] + (r() < 0.15 ? '~' : '') + (r() < 0.15 ? 'kK' : '')) put(ch);
+    }
+    const d = { size: N, pic: 0, hue: 0, cells: g }; if (Design.sound(d) && !Design.problems(d).length && Design.compile(d).lasers.some((q) => q.on)) return d;
+  }
+}
+async function runBlinking(ok, Rules, rest) {
+  const r = seeded(434), wrong = [], tally = {}, had = new Set(); let compared = 0, tried = 0, never = 0;
+  for (; compared < 100 && tried < 400; tried++) {
+    const d = blinking(r, compared % 2 === 0), code = Design.encode(d), no = (why, v) => wrong.push([why, code, v]); if (had.has(code)) continue; had.add(code); Rules.setDesign(Design.compile(d)); const n = Rules.DESIGN;
+    const all = played(Rules, n); await rest(); if (!all || (!all.won && ++never > 25)) continue; compared++; if (compared % 20 === 0) say(`${compared} cubes with blinking lasers played out`);
+    const v = await Design.check(Rules, Solver, n, { limit: 3e5, pause: rest }), can = v.can; tally[can] = (tally[can] || 0) + 1;
+    if (can !== 'unsure' && (can === 'yes') !== all.won) no(all.won ? 'it can be won' : 'it is never won', v);
+    for (const p of [0, 1]) if (v.solo[p] !== null) { const one = played(Rules, n, { who: [p] }); if (one && one.out[p] !== v.solo[p]) no(`player ${p + 1} alone`, v); }
+    if (can === 'yes') { const k = 'stuck: ' + v.stuck; tally[k] = (tally[k] || 0) + 1; }
+    if (v.stuck === false && all.bad.length) no('stuck for good at ' + all.bad[0].players.map((P) => [P.x, P.y]).join(' and '), v);
+    if (v.stuck === true) { const quick = (tally.quick || 0) < 12 && played(Rules, n, { limit: 250000, every: Rules.MOVE / 2 }); if (!all.bad.length || (quick && !quick.bad.length)) no('nobody is ever stuck', v); if (quick) tally.quick = (tally.quick || 0) + 1; }      // and not by pressing half a square early or late either
+  }
+  ok(`${compared} different small cubes with blinking lasers (${JSON.stringify(tally)}): every definite answer is what comes of playing them out`, !wrong.length && compared >= 100 && tally['stuck: true'] >= 5 && tally['stuck: false'] >= 15 && tally.quick >= 5 && tally.no >= 5, [tally, tried, wrong.length, wrong.slice(0, 5)]);
+}
+
 // ---- verdicts
 async function runVerdicts(ok) {
   const Rules = loadRules(), clean = cleaner(Rules), rest = () => new Promise(setImmediate);
   for (const [name, [rows, want]] of Object.entries(KNOWN)) {
-    const def = Design.compile(cube(rows)); Rules.setDesign(def); const said = [], v = await Design.check(Rules, Solver, Rules.DESIGN, { limit: 2.5e6, pause: rest, say: (o) => said.push(o.can) });
+    const def = Design.compile(typeof rows === 'string' ? Design.decode(rows).d : cube(rows)); Rules.setDesign(def); const said = [], v = await Design.check(Rules, Solver, Rules.DESIGN, { limit: 2.5e6, pause: rest, say: (o) => said.push(o.can) });
     ok(`${name}: ${JSON.stringify(want)}`, def && Object.entries(want).every(([k, x]) => same2(v[k], x)) && said.length && !said.some((c) => c !== v.can), [v, said]);
   }
   Rules.setDesign(Design.compile(cube(BOTH)));
@@ -128,6 +196,7 @@ async function runVerdicts(ok) {
   { const v = await Design.check(Rules, Solver, 3, { limit: 2.5e6, pause: () => false }); ok('out of time on built-in level 4: nothing it hadn\'t finished is called a no', v.can !== 'no' && v.stuck === null && !v.solo.includes(false), v); }
   { const Q = loadRules(); Q.setDesign(Design.compile(cube(KNOWN['walled off'][0]))); const v = await Design.check(Q, Solver, Q.DESIGN, { limit: 300 }); ok('a walled-off cube it had no room to finish: couldn\'t tell, not no', v.can === 'unsure', v); }
   for (const n of [0, 1, 2]) { const v = await Design.check(Rules, Solver, n, { limit: 2.5e6, pause: rest }); ok(`built-in level ${n + 1}: can be finished, needs both, nobody gets stuck`, v.can === 'yes' && same2(v.solo, [false, false]) && v.stuck === false, v); }
+  await runBlinking(ok, Rules, rest);
   const r = seeded(77), ri = (n) => Math.floor(r() * n), bad = [], tally = {}; let rests = 0;
   for (let g = 0; g < 90 && bad.length < 4; g++) {
     const d = madeUp(r), code = Design.encode(d), fail = (why, x) => bad.push([why, code, x]); Rules.setDesign(Design.compile(d)); const n = Rules.DESIGN, sure = !carried(Rules, n).length;

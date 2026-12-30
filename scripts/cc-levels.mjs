@@ -5,7 +5,7 @@
 //              levels 1 to 5 are as they were, and each map is put together properly (see lint below). Any number of levels. For each level it
 //              walks through every position the players can bring about, using the game's own rules (the page's cube-rules script):
 //                together: the way out can be reached, and it can still be reached from every position the two of them can get into
-//                          (so no level gets stuck for good). A blinking laser may hit or be waited out; one that stays on always hits.
+//                          (so no level gets stuck for good), going by when each blinking laser is really on; one that stays on always hits.
 //                alone:    with one player never touching the controls, the other can't even REACH the way out (winning also needs both
 //                          on it). Lasers are harmless here, which only gives that player more freedom than the game does. What this
 //                          shows: a friend has to move. It does not stop one person from working both sets of controls.
@@ -113,8 +113,8 @@ async function runLevels() {
     ok(`${name}: together they get out, in ${plan?.length} moves at best, changing over ${plan?.filter((s, i, a) => i && a[i - 1].p !== s.p).length} times`, plan, 'no way out');
     if (FIRST_FIVE[n]) ok(`${name}: as many moves as it always took`, plan?.length === FIRST_FIVE[n], plan?.length);
     if (n) ok(`${name}: longer than the one before (${before} moves)`, plan?.length > before, plan?.length); before = plan?.length ?? before;
-    const full = await explore(Rules, n, [0, 1], 'real'), bad = full.stuck();
-    ok(`${name}: the way out can still be reached from all ${full.size} positions they can get into`, full.won >= 0 && bad.length === 0, { stuck: bad.length, such_as: bad.slice(0, 3).map(full.show) });
+    const full = await explore(Rules, n, [0, 1], 'real'), { dead, doubt } = await full.ends(), bad = [...dead, ...doubt];
+    ok(`${name}: the way out can still be reached from all ${full.size} positions they can get into`, full.won >= 0 && bad.length === 0, { stuck: dead.length, maybe: doubt.length, such_as: bad.slice(0, 3).map(full.show) });
     const rp = randomPlay(Rules, n, full); ok(`${name}: ${rp.total} ticks of random play keep everybody apart, and come to rest (${rp.rests} times) only where the search has been`, !rp.wrong.length && rp.rests > 1000, rp);
     for (const [what, used, cut] of FEATURES) if (used(D)) { const r = await explore(loadRules((Ls) => cut(Ls[n])), n, [0, 1], 'real', true); ok(`${name}: can't be won ${what}`, !r.plan, r.plan?.map((s) => s.p + 1 + ARROWS[s.dir]).join(' ')); }
   }
