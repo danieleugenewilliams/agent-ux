@@ -22,7 +22,7 @@ export function loadRules(edit) { const R = vm.runInNewContext(source + ';Rules'
 //  - The friend may also press while something is still moving. So from every position on the move, whatever is moving may finish its square
 //    in any order, and any player who is free may press in between. That covers every timing there can be (and some there can't), and
 //    whatever comes to rest from it has to have a way out too.
-// A plain step, a teleport and the room turning over have nothing half-way that a friend could change, so those are finished at once.
+// A plain step, a teleport, a spring's throw and the room turning over have nothing half-way that a friend could change, so those are finished at once.
 export async function explore(Rules, n, who, lasers, avoid = false) {
   const L = Rules.level(n), N = L.w * L.h, ids = L.keys.map((k) => k.id), nb = L.blocks.length, danger = Uint8Array.from({ length: N }, (_, i) => +L.danger.has(i));
   const nl = L.lifts.length, flips = L.tile.includes('g'), waits = Object.keys(L.twin).length > 0, SLIDE = 1, WAIT = 2;
@@ -55,10 +55,10 @@ export async function explore(Rules, n, who, lasers, avoid = false) {
       if (nl) on[2].split(',').forEach((q, i) => { const l = S.lifts[i]; l.i = parseInt(q); l.m = /[+-]$/.test(q) ? 1 : 0; l.from = l.i - (q.endsWith('+') ? 1 : q.endsWith('-') ? -1 : 0); });
     } else if (nl) S.lifts.forEach((l, i) => { l.m = 0; l.i = l.from = Rules.pressed(S, L.lifts[i].id) ? L.lifts[i].n : 0; });      // at rest, a platform is where its button says
   };
-  // ---- the game's own steps, a square at a time. A laser's square is never ice, a hole, a teleporter or a switch, and nor is the square next to one
-  // (levels are checked for it), so nothing is ever hit while it moves by itself.
+  // ---- the game's own steps, a square at a time. A laser's square is never one where something moves by itself or comes to rest after it
+  // (cc-levels.mjs checks the levels for it), so nothing is ever hit while it moves by itself.
   const stop = (o) => { o.m = 0; const p = S.players.indexOf(o); if (p >= 0) Rules.arrive(S, p); Rules.land(S, o); S.turn = 0; o.px = o.m ? o.px : o.x; o.py = o.m ? o.py : o.y; };
-  const plain = !nl && !waits && !flips && !L.tile.includes('~');              // levels 1 to 5: nothing ever moves by itself
+  const plain = !nl && !waits && !flips && !L.tile.includes('~') && !L.tile.includes('j');              // levels 1 to 5: nothing ever moves by itself
   const quick = () => {
     if (plain) { S.players.forEach((P, p) => { if (P.m > 0) { P.m = 0; P.px = P.x; P.py = P.y; Rules.arrive(S, p); } }); for (const b of S.blocks) { b.m = 0; b.px = b.x; b.py = b.y; } return; }
     for (let go = true; go;) { go = false; for (const o of [...S.blocks, ...S.players]) if (o.m > 0 && o.how !== SLIDE && !(nl && S.lifts.some((l, k) => l.m > 0 && Rules.liftCell(S, k) === at(o)))) { stop(o); go = true; } if (nl || waits) Rules.carry(S); if (waits && bodies.some((o) => o.m > 0 && o.how === 3)) go = true; }
