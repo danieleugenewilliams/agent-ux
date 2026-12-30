@@ -364,6 +364,71 @@ const Rules = (() => {
             '...#~~##...',
             '.1.2~###...'],
       lifts: [{ id: 'a', x: 8, y: 6, dir: 0, n: 2 }], lasers: [] },
+    { name: 'Bubble Trouble', hint: 'Pop the beetle in a bubble, then walk past!',
+      map: ['EE..##..C.#',
+            '###k##am#.#',
+            '#....A.....',
+            '#K#M####...',
+            '..#.#.####b',
+            '.###...##h.',
+            '....##.#...',
+            'c....###B##',
+            '...#####.c#',
+            '##3.......b',
+            '12.#####.#.'],
+      lasers: [], foes: [{ x: 3, y: 9, go: '>>>>' }] },
+    { name: 'Big Chill', hint: 'Catch a freeze ball, then turn the beetle to ice!',
+      map: ['.....Chc.EE',
+            '.##..#.m#.#',
+            'M#..#.#.##c',
+            'c.##j####..',
+            '.#cB.#cAh.#',
+            '...##..#b##',
+            '##K#..#....',
+            '##.....####',
+            '##.#####...',
+            '.........#4',
+            'ak.######21'],
+      lasers: [], foes: [{ x: 7, y: 9, go: '<<<<' }] },
+    { name: 'Paws Off', hint: 'It wakes when you step on its floor!',
+      map: ['.....AEE...',
+            '.#.#.###..c',
+            '.#hc.###3#.',
+            'k#.a#m#::#.',
+            '.s#.#b#::#.',
+            '#.c#..#::#.',
+            '#..#.##4.#M',
+            '#C#.....#..',
+            '#..###B##c.',
+            '12..__h#...',
+            's###__.###d'],
+      lifts: [{ id: 'd', x: 4, y: 9, dir: 1, n: 1 }], lasers: [], foes: [{ x: 8, y: 3, chase: true }] },
+    { name: 'Shields Up', hint: 'A shield bumps an enemy away. Just once!',
+      map: ['EE...#hv...',
+            '#...##..##.',
+            '.#..#..#.b.',
+            '#::##..##.#',
+            '#::#..#..^.',
+            '#::#m..#.bh',
+            '..#....##..',
+            '..#..#..#B#',
+            'M#g######.b',
+            '.#.......#.',
+            '125#####..5'],
+      lasers: [], foes: [{ x: 3, y: 9, go: '>>>>' }, { x: 1, y: 4, chase: true }] },
+    { name: 'Cube Masters', hint: 'Everything at once. You two can do it!',
+      map: ['EE...vb###.',
+            '.##.#...M..',
+            '#.5..#..#..',
+            '#::#.#h#m.#',
+            '#::##..#s..',
+            '#::###B#.##',
+            '#.#s#..h##b',
+            '#4...#...^3',
+            '#.#######..',
+            'g#3......#.',
+            '12.#####...'],
+      lasers: [], foes: [{ x: 3, y: 9, go: '>>>>' }, { x: 1, y: 4, chase: true }] },
   ];
 
   // ---- the parts of a level that never change
@@ -1377,8 +1442,8 @@ function build(S) {
   });
   // a caught player sits in a soft see-through dome; its three lights come on while the friend is freeing them
   const domes = S.foes ? S.players.map(() => {
-    const G = new THREE.Group(), dome = mesh(new THREE.SphereGeometry(0.56, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2), soap('#fff1b8', 0.38), 0, 0.02, 0, false); G.add(dome);
-    const arcs = Array.from({ length: Rules.HELP }, (_, k) => { const a = Math.PI * 2 / Rules.HELP, m = new THREE.Mesh(new THREE.RingGeometry(0.54, 0.68, 14, 1, Math.PI / 2 - (k + 1) * a + 0.1, a - 0.2), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true })); m.rotation.x = -Math.PI / 2; m.position.y = 0.03; G.add(m); return m; });
+    const G = new THREE.Group(), dome = mesh(new THREE.SphereGeometry(0.56, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2), soap('#ffc42e', 0.55), 0, 0.02, 0, false); G.add(dome);
+    const arcs = Array.from({ length: Rules.HELP }, (_, k) => { const a = Math.PI * 2 / Rules.HELP, m = new THREE.Mesh(new THREE.RingGeometry(0.54, 0.68, 14, 1, Math.PI / 2 - (k + 1) * a + 0.1, a - 0.2), new THREE.MeshBasicMaterial({ color: '#14213a', transparent: true })); m.rotation.x = -Math.PI / 2; m.position.y = 0.03; G.add(m); return m; });
     G.visible = false; g.add(G); return { G, dome, arcs };
   }) : [];
   const buddies = S.players.map((_, p) => { const b = makeBuddy(p); g.add(b); return b; });
@@ -2287,6 +2352,11 @@ function frame(t) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, last ? t / 1000 - last : 0); last = t / 1000; now += dt;
   if (!manual && view.state === 'play') { acc += dt; while (acc >= TICK) { acc -= TICK; tick(); } }
+  // while one player is caught, the hint says how to free them (#432)
+  if (S?.foes && view.state === 'play' && !S.won && S.players[0].caught !== S.players[1].caught) {
+    const how = Rules.level(S.level).bells.length ? 'Stuck! Stand beside your friend, or on a bell.' : 'Stuck! Stand beside your friend.';
+    if ($('hint').textContent !== how) $('hint').textContent = how; $('hint').classList.add('on'); hintUntil = now + 1;
+  }
   if (hintUntil && now > hintUntil) { hintUntil = 0; $('hint').classList.remove('on'); }
   if (Two.follows()) Two.watch(dt);
   if (view.state === 'edit') return;                          // the editor covers it all

@@ -39,7 +39,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { useRulesOf, loadRules, explore, ARROWS, shortest, planFor, plans, atRest, carried, withLevels, oldPage, TEN, bodiesOf, clash, waiting, proofFor } from './cc-solver.mjs';
-import { prove } from './cc-foes.mjs';
+import { prove, gameWith, winFrom, playBeat } from './cc-foes.mjs';
 
 // touch-play goes through every level at the pace of real touches, so it gets longer; it prints as it goes, so a slow one can be seen moving
 const RUN_TIMEOUT_MS = { keys: 30, touch: 30, 'touch-play': 60, saves: 30 }, SAVE = 'cube-cooperation:v1';
@@ -139,12 +139,23 @@ async function foeLevel(n, name, D, ok, needed) {
   if (P.problems.length) return;
   const plan = await planFor(n); ok(`${name}: played with the enemies moving, that way out takes ${plan?.length} beats (${plan?.filter((s) => s?.use).length} shots)`, plan, 'no way out');
   const rp = randomPlay(Rules, n, P.X); ok(`${name}: ${rp.total} ticks of random play, with items (${Object.entries(rp.met).map((e) => e.join(' ')).join(', ')}), keep everybody apart, and come to rest (${rp.rests} times) only where the search has been`, !rp.wrong.length && rp.rests > 1000, rp);
+  // random: from 90 states that random play really gets into, somebody who wants to win still can. 30 of them start at the beginning, 60 somewhere along the way out
+  { const kinds = { holding: 0, 'enemy trapped': 0, caught: 0 }, bad = [], way = [Rules.start(n)]; for (const s of plan || []) way.push(playBeat(Rules, JSON.parse(JSON.stringify(way[way.length - 1])), s)); let k = 0;
+    for (; k < 90; k++) { const { S } = k < 30 ? wander(Rules, n, 40 + 46 * k, 1000 + k) : wander(Rules, n, 8 + k % 13 * 4, 1000 + k, way[Math.floor((k - 30) / 60 * (way.length - 1))]); if (S.won) continue; if (S.players.some((P) => P.item)) kinds.holding++; if (S.foes.some((F) => F.how)) kinds['enemy trapped']++; if (S.players.some((P) => P.caught)) kinds.caught++; const w = winFrom(Rules, n, P, S); if (w.stuck) bad.push([k, w.stuck]); }
+    ok(`${name}: from ${k} random moments of random play (${Object.entries(kinds).map((e) => e.join(' ')).join(', ')}) both players still get out, played on with the enemies moving`, !bad.length && Object.values(kinds).every((c) => c), { kinds, bad: bad.slice(0, 5) }); }
   await without(n, name, D, ok);
   const sure = async (cut) => { const R = loadRules((Ls) => cut(Ls[n])), Q = await prove(R, n); return !!Q.good?.[Q.X.find(R.start(n)) * 16 + Q.norm(Q.X.find(R.start(n)), 0, 0)]; };
   const NAMES = { 3: 'bubble blasters', 4: 'freeze balls', 5: 'shields' }, kinds = [...new Set(D.map.join('').match(/[345]/g))];
   ok(`${name}: with no items there is no sure way out unless somebody lets themselves be caught`, !await sure((Q) => { Q.map = Q.map.map((r) => r.replace(/[345]/g, '.')); }), null);
   for (const k of kinds) if (!await sure((Q) => { Q.map = Q.map.map((r) => r.replaceAll(k, '.')); })) { needed.add(k); ok(`${name}: ... and none without the ${NAMES[k]}`, true); }
   for (const [k, F] of Rules.level(n).foes.entries()) { const R = loadRules((Ls) => { Ls[n].foes = Ls[n].foes.filter((_, q) => q !== k); Ls[n].map = Ls[n].map.map((r, y) => r.split('').map((c, x) => (F.cells.includes(y * r.length + x) ? '#' : c)).join('')); }); const w = await explore(R, n, [0, 1], 'real', true); ok(`${name}: the way out leads over the ${F.chase ? "chaser's floor" : "patroller's path"}`, !w.plan, w.plan?.length); }
+}
+
+// so many beats of random presses, with items used now and then
+function wander(Rules, n, beats, seed, from = Rules.start(n)) {
+  const rnd = () => ((seed = Math.imul(seed ^ seed >>> 15, 2246822519) + 0x9e3779b9 | 0) >>> 0) / 2 ** 32, S = JSON.parse(JSON.stringify(from));
+  for (let b = 0; b < beats && !S.won; b++) playBeat(Rules, S, rnd() < 0.15 ? null : { p: rnd() < 0.5 ? 0 : 1, ...(rnd() < 0.1 ? { use: true } : { dir: Math.floor(rnd() * 4), grab: false }) });
+  return { S };
 }
 
 // ---- cases: small made-up maps, through the game's own step
@@ -371,8 +382,8 @@ const lift = (C) => async (s) => { if (s.use) return C.key('up', KEYS[s.p][5]); 
 const where = (S) => S.players.map((P) => [P.x, P.y]).join(' | ');
 
 // play a level's way out, one beat at a time. act(s) presses, then(s) lets go. Returns what went wrong, or null
-async function play(C, n, act, then, shotAt, look = things) {
-  const beats = await planFor(n); if (!beats) return 'no way out was found';
+async function play(C, n, act, then, shotAt, look = things, given = null) {
+  const beats = given ?? await planFor(n); if (!beats) return 'no way out was found';
   const mirror = loadRules(), M = mirror.start(n);
   for (let i = 0; i < beats.length; i++) {
     const s = beats[i];
@@ -382,7 +393,7 @@ async function play(C, n, act, then, shotAt, look = things) {
     if (look(S) !== look(M) || S.players.some((P) => P.zap)) return { beat: i, step: s, page: S, expected: M };
     if (shotAt && i === Math.floor(beats.length * shotAt.at)) await C.shot(shotAt.name);
   }
-  await C.step(2); const S = await C.state(); return S.won ? null : { won: false, S };
+  await C.step(2); const S = await C.state(); return S.won || given && !M.won ? null : { won: false, S };
 }
 
 // ---- keys
@@ -446,6 +457,19 @@ async function runKeys(C) {
   }
   served = null; await C.open();
 
+  // one screen: each player caught and freed, then both caught at once, and every time the cube is still finished
+  const foeLevels = loadRules().LEVELS.flatMap((D, n) => (D.foes ? [n] : []));
+  for (const [what, name, want] of [...[0, 1].map((p) => [`player ${p + 1} is caught and the friend frees them`, `caught-${p + 1}`, (S) => S.players[p].caught && !S.players[1 - p].caught]), ['both are caught, and both go back to safe squares', 'caught-both', (S) => S.players.every((P) => P.caught)]]) {
+    let game = null, n = -1; for (n of foeLevels) if ((game = gameWith(loadRules(), n, await proofFor(n), want, 2, 7))) break;
+    if (!ok(`there is a game on one screen where ${what}`, game, null)) continue;
+    await C.ev(`window.__cc.manual(true), window.__cc.start(${n}), true`); let wrong = await play(C, n, hit(C), lift(C), null, things, game.beats.slice(0, game.at + 1)); const S0 = await C.state(), stuck = S0.players.map((P) => P.caught); await C.shot(`desk-${name}`);
+    const says = await C.until(`/^Stuck!/.test(document.getElementById('hint').textContent) && document.getElementById('hint').classList.contains('on')`, 1500);
+    // the whole game again from the start, in one go
+    await C.ev(`window.__cc.start(${n}), true`); wrong ??= await play(C, n, hit(C), lift(C), null, things, game.beats);
+    ok(`level ${n + 1} with real keys: ${what}, and both get out`, !wrong && want(S0) && await C.until('window.__cc.screen === "done"'), wrong ?? { stuck });
+    if (name !== 'caught-both') ok(`  while they are stuck, the hint says how to free them`, says, await C.ev(`document.getElementById('hint').textContent`));
+  }
+
   // in real time: no winding the clock by hand
   for (const n of [0, 1]) {
     await C.ev(`window.__cc.manual(false), window.__cc.start(${n}), true`); let lost = null;
@@ -482,6 +506,17 @@ async function runTouch(C) {
       const bits = [F, g.pads[0].zone, g.pads[1].zone, g.pause, g.hint], clash = []; bits.forEach((a, i) => { if (!inside(a)) clash.push(['off screen', i, a]); bits.slice(i + 1).forEach((b, j) => { if (!apart(a, b)) clash.push([i, i + 1 + j, a, b]); }); });
       ok(`${at}: level ${n + 1}: the controls cover neither the room (a square is ${(F.w / loadRules().level(n).w).toFixed(0)} px) nor each other`, !clash.length && Math.min(g.pause.w, g.pause.h) >= 44 && F.w > 250, clash.length ? clash : { F, pause: g.pause });
     }
+    // four buttons and two sticks at once: a small room where each player has picked something up and stands beside a block
+    const text = fs.readFileSync(page, 'utf8'), cut = text.indexOf('  // ---- the parts of a level that never change');
+    served = text.slice(0, cut) + `  LEVELS.push(${JSON.stringify({ name: 'Four buttons', hint: '', lasers: [], map: ['3o.o4..', '1...2..', '.......', '......E'], foes: [{ x: 0, y: 2, go: '>>>>' }] })});\n` + text.slice(cut);
+    await C.open(); await C.ev(`window.__cc.manual(true), window.__cc.start(${loadRules().LEVELS.length}), true`);
+    { const q = await C.ev('window.__cc.pads'), c = q.map((z) => mid(z.stick)), up = c.map(([x, y], i) => [i + 1, x, y - 30]); await C.touch('touchStart', c.map(([x, y], i) => [i + 1, x, y])); await C.touch('touchMove', up); await C.step(12); await C.touch('touchEnd', []); await C.step(12); await C.shot(`touch-${at}-four`);
+      const g = await C.ev(`(() => { const r = document.getElementById('pauseBtn').getBoundingClientRect(); return { f: window.__cc.floor, pads: window.__cc.pads, pause: { x: r.x, y: r.y, w: r.width, h: r.height } }; })()`), F = { x: g.f.x0, y: g.f.y0, w: g.f.x1 - g.f.x0, h: g.f.y1 - g.f.y0 };
+      const four = g.pads.flatMap((z) => [z.grab, z.use]), all = [...four, ...g.pads.map((z) => z.stick), g.pause, F], clash = []; if (four.every(Boolean)) all.forEach((a, i) => all.slice(i + 1).forEach((b, j) => { if (!apart(a, b)) clash.push([i, i + 1 + j, a, b]); }));
+      ok(`${at}: each player holding an item beside a block has GRAB and the item's button: four in all, on screen, at least 44 px, clear of the sticks, the room and each other`, four.every((b) => b && b.x >= 0 && b.y >= 0 && b.x + b.w <= w && b.y + b.h <= h && Math.min(b.w, b.h) >= 44) && !clash.length, { four, clash, S: (await C.state()).players });
+      let used = [false, false]; for (const p of [0, 1]) { for (let i = 0; i < 60 && !used[p]; i++) { const S = await C.state(); if (four[p * 2 + 1] && S.players[p].item) { const F = S.foes[0], P = S.players[p], can = !F.how && (p ? Math.abs(F.i % 7 - P.x) + Math.abs(Math.floor(F.i / 7) - P.y) <= 2 : F.i % 7 === 0 && F.to === F.i); if (can && S.tick % 12 === 0) { await C.touch('touchStart', [[7, ...mid(four[p * 2 + 1])]]); await C.step(2); await C.touch('touchEnd', []); used[p] = !(await C.state()).players[p].item; } } await C.step(12); } }
+      ok(`${at}: a tap on each item button traps the enemy with it`, used.every(Boolean), { used, S: await C.state() }); }
+    served = null; await C.open(); await C.ev('window.__cc.manual(true), window.__cc.start(0), true');
     await C.tap('#pauseBtn'); ok(`${at}: a tap on pause opens the menu, with every button on screen`, await C.ev(`window.__cc.screen === 'pause' && ((all) => all.map((b) => b.id).join() === 'resumeBtn,againBtn,soundBtn,homeBtn' && all.every((b) => { const r = b.getBoundingClientRect(); return r.y >= 0 && r.x >= 0 && r.bottom <= innerHeight && r.right <= innerWidth && r.height >= 44; }))([...document.querySelectorAll('#pause button')].filter((b) => b.getClientRects().length))`), null); await C.shot(`touch-${at}-pause`);
   }
   return out;

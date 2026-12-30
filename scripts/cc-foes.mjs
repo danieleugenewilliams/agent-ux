@@ -69,7 +69,7 @@ export async function prove(Rules, n, { log = null } = {}) {
   // enemy ground, 4 wait, 5 use, 6 the friend uses. f0: the enemy's states to begin with. Gives back all that can come of it
   function local(S0, p, k, held, f0) {
     const S = copy(S0), P = S.players[p], Q = S.players[1 - p], e = cell(L, P), F0 = L.foes[k], nodes = [], index = new Map();
-    const put = (c, a, b, F, from, act) => { const id = c + ',' + a + ',' + b + ',' + F.i + ',' + F.to + ',' + F.k + ',' + +F.back + ',' + F.w + ',' + F.how + ',' + F.left; let j = index.get(id); if (j === undefined) { j = nodes.length; index.set(id, j); nodes.push({ c, a, b, F, from, act, to: [], off: false }); } return j; };
+    const put = (c, a, b, F, from, act) => { const id = c + ',' + a + ',' + b + ',' + F.i + ',' + F.to + ',' + F.k + ',' + +F.back + ',' + F.w + ',' + F.how + ',' + F.left; let j = index.get(id); if (j === undefined) { j = nodes.length; index.set(id, j); nodes.push({ c, a, b, F, from, act, to: [], off: false, kept: false }); } return j; };
     const set = (N) => { P.x = P.px = N.c % L.w; P.y = P.py = Math.floor(N.c / L.w); P.m = 0; P.item = N.a; Q.item = N.b; for (const O of S.players) { O.caught = false; O.help = O.grace = 0; O.use = false; } S.foes.forEach((G, q) => { if (q !== k) { G.how = 1; G.left = 9; } }); S.foes[k] = { ...N.F }; S.oops = 0; S.events = []; };
     const first = f0.map((F) => put(e, held[p], held[1 - p], F, -1, -1));
     for (let i = 0; i < nodes.length; i++) {
@@ -78,7 +78,7 @@ export async function prove(Rules, n, { log = null } = {}) {
         const use = act === 5 ? N.a : act === 6 ? N.b : 0; if (act > 4 && use !== Rules.BUBBLE && use !== Rules.ICE) continue;
         let c = N.c; if (act < 4) { const x = c % L.w + Rules.DX[act], y = Math.floor(c / L.w) + Rules.DY[act]; c = y * L.w + x; if (x < 0 || y < 0 || x >= L.w || y >= L.h || !F0.cells.includes(c)) continue; }
         set(N); if (act === 5) P.use = true; if (act === 6) Q.use = true;
-        Rules.beat(S); if (P.caught) continue; if (act === 4) N.off = true;     // still free after the beat: from here a step off this ground goes through
+        Rules.beat(S); if (P.caught) continue; if (act === 4) { N.off = true; N.kept = P.item === N.a && Q.item === N.b; }     // still free after the beat: from here a step off this ground goes through (kept: and that very beat didn't cost them anything)
         N.to.push(put(c, P.item, Q.item, { ...S.foes[k] }, i, act));
       }
     }
@@ -93,7 +93,7 @@ export async function prove(Rules, n, { log = null } = {}) {
     const held = []; held[p] = kp; held[1 - p] = shoots ? kq : 0; const { nodes, first } = local(S, p, k, held, states[k]), res = new Map();
     const back = nodes.map(() => []); nodes.forEach((N, i) => N.to.forEach((j) => back[j].push(i)));
     for (const g of G) for (const kind of ['keep', 'any']) {
-      const good = new Uint8Array(nodes.length), todo = []; nodes.forEach((N, i) => { if (N.c === g && N.off && (kind === 'any' || (N.a === held[p] && N.b === held[1 - p]))) { good[i] = 1; todo.push(i); } });
+      const good = new Uint8Array(nodes.length), todo = []; nodes.forEach((N, i) => { if (N.c === g && N.off && (kind === 'any' || (N.kept && N.a === held[p] && N.b === held[1 - p]))) { good[i] = 1; todo.push(i); } });
       while (todo.length) for (const j of back[todo.pop()]) if (!good[j]) { good[j] = 1; todo.push(j); }
       if (first.every((i) => good[i])) res.set(g, { ...res.get(g), [kind]: true });
     }
@@ -102,7 +102,7 @@ export async function prove(Rules, n, { log = null } = {}) {
 
   // ---- from every quiet position: K is what each player is known to hold, 0 when nothing is known
   const calm = (i) => X.isRest(i) && !hurt[i] && on(0, i) < 0 && on(1, i) < 0, K = (a, b) => a * 4 + b, stand = (p, i) => L.stands[at[p][i]] || 0;
-  const good = new Uint8Array(m * 16), via = new Map(), todo = [];                   // via: the next thing to do, for a player who wants to win
+  const good = new Uint8Array(m * 16), via = new Map(), todo = [];                   // via: the next thing to do, for a player who wants to win; a, b: what they are then sure to hold; far: smaller is nearer to the win
   const norm = (i, a, b) => K(stand(0, i) || a, stand(1, i) || b);
   const mark = (i, a, b, what) => { const id = i * 16 + K(a, b); if (good[id]) return; good[id] = 1; if (what) via.set(id, what); todo.push(id); };
   const values = [0, 1, 2, 3].filter((v) => !v || items.includes(v));
@@ -113,7 +113,7 @@ export async function prove(Rules, n, { log = null } = {}) {
   for (let q = 0; q < todo.length;) {                   // in the order they were found, so that `via` takes the short way
     const id = todo[q++], w = Math.floor(id / 16), kb = id % 4, ka = (id % 16 - kb) / 4; if (++count % 200000 === 0) { log?.(`${count} looked at`); await new Promise(setImmediate); }
     const back = (u, need, what) => {                    // need(a, b): what is known afterwards, or null when it isn't sure to work
-      for (const a of values) for (const b of values) { if (good[u * 16 + K(a, b)] || norm(u, a, b) !== K(a, b)) continue; for (const r of need(a, b)) if (norm(w, r[0], r[1]) === K(ka, kb)) { mark(u, a, b, what); break; } }
+      for (const a of values) for (const b of values) { if (good[u * 16 + K(a, b)] || norm(u, a, b) !== K(a, b)) continue; for (const r of need(a, b)) if (norm(w, r[0], r[1]) === K(ka, kb)) { mark(u, a, b, { ...what, a: ka, b: kb, far: q }); break; } }
     };
     if (norm(w, ka, kb) !== K(ka, kb)) continue;
     into(w, (e) => {
@@ -195,12 +195,15 @@ export function winFrom(Rules, n, P, from = null, max = 3000) {
     let best = null; for (const p of only ?? [0, 1]) for (const grab of [false, true]) for (const dir of DIRS) { const T = beat(copy(S), { p, dir, grab }); let w = 0; while (w < 60 && !T.won && !rest(T)) { beat(T, null); w++; } if ((!best || w < best.w) && (T.won ? X.wins.includes(X.find(T)) && X.find(T) === to : place(rest(T)) === to)) best = { w, s: { p, dir, grab } }; }
     return best?.s ?? null;
   };
-  const cross = (to, p) => {                               // over enemy ground without being caught, playing on from the enemy's real place
+  // the nearest way out that fits: who holds something may always act as if they didn't. Every step is then to a smaller `far`, so this can't go round in circles
+  const next = (i, [a, b]) => { let best = null; for (const u of new Set([a, 0])) for (const v of new Set([b, 0])) { const w = via.get(i * 16 + norm(i, u, v)); if (w && (!best || w.far < best.far)) best = w; } return best; };
+  const has = (i, T, w) => { const [a, b] = T.players.map((O) => O.item); return [w.a, w.b].every((v, p) => !v || v === (L.stands[at[p][i]] || (p ? b : a))); };
+  const cross = (w, p) => { const to = w.to;                              // over enemy ground without being caught, playing on from the enemy's real place
     const key = (T) => JSON.stringify([T.players.map((O) => [O.x, O.y, O.item, O.use]), T.foes]), seen = new Set([key(S)]), q = [{ T: S, up: null, s: null }];
     for (let i = 0; i < q.length && i < 60000; i++) for (const s of [null, ...DIRS.map((dir) => ({ p, dir, grab: false })), { p, use: true }, { p: 1 - p, use: true }]) {
       const O = q[i].T.players[s ? s.p : 0]; if (s?.use && O.item !== Rules.BUBBLE && O.item !== Rules.ICE) continue;
       const T = beat(copy(q[i].T), s), me = cell(L, T.players[p]), R = T.players.some((o) => o.caught) ? null : rest(T); if (!R || R.players.some((o) => o.caught)) continue;
-      const done = place(R) === to; if (!done && !(owner.has(me) || me === cell(L, S.players[p]))) continue;
+      const done = place(R) === to && has(to, T, w); if (!done && !(owner.has(me) || me === cell(L, S.players[p]))) continue;
       const id = key(T); if (seen.has(id)) continue; seen.add(id); q.push({ T, up: q[i], s });
       if (done) { const r = []; for (let N = q[q.length - 1]; N.up; N = N.up) r.unshift(N.s); return r; }
     }
@@ -210,17 +213,19 @@ export function winFrom(Rules, n, P, from = null, max = 3000) {
   const alone = (i, p, end) => { const seen = new Map([[i, -1]]), q = [i]; for (const u of q) { if (u !== i && end(u)) { let v = u; while (seen.get(v) !== i) v = seen.get(v); return v; } out(u, (e) => { const v = B[e]; if (!seen.has(v) && at[1 - p][v] === at[1 - p][i]) { seen.set(v, u); q.push(v); } }); } return -1; };
   while (!S.won && beats.length < max) {
     const R = rest(S); if (!R) { act(null); continue; } if (R.won) { act(null); break; }
+    if (R.players.some((o, p) => o.caught !== S.players[p].caught)) { act(null); continue; }           // just caught, or just freed
     const i = place(R); if (i < 0) return { stuck: 'a position the search never saw', beats, S };
     const caught = S.players.findIndex((o) => o.caught), onIt = R.players.findIndex((o) => !o.caught && owner.has(cell(L, o)));
     if (caught >= 0) {
       const q = 1 - caught, g = at[caught][i], near = (u) => L.bells.includes(at[q][u]) || Math.abs(at[q][u] % L.w - g % L.w) + Math.abs(Math.floor(at[q][u] / L.w) - Math.floor(g / L.w)) <= 1;
       if (S.players[q].caught || near(i)) { act(null); continue; }
-      const to = alone(i, q, near); if (to < 0) return { stuck: 'nobody can come and free them', beats, S }; const s = step(to, [q]); act(s); continue;
+      const to = alone(i, q, near); if (to < 0) return { stuck: 'nobody can come and free them', beats, S }; // (no press gets there: they would be caught on the way. Then both are caught and sent back, which frees them too)
+      act(step(to, [q]) ?? { p: q, dir: DIRS.find((d) => at[q][to] === at[q][i] + Rules.DX[d] + Rules.DY[d] * L.w) ?? null, grab: false }); continue;
     }
     if (onIt >= 0) { const to = alone(i, onIt, (u) => !owner.has(at[onIt][u])); if (to < 0) return { stuck: "they can't walk off", beats, S }; act(step(to, [onIt])); continue; }
-    const go = via.get(i * 16 + norm(i, R.players[0].item, R.players[1].item)); if (!go) return { stuck: 'no way on from ' + X.show(i), beats, S };
+    const go = next(i, R.players.map((O) => O.item)); if (!go) return { stuck: 'no way on from ' + X.show(i), beats, S };
     if (go.p === undefined) { const s = step(go.to); if (!s) return { stuck: 'no press leads on', beats, S }; act(s); continue; }
-    const way = cross(go.to, go.p); if (!way) return { stuck: 'the crossing did not work', beats, S }; for (const s of way) act(s);
+    const way = cross(go, go.p); if (!way) return { stuck: 'the crossing did not work', beats, S }; for (const s of way) act(s);
   }
   return S.won ? { beats, S } : { stuck: 'too long', beats, S };
 }
