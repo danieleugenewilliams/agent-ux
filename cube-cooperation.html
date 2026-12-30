@@ -80,6 +80,7 @@
   /* on a keyboard: each player's grab key, in their corner, only while they are beside a block */
   .tip { position: fixed; z-index: 11; bottom: calc(16px + var(--sb)); padding: 9px 14px; border-radius: 14px; background: rgba(20,33,58,.8); border: 3px solid var(--c1); pointer-events: none; opacity: 0; transition: opacity .2s; }
   #tip0 { left: calc(16px + var(--sl)); } #tip1 { right: calc(16px + var(--sr)); border-color: var(--c2); }
+  #tipu0, #tipu1 { bottom: calc(74px + var(--sb)); } #tipu0 { left: calc(16px + var(--sl)); } #tipu1 { right: calc(16px + var(--sr)); border-color: var(--c2); } .tip.on.dim { opacity: .5; }
   .tip.on { opacity: 1; } html.touch .tip { display: none; }
 
   /* the two touch pads: each owns its own part of the screen (see TwoPads) */
@@ -92,6 +93,7 @@
   .grab { width: 72px; height: 72px; margin: -36px 0 0 -36px; display: none; place-items: center; align-content: center; background: rgba(20,33,58,.75); border: 3px solid var(--c); font-size: 12px; font-weight: 900; line-height: 1; }
   .grab.on { display: grid; } .grab.held { background: var(--c); }
   .grab svg { width: 28px; height: 28px; }
+  .grab.use { background: var(--i); color: var(--ink); opacity: .55; } .grab.use.ready { opacity: 1; box-shadow: 0 0 0 5px rgba(255,255,255,.75); }      /* bright when there is an enemy it would hit */
   #loading { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; text-align: center; padding: 20px; background: var(--ink); font-size: 22px; }
   @media (prefers-reduced-motion: reduce) { #hint { transition: none; } }
 
@@ -167,12 +169,14 @@
 <div id="hint" role="status"></div>
 <div class="tip" id="tip0"><kbd>Space</kbd> grab</div>
 <div class="tip" id="tip1"><kbd>Enter</kbd> grab</div>
+<div class="tip" id="tipu0"><kbd>Q</kbd> <span></span></div>
+<div class="tip" id="tipu1"><kbd>.</kbd> <span></span></div>
 
 <div id="pause" class="screen"><div class="in">
   <h2>Paused</h2>
   <div id="pauseHint"></div>
-  <div class="keys" id="keysTwo"><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> or arrows to move, <kbd>Space</kbd> or <kbd>Enter</kbd> to grab</div>
-  <div class="keys" id="keysOne"><b>Player 1</b> <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> grab <kbd>Space</kbd> &nbsp; <b>Player 2</b> <kbd>↑</kbd> <kbd>←</kbd> <kbd>↓</kbd> <kbd>→</kbd> grab <kbd>Enter</kbd></div>
+  <div class="keys" id="keysTwo"><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> or arrows to move, <kbd>Space</kbd> or <kbd>Enter</kbd> to grab, <kbd>Q</kbd> or <kbd>.</kbd> to use what you hold</div>
+  <div class="keys" id="keysOne"><b>Player 1</b> <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> grab <kbd>Space</kbd> use <kbd>Q</kbd> &nbsp; <b>Player 2</b> <kbd>↑</kbd> <kbd>←</kbd> <kbd>↓</kbd> <kbd>→</kbd> grab <kbd>Enter</kbd> use <kbd>.</kbd></div>
   <button class="big" id="resumeBtn">Keep playing</button>
   <div class="row"><button class="btn" id="againBtn">Restart level</button><button class="btn" id="soundBtn"></button><button class="btn" id="homeBtn">All levels</button><button class="btn" id="leaveBtn">Leave</button></div>
 </div></div>
@@ -1067,9 +1071,9 @@ const TwoPads = (() => {
   function create() {
     const pads = [0, 1].map((p) => {
       const el = document.createElement('div'); el.className = 'pad'; el.dataset.p = p + 1; el.style.setProperty('--c', `var(--c${p + 1})`);
-      el.innerHTML = `<div class="stick"><div class="knob"></div></div><div class="grab">${HAND}GRAB</div>`;
+      el.innerHTML = `<div class="stick"><div class="knob"></div></div><div class="grab">${HAND}GRAB</div><div class="grab use"></div>`;
       document.body.appendChild(el);
-      const P = { el, stick: el.children[0], knob: el.children[0].children[0], grab: el.children[1], rect: null, home: null, gpos: null, finger: null, ox: 0, oy: 0, dir: null, tap: null, held: false, offer: false };
+      const P = { el, stick: el.children[0], knob: el.children[0].children[0], grab: el.children[1], use: el.children[2], rect: null, home: null, gpos: null, upos: null, thing: 0, used: false, finger: null, ox: 0, oy: 0, dir: null, tap: null, held: false, offer: false };
       const set = (dx, dy) => {
         const d = Math.hypot(dx, dy), k = d > REACH ? REACH / d : 1;
         P.knob.style.transform = `translate(${dx * k}px, ${dy * k}px)`;
@@ -1082,6 +1086,7 @@ const TwoPads = (() => {
         e.preventDefault(); const [x, y] = local(e);
         try { el.setPointerCapture(e.pointerId); } catch {}
         if (P.offer && Math.hypot(x - P.gpos.x, y - P.gpos.y) < 46) { P.held = !P.held; P.grab.classList.toggle('held', P.held); return; }
+        if (P.thing && Math.hypot(x - P.upos.x, y - P.upos.y) < 44) { P.used = true; return; }
         if (P.finger != null) return;
         // the stick comes to the finger, but stays whole inside its zone
         P.finger = e.pointerId; P.ox = Math.max(58, Math.min(P.rect.w - 58, x)); P.oy = Math.max(58, Math.min(P.rect.h - 58, y));
@@ -1104,17 +1109,23 @@ const TwoPads = (() => {
           const tall = r.h > r.w * 1.35;
           P.home = tall ? { x: r.w / 2, y: r.h - 82 } : { x: p === 0 || r.solo ? Math.max(70, r.w * 0.36) : Math.min(r.w - 70, r.w * 0.64), y: r.h - 72 };
           P.gpos = tall ? { x: r.w / 2, y: r.h - 200 } : { x: p === 0 || r.solo ? r.w - 46 : 46, y: 48 };
-          P.grab.style.left = P.gpos.x + 'px'; P.grab.style.top = P.gpos.y + 'px';
+          // the button for what a player holds (#432): over grab, or under it, or in the other corner where a phone has no room for that
+          P.upos = tall ? { x: P.gpos.x, y: P.gpos.y - 84 } : r.w < 260 ? { x: r.w - P.gpos.x, y: 44 } : { x: P.gpos.x, y: P.gpos.y + 84 };
+          if (rects.use && !tall && r.w < 260) P.home.y = r.h - 62;
+          for (const [b, at] of [[P.grab, P.gpos], [P.use, P.upos]]) { b.style.left = at.x + 'px'; b.style.top = at.y + 'px'; }
           P.letGo();
         });
       },
-      read(p) { return { dir: pads[p].tap ?? pads[p].dir, grab: pads[p].held }; },
+      read(p) { return { dir: pads[p].tap ?? pads[p].dir, grab: pads[p].held, use: pads[p].used }; },
       tap(p) { return pads[p].tap; },
       took(p) { pads[p].tap = null; },
+      usedUp(p) { pads[p].used = false; },
+      // what is in this player's hand to use (0: nothing), its picture, word and colour, and whether it would hit something now
+      offerUse(p, thing, html, colour, ready) { const P = pads[p]; if (P.thing !== thing) { P.thing = thing; P.used = false; P.use.classList.toggle('on', !!thing); if (thing) { P.use.innerHTML = html; P.use.style.setProperty('--i', colour); } } P.use.classList.toggle('ready', !!thing && ready); },
       offerGrab(p, on) { const P = pads[p]; if (P.offer === on) return; P.offer = on; P.grab.classList.toggle('on', on); if (!on) { P.held = false; P.grab.classList.remove('held'); } },
-      clear() { pads.forEach((P) => { P.letGo(); P.tap = null; P.held = false; P.grab.classList.remove('held'); }); },
+      clear() { pads.forEach((P) => { P.letGo(); P.tap = null; P.held = P.used = false; P.grab.classList.remove('held'); }); },
       get state() { const box = (e) => { const r = e.getBoundingClientRect(); return r.width ? { x: r.x, y: r.y, w: r.width, h: r.height } : null; };
-        return pads.map((P) => ({ dir: P.dir, held: P.held, offer: P.offer, zone: box(P.el), stick: box(P.stick), grab: box(P.grab) })); },
+        return pads.map((P) => ({ dir: P.dir, held: P.held, offer: P.offer, zone: box(P.el), stick: box(P.stick), grab: box(P.grab), thing: P.thing, use: box(P.use) })); },
     };
     return api;
   }
@@ -1130,6 +1141,7 @@ const $ = (id) => document.getElementById(id);
 const TICK = 1 / 60;
 const COLOURS = ['#ff6b4a', '#2f9bff', '#2fbf71', '#ffc02e', '#a86bff', '#ff6fb0'];
 const HUES = ['#2f9f97', '#7a62d6', '#3f74d8', '#c4568c', '#cf7436', '#3d86b8', '#9a55c4', '#4a9a5c', '#5a6fae', '#b8504a'];           // each cube has its own walls (after the last, round again)
+const MORE = ['#4b7f8c', '#8f5fae', '#4f8f7a', '#b0628a', '#5f6fc0'];      // and of the cubes with enemies (the designer keeps its ten)
 // the new things (#429). Twins share a colour and a shape; a pillar and the switch that raises it share an arrow, one dark and one light
 const TWIN = { t: '#00b4cc', s: '#e05ad0' }, PILLAR = { v: ['#26355c', '#dfe8ff'], '^': ['#fff1cf', '#8a5526'] }, SPRING = '#8fce2c';
 const SIGN = { a: '#ffab1a', b: '#9a5cff', c: '#17b26f', d: '#ff4f9a', k: '#e23c3c', m: '#1a9fd0' };   // buttons, doors, keys and locks: colour and shape
@@ -1163,6 +1175,8 @@ const Sound = (() => {
     key() { [660, 880, 1320].forEach((f, i) => note(f, i * 0.08, 0.2)); }, unlock() { [330, 494, 659].forEach((f, i) => note(f, i * 0.07, 0.22)); },
     pop() { note(300, 0, 0.12, 'sine', 0.1, 1200); note(1200, 0.12, 0.14, 'sine', 0.1, 500); }, boing() { note(180, 0, 0.3, 'triangle', 0.16, 720); },
     lift() { note(150, 0, 0.18, 'triangle', 0.06, 190); }, flip() { note(520, 0, 0.7, 'sine', 0.12, 90); note(90, 0.35, 0.4, 'triangle', 0.1, 260); },
+    take() { [520, 780].forEach((f, i) => note(f, i * 0.07, 0.16, 'sine')); }, shot() { note(420, 0, 0.22, 'sine', 0.13, 1100); note(900, 0.2, 0.18, 'sine', 0.09, 600); }, miss() { note(260, 0, 0.1, 'sine', 0.06, 220); },
+    caught() { [440, 392, 330].forEach((f, i) => note(f, i * 0.12, 0.2, 'sine', 0.1)); }, freed() { [392, 523, 659].forEach((f, i) => note(f, i * 0.08, 0.2)); }, bump() { note(200, 0, 0.2, 'triangle', 0.16, 420); note(980, 0.05, 0.25, 'sine', 0.06); }, loose() { note(620, 0, 0.12, 'sine', 0.07, 980); },
     won() { [523, 659, 784, 1047, 1319].forEach((f, i) => note(f, i * 0.11, 0.35)); },
   };
   return S;
@@ -1227,12 +1241,39 @@ function makeKey(id) {
   G.scale.setScalar(1.15); return G;
 }
 
+// what a player can pick up (#432). Each has its own shape and colour, on its stand, in the hand and on the button
+const THING = [null,
+  { name: 'bubble', col: '#ff9ad5', svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round"><circle cx="13.500" cy="9.500" r="7"/><path d="M10 9a3.500 3.500 0 0 1 3-3"/><circle cx="4.500" cy="18.500" r="2"/><circle cx="9.500" cy="20.500" r="1"/></svg>' },
+  { name: 'freeze', col: '#9fe3ff', svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M3.300 7l17.400 10M3.300 17 20.700 7M9.500 3.500 12 6l2.500-2.500M9.500 20.500 12 18l2.500 2.500M3.500 10.500 6.500 9.600 6 6.500M20.500 13.500l-3 .9.500 3.100M3.500 13.500l3 .9-.5 3.100M20.500 10.500l-3-.9.500-3.100"/></svg>' },
+  { name: 'shield', col: '#ffd54a', svg: '' }];
+const shieldShape = (() => { const q = new THREE.Shape(); q.moveTo(0, 0.24); q.quadraticCurveTo(0.12, 0.17, 0.2, 0.18); q.quadraticCurveTo(0.22, -0.1, 0, -0.26); q.quadraticCurveTo(-0.22, -0.1, -0.2, 0.18); q.quadraticCurveTo(-0.12, 0.17, 0, 0.24); return q; })();
+const soap = (col, o) => new THREE.MeshStandardMaterial({ color: col, transparent: true, opacity: o, roughness: 0.08, metalness: 0.1, emissive: col, emissiveIntensity: 0.25, depthWrite: false });
+function makeThing(kind) {
+  const G = new THREE.Group();
+  if (kind === 1) G.add(mesh(new THREE.SphereGeometry(0.2, 20, 14), soap(THING[1].col, 0.6)), mesh(new THREE.SphereGeometry(0.045, 10, 8), mat('#ffffff', { emissive: '#ffffff', emissiveIntensity: 0.6 }), -0.08, 0.11, 0.12, false), mesh(new THREE.SphereGeometry(0.09, 14, 10), soap(THING[1].col, 0.7), 0.21, -0.1, 0.06));
+  else if (kind === 2) { G.add(mesh(new THREE.IcosahedronGeometry(0.15, 0), mat('#dff6ff', { roughness: 0.15, emissive: '#7fd4ff', emissiveIntensity: 0.4 }))); for (const [x, y, z] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) { const c = mesh(new THREE.ConeGeometry(0.05, 0.14, 5), mat('#8fdcff', { roughness: 0.2, emissive: '#7fd4ff', emissiveIntensity: 0.3 }), x * 0.17, y * 0.17, z * 0.17, false); c.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(x, y, z)); G.add(c); } }
+  else { const o = { depth: 0.05, bevelEnabled: true, bevelSize: 0.02, bevelThickness: 0.02, bevelSegments: 2 }, back = mesh(new THREE.ExtrudeGeometry(shieldShape, o), mat('#ffd54a', { roughness: 0.3, metalness: 0.3, emissive: '#ffb300', emissiveIntensity: 0.2 })), front = mesh(new THREE.ExtrudeGeometry(shieldShape, o), mat('#3f6fd8', { roughness: 0.4 }), 0, 0, 0.035, false); front.scale.set(0.68, 0.68, 1); G.add(back, front); }
+  return G;
+}
+// the enemies: round and cheerful, not scary. The patroller is a beetle that keeps to its track; the chaser is a fluffy one with big eyes
+const FOE = ['#8a4fff', '#ff5c5c'];
+function makeFoe(chase) {
+  const G = new THREE.Group(), body = new THREE.Group(), col = FOE[+chase], skin = mat(col, { roughness: 0.45 }), dark = mat('#14213a', { roughness: 0.3 }), white = mat('#ffffff', { roughness: 0.3 }), lids = [];
+  if (chase) { body.add(mesh(new THREE.SphereGeometry(0.3, 22, 16), skin, 0, 0.32, 0)); for (const s of [-1, 1]) { const ear = mesh(new THREE.ConeGeometry(0.11, 0.24, 10), skin, s * 0.17, 0.62, -0.02); ear.rotation.z = -s * 0.35; body.add(ear, mesh(new THREE.SphereGeometry(0.09, 10, 8), dark, s * 0.15, 0.06, 0.06)); } }
+  else { const shell = mesh(new THREE.SphereGeometry(0.33, 22, 12, 0, Math.PI * 2, 0, Math.PI / 2), skin, 0, 0.12, -0.03); shell.scale.y = 1.15; body.add(shell, mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.08, 22), dark, 0, 0.1, -0.03), mesh(new THREE.BoxGeometry(0.035, 0.02, 0.5), dark, 0, 0.5, -0.05, false)); for (const [x, z] of [[-0.16, -0.1], [0.16, -0.1], [-0.15, 0.1], [0.15, 0.1]]) body.add(mesh(new THREE.SphereGeometry(0.055, 10, 8), mat('#ffd54a'), x, 0.43, z, false)); for (const s of [-1, 1]) { body.add(mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.2, 6), dark, s * 0.1, 0.42, 0.24, false), mesh(new THREE.SphereGeometry(0.04, 8, 8), mat('#ffd54a'), s * 0.1, 0.53, 0.24, false)); } }
+  const r = chase ? 0.1 : 0.085, ey = chase ? 0.4 : 0.28, ez = chase ? 0.24 : 0.27;
+  for (const s of [-1, 1]) { const eye = new THREE.Group(); eye.position.set(s * r * 1.15, ey, ez); eye.add(mesh(new THREE.SphereGeometry(r, 14, 10), white, 0, 0, 0, false), mesh(new THREE.SphereGeometry(r * 0.55, 10, 8), dark, 0, 0.01, r * 0.68, false)); body.add(eye); lids.push(eye); }
+  G.add(body); G.userData = { body, lids, x: null, z: 0, yaw: 0, how: 0, since: -9 }; return G;
+}
+const trackTex = canvasTex(128, 128, (g) => { g.fillStyle = FOE[0]; for (const [x, y] of [[64, 64]]) { g.beginPath(); g.arc(x, y, 15, 0, 7); g.fill(); } });
+const pawTex = canvasTex(128, 128, (g) => { g.fillStyle = '#ffb3a6'; g.fillRect(0, 0, 128, 128); g.fillStyle = 'rgba(214,60,60,.55)'; for (const [x, y] of [[36, 40], [92, 92]]) { g.beginPath(); g.ellipse(x, y + 7, 12, 10, 0, 0, 7); g.fill(); for (const [a, b] of [[-13, -6], [-5, -13], [5, -13], [13, -6]]) { g.beginPath(); g.arc(x + a, y + b, 4.5, 0, 7); g.fill(); } } });
+
 const colourOf = (p) => COLOURS[(Two.col ?? Save.d.colours)[p]];        // on two devices both use the colours of the device that started
 let room = null;                                              // everything built for the level on show
 const WALL = 0.6;                                             // inner walls are low, so nobody gets lost behind one
 function build(S) {
   if (room) { scene.remove(room.g); room.g.traverse((o) => { if (o.isMesh || o.isPoints) { o.geometry.dispose(); for (const m of [].concat(o.material)) m.dispose(); } }); for (const b of room.buddies) b.userData.num.material.map.dispose(); room.you?.material.map.dispose(); room.floorTex.dispose(); room.wallTex.dispose(); }
-  const L = Rules.level(S.level), N = L.w, g = new THREE.Group(), hue = HUES[Rules.def(S.level).hue ?? S.level % HUES.length], X = (i) => i % N - (N - 1) / 2, Z = (i) => Math.floor(i / N) - (N - 1) / 2;
+  const L = Rules.level(S.level), N = L.w, g = new THREE.Group(), hue = Rules.def(S.level).hue === undefined && MORE[S.level - HUES.length] || HUES[Rules.def(S.level).hue ?? S.level % HUES.length], X = (i) => i % N - (N - 1) / 2, Z = (i) => Math.floor(i / N) - (N - 1) / 2;
   scene.background = new THREE.Color(hue).multiplyScalar(0.16);
   const floorTex = tileTex.clone(); floorTex.wrapS = floorTex.wrapT = THREE.RepeatWrapping; floorTex.repeat.set(N, N);
   const wallTex = tileTex.clone(); wallTex.wrapS = wallTex.wrapT = THREE.RepeatWrapping; wallTex.repeat.set(N / 2, N / 2);
@@ -1310,7 +1351,30 @@ function build(S) {
     const rod = (r, c, o) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 1, 10), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o, depthWrite: false })); m.rotation.z = Math.PI / 2; g.add(m); return m; };
     g.add(box, eye); return { z, x, y, dx, eye, core: rod(0.045, '#fff0f0', 1), glow: rod(0.12, '#ff2020', 0.55), len: 1 };
   });
+  // enemies (#432): their ground is marked on the floor, so where one can go is always plain to see
+  const flat = (tex, i, w = 1, h = 1, y = 0.013, o = 1) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), tex.isTexture ? new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: o, depthWrite: false }) : tex); m.rotation.x = -Math.PI / 2; m.position.set(X(i), y, Z(i)); g.add(m); return m; };
+  const rail = new THREE.MeshBasicMaterial({ color: FOE[0], transparent: true, opacity: 0.5, depthWrite: false });
+  const foes = L.foes.map((F) => {
+    if (F.chase) for (const i of F.cells) flat(pawTex, i, 0.98, 0.98, 0.012, 0.85);
+    else F.cells.forEach((i, q) => { flat(trackTex, i, 1, 1, 0.014); const j = F.cells[q + 1] ?? (F.loop ? F.cells[0] : i); if (j === i) return; const across = Math.floor(i / N) === Math.floor(j / N), m = flat(rail, i, across ? 0.72 : 0.09, across ? 0.09 : 0.72); m.position.x = (X(i) + X(j)) / 2; m.position.z = (Z(i) + Z(j)) / 2; });
+    const m = makeFoe(F.chase); g.add(m); m.position.set(X(F.cells[0]), 0, Z(F.cells[0]));
+    const next = new THREE.Mesh(new THREE.RingGeometry(0.36, 0.46, 28), new THREE.MeshBasicMaterial({ color: FOE[+F.chase], transparent: true, opacity: 0.8, depthWrite: false })); next.rotation.x = -Math.PI / 2; next.position.y = 0.02; g.add(next);
+    const bubble = mesh(new THREE.SphereGeometry(0.52, 24, 18), soap(THING[1].col, 0.34), 0, 0, 0, false), cube = mesh(new RoundedBoxGeometry(0.62, 0.62, 0.62, 3, 0.07), soap('#a8e6ff', 0.55), 0, 0, 0, false), stars = new THREE.Group(); g.add(bubble, cube, stars);
+    for (let k = 0; k < 3; k++) stars.add(mesh(new THREE.OctahedronGeometry(0.075), mat('#ffd54a', { emissive: '#ffb300', emissiveIntensity: 0.6 }), Math.cos(k * 2.094) * 0.3, 0, Math.sin(k * 2.094) * 0.3, false));
+    return { F, m, next, bubble, cube, stars };
+  });
+  const stands = Object.entries(L.stands).map(([i, kind]) => {
+    i = +i; g.add(mesh(new THREE.CylinderGeometry(0.4, 0.45, 0.07, 28), mat('#ffffff'), X(i), 0.03, Z(i)), mesh(new THREE.CylinderGeometry(0.33, 0.33, 0.03, 28), mat(THING[kind].col, { emissive: THING[kind].col, emissiveIntensity: 0.3 }), X(i), 0.075, Z(i), false));
+    const m = makeThing(kind); m.scale.setScalar(1.25); m.position.set(X(i), 0.5, Z(i)); g.add(m); return { i, kind, m };
+  });
+  // a caught player sits in a soft see-through dome; its three lights come on while the friend is freeing them
+  const domes = S.foes ? S.players.map(() => {
+    const G = new THREE.Group(), dome = mesh(new THREE.SphereGeometry(0.56, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2), soap('#fff1b8', 0.38), 0, 0.02, 0, false); G.add(dome);
+    const arcs = Array.from({ length: Rules.HELP }, (_, k) => { const a = Math.PI * 2 / Rules.HELP, m = new THREE.Mesh(new THREE.RingGeometry(0.54, 0.68, 14, 1, Math.PI / 2 - (k + 1) * a + 0.1, a - 0.2), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true })); m.rotation.x = -Math.PI / 2; m.position.y = 0.03; G.add(m); return m; });
+    G.visible = false; g.add(G); return { G, dome, arcs };
+  }) : [];
   const buddies = S.players.map((_, p) => { const b = makeBuddy(p); g.add(b); return b; });
+  if (S.foes) for (const b of buddies) b.userData.things = [1, 2, 3].map((k) => { const m = makeThing(k); m.scale.setScalar(k === 3 ? 1.05 : 0.85); m.position.set(k === 3 ? 0 : 0.42, k === 3 ? 0.36 : 0.5, k === 3 ? 0.44 : 0.22); m.visible = false; b.add(m); return m; });
   buddies.forEach((b) => { b.userData.spread = 0; b.userData.yaw = 0; b.rotation.y = 0; });
   // on two devices: a YOU sign over this device's own player
   let you = null;
@@ -1320,7 +1384,7 @@ function build(S) {
   for (let i = 0; i < n; i++) { const c = new THREE.Color(COLOURS[i % 6]); cols.set([c.r, c.g, c.b], i * 3); pos.set([ex, 1.6, -H + 0.4], i * 3); const a = i * 2.399, v = 1.2 + (i % 7) * 0.45; vel.push([Math.cos(a) * v, 3.5 + (i % 5) * 0.9, 1.5 + Math.abs(Math.sin(a)) * v * 1.2]); }
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
   const confetti = new THREE.Points(geo, new THREE.PointsMaterial({ size: 0.17, vertexColors: true })); confetti.visible = false; confetti.frustumCulled = false; g.add(confetti);
-  scene.add(g); room = { g, N, L, X, Z, portals, springs, pillars, switches, lifts, ex, plates, doors, keys, blocks, lasers, buddies, mats, confetti, vel, floorTex, wallTex, you, downWas: {} };
+  scene.add(g); room = { g, N, L, X, Z, portals, springs, pillars, switches, lifts, ex, plates, doors, keys, blocks, lasers, buddies, mats, confetti, vel, floorTex, wallTex, you, foes, stands, domes, puffs: [], downWas: {} };
 }
 
 const ease = (now, to, dt, rate) => now + (to - now) * (1 - Math.exp(-rate * dt));
@@ -1364,6 +1428,7 @@ function draw(S, alpha, dt, time) {
     const own = P.m > 0 && (P.how === 0 || P.how === 5), walk = own ? Math.sin(t * Math.PI) : 0; u.body.position.y = walk * 0.07; u.feet.forEach((f, i) => { f.position.z = 0.03 + (own ? Math.sin((t + i) * Math.PI) * (i ? 1 : -1) * 0.1 : 0); });
     u.hands.forEach((h, i) => h.position.set((i ? 1 : -1) * (P.grip ? 0.24 : 0.36), ease(h.position.y, P.m > 0 && !own ? 0.58 : 0.36, dt, 14), ease(h.position.z, P.grip ? 0.4 : 0.06, dt, 16)));
   });
+  if (S.foes) drawFoes(S, dt, time);
   if (room.you) { const b = room.buddies[Two.me]; room.you.position.set(b.position.x, 1.05 + b.position.y + (calm ? 0 : Math.sin(time * 4) * 0.05), b.position.z - 0.35); room.you.visible = b.visible && !view.wonAt; }
   for (const z of room.lasers) {
     const on = Rules.lit(z.z, S.tick), soon = !on && Rules.lit(z.z, S.tick + 24), cells = Rules.beam(S, z.z), sx = z.x + z.dx * 0.2;
@@ -1376,6 +1441,42 @@ function draw(S, alpha, dt, time) {
   room.mats.forEach((m, i) => { const on = S.players.some((P) => L.tile[P.y * N + P.x] === 'E' && P.y * N + P.x === L.exits[i]); m.material.emissiveIntensity = on ? 0.9 : 0.25 + (calm ? 0 : Math.sin(time * 3) * 0.12); });
   room.confetti.visible = !!view.wonAt;
   if (view.wonAt) { const t = time - view.wonAt, a = room.confetti.geometry.attributes.position; room.vel.forEach((v, i) => a.setXYZ(i, room.ex + v[0] * t, Math.max(0.03, 1.6 + v[1] * t - 4.9 * t * t), Math.min(room.N / 2, -room.N / 2 + 0.4 + v[2] * t))); a.needsUpdate = true; }
+}
+
+// the enemies and what the players hold (#432). An enemy glides on towards the square it is making for, at the speed the rules move it
+function drawFoes(S, dt, time) {
+  const wob = (f) => (calm ? 0 : Math.sin(time * f)), was = room.held ?? S.players.map((P) => P.item);
+  room.foes.forEach(({ F: D, m, next, bubble, cube, stars }, k) => {
+    const F = S.foes[k], u = m.userData, tx = room.X(F.to), tz = room.Z(F.to); if (u.x === null) { u.x = room.X(F.i); u.z = room.Z(F.i); }
+    const dx = tx - u.x, dz = tz - u.z, far = Math.hypot(dx, dz), go = 60 / Rules.MOVE / Rules.PACE[+D.chase] * dt * (far > 1.05 ? 1.6 : 1.02);
+    if (far > 2.5 || far <= go) { u.x = tx; u.z = tz; } else if (view.state === 'play') { u.x += dx / far * go; u.z += dz / far * go; }
+    if (F.how !== u.how) {                                      // hit just now: something flies over from the player who had it
+      if (F.how === 1 || F.how === 2) { const p = S.players.findIndex((P, q) => was[q] === F.how && P.item !== F.how); if (p >= 0) { const o = makeThing(F.how); o.position.copy(room.buddies[p].position); room.g.add(o); room.puffs.push({ o, x: o.position.x, z: o.position.z, to: k, t: 0 }); } }
+      u.how = F.how; u.since = time;
+    }
+    const age = Math.max(0, time - u.since - (F.how === 1 || F.how === 2 ? 0.18 : 0)), k1 = Math.min(1, age / 0.25), end = F.how && F.left <= 6 ? wob(26) * 0.05 : 0, lost = D.chase && F.to === F.i && F.i === D.cells[0] && !F.how && !S.players.some((P) => D.cells.includes(P.y * room.N + P.x));
+    let to = u.yaw; if (far > 0.05) to = Math.atan2(dx, dz); else if (D.chase && !F.how) to = 0; let d = to - u.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); u.yaw += d * (1 - Math.exp(-14 * dt));
+    const walking = far > 0.05 && !F.how, size = F.how === 2 ? 1 - 0.42 * k1 : 1, y = F.how === 1 ? k1 * (0.95 + wob(2.2) * 0.06) : 0;
+    m.position.set(u.x + end, y, u.z); m.scale.setScalar(size); m.rotation.set(0, u.yaw + (F.how === 3 ? wob(3) * 0.8 : 0), F.how === 3 ? wob(5) * 0.2 : 0);
+    u.body.position.y = walking ? Math.abs(wob(D.chase ? 11 : 8)) * 0.07 : 0; u.body.scale.y = lost ? 0.86 + wob(1.6) * 0.03 : 1;
+    for (const e of u.lids) e.scale.y = lost || F.how === 2 ? 0.18 : 1;                                   // asleep at home until somebody comes on to its floor
+    next.visible = !F.how && !lost; next.position.x = tx; next.position.z = tz;
+    bubble.visible = F.how === 1 && k1 > 0; bubble.position.set(u.x + end, y + 0.3, u.z); bubble.scale.setScalar(Math.max(0.01, k1 * (1 + end)));
+    cube.visible = F.how === 2 && k1 > 0; cube.position.set(u.x + end, 0.24, u.z); cube.scale.setScalar(Math.max(0.01, k1 * 0.78));
+    stars.visible = F.how === 3; stars.position.set(u.x, 0.78, u.z); stars.rotation.y = calm ? 0 : time * 3;
+  });
+  room.puffs = room.puffs.filter((f) => {
+    f.t += dt / 0.2; const u = room.foes[f.to].m.userData, q = Math.min(1, f.t); f.o.position.set(f.x + (u.x - f.x) * q, 0.45 + Math.sin(q * Math.PI) * 0.5, f.z + (u.z - f.z) * q);
+    if (q < 1) return true; room.g.remove(f.o); f.o.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } }); return false;
+  });
+  for (const z of room.stands) { const on = S.players.some((P) => P.y * room.N + P.x === z.i); z.m.position.y = (on ? 1.25 : 0.5) + wob(2.4) * 0.05; z.m.rotation.y = calm ? 0 : Math.sin(time * 1.4) * 0.5; }
+  S.players.forEach((P, p) => {
+    const b = room.buddies[p], z = room.domes[p]; b.userData.things.forEach((m, k) => { m.visible = P.item === k + 1; });
+    z.G.visible = P.caught; z.G.position.set(b.position.x, 0, b.position.z); z.dome.scale.setScalar(1 + wob(3) * 0.025); z.arcs.forEach((m, k) => { m.material.opacity = k < P.help ? 1 : 0.28; m.material.color.set(k < P.help ? '#5dff9b' : '#ffffff'); });
+    if (P.caught) b.userData.body.rotation.z = wob(4) * 0.06; else b.userData.body.rotation.z = 0;
+    if (P.grace && !calm) b.userData.body.position.y += Math.abs(Math.sin(time * 12)) * 0.08;                // a happy hop: free, and safe for a moment
+  });
+  room.held = S.players.map((P) => P.item);
 }
 
 // ---- where things go: the touch pads get their part of the screen first, then the camera fits the whole floor into what is left
@@ -1398,6 +1499,7 @@ function layout() {
     const bh = Math.max(200, Math.min(330, H * 0.27)), w = (W - sl - sr) / 2; zones = [0, 1].map((p) => ({ x: sl + p * w, y: H - sb - bh, w, h: bh }));
     R = { x: sl + 4, y: st + bar, w: W - sl - sr - 8, h: H - st - sb - bar - bh - 4 }; hud = { x: 12, w: W - 24 };
   } else { R = { x: sl + 8, y: st + bar + 6, w: W - sl - sr - 16, h: H - st - sb - bar - 18 }; hud = { x: 20 + sl, w: W - 40 - sl - sr }; }
+  if (zones) zones.use = !!S.foes;
   pads.place(playing ? zones : null);
   Object.assign($('hud').style, { left: hud.x + 'px', width: hud.w + 'px', top: st + 3 + 'px', height: bar - 3 + 'px' });
   const tight = hud.w < 860, room4 = hud.w - 56;            // the pause button keeps its place
@@ -1428,16 +1530,17 @@ function aim(time) {
   camera.setViewOffset(W, H, view.off[0] * k, view.off[1] * k, W, H);
 }
 
-// ---- the players' inputs, kept apart from the game state: one { dir, grab } each, from the keyboard or that player's touch pad
-const KEYS = [{ KeyW: 0, KeyD: 1, KeyS: 2, KeyA: 3, Space: 'grab', KeyE: 'grab' }, { ArrowUp: 0, ArrowRight: 1, ArrowDown: 2, ArrowLeft: 3, Enter: 'grab', Slash: 'grab', ShiftRight: 'grab' }];
+// ---- the players' inputs, kept apart from the game state: one { dir, grab, use } each, from the keyboard or that player's touch pad
+const KEYS = [{ KeyW: 0, KeyD: 1, KeyS: 2, KeyA: 3, Space: 'grab', KeyE: 'grab', KeyQ: 'use', KeyF: 'use' }, { ArrowUp: 0, ArrowRight: 1, ArrowDown: 2, ArrowLeft: 3, Enter: 'grab', Slash: 'grab', ShiftRight: 'grab', Period: 'use', Backslash: 'use' }];
 const Input = {
-  down: [[], []], tap: [null, null], grab: [new Set(), new Set()],
+  down: [[], []], tap: [null, null], grab: [new Set(), new Set()], use: [false, false],
   // on two devices the friend's input comes over the line, and only the device that runs the rules ever asks for it
   read(p) { return Two.at === 'play' && p !== Two.me ? Two.friendInput() : this.mine(p); },
-  mine(p) { const t = pads.read(p), d = this.down[p]; return { dir: this.tap[p] ?? d[d.length - 1] ?? t.dir, grab: this.grab[p].size > 0 || t.grab }; },
+  mine(p) { const t = pads.read(p), d = this.down[p]; return { dir: this.tap[p] ?? d[d.length - 1] ?? t.dir, grab: this.grab[p].size > 0 || t.grab, use: this.use[p] || t.use }; },
   took(p) { if (Two.at === 'play' && p !== Two.me) { if (Two.friend) Two.friend.tap = null; return; } this.tap[p] = null; pads.took(p); },
+  usedUp(p) { if (Two.at === 'play' && p !== Two.me) { if (Two.friend) Two.friend.use = false; return; } this.use[p] = false; pads.usedUp(p); },
   takeTap(p) { const t = this.tap[p] ?? pads.tap(p); this.took(p); return t; },
-  clear() { this.down = [[], []]; this.tap = [null, null]; this.grab = [new Set(), new Set()]; pads.clear(); },
+  clear() { this.down = [[], []]; this.tap = [null, null]; this.grab = [new Set(), new Set()]; this.use = [false, false]; pads.clear(); },
 };
 
 /* ---- two devices, joined together (#404 part 2) ------------------------------------------------------------------------------
@@ -1446,7 +1549,8 @@ One device LEADS (Two.own): it runs Rules.step, picks the cube, starts again and
 player presses and shows the state it is sent; it never runs the rules, so the two can't disagree.
   leader   -> { t:'st', n, id, ep, me, col, run, at, lv, dz, stop, s }   the whole game, 30 times a second (a lost one doesn't matter)
                                                                  dz: only for a cube somebody made (#430), its code
-  follower -> { t:'st', n, run, d, g, k, kd, stop }                  direction held, grab, and the k-th quick press (kd: which way)
+  follower -> { t:'st', n, run, d, g, k, kd, u, stop }               direction held, grab, the k-th quick press (kd: which way), and the u-th press
+                                                                 of the button for what they hold
   both     -> { t:'hi', g, v, id, own, ep, on }                      once on meeting (on: in the middle of a cube);  { t:'bye' } on leaving
 Whoever starts leads as Player 1. The follower always holds the newest state, so if the leader's page is closed or reloaded the one
 who stayed leads from there and whoever joins with the pictures gets the free player. id names the puzzle, ep counts such changes.
@@ -1503,7 +1607,7 @@ const Net = {
 };
 const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
 // two pages only play together if their rules and levels are the same, letter for letter, and they speak the same messages
-const PAGE_V = (() => { let h = 0x811c9dc5; for (const c of '4' + $('cube-rules').textContent + $('cube-design').textContent) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193); return (h >>> 0).toString(36); })();
+const PAGE_V = (() => { let h = 0x811c9dc5; for (const c of '5' + $('cube-rules').textContent + $('cube-design').textContent) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193); return (h >>> 0).toString(36); })();
 // a state off the line, made again piece by piece from checked numbers; null if any part of it can't be true in level n
 function clean(s, n) {
   if (!s || typeof s !== 'object' || !Rules.has(n)) return null;
@@ -1530,6 +1634,20 @@ function clean(s, n) {
   const blocks = s.blocks.map((b) => body(b, false));
   if (players.includes(null) || blocks.includes(null)) return null;
   const S = { level: n, tick: s.tick, won: s.won, up: s.up, turn: s.turn, lifts, taken, opened, blocks, players, events: [] };
+  if (L.foes.length) {                                        // enemies (#432): what each player holds and whether they are caught, and what each enemy is doing
+    const kinds = Object.values(L.stands), at = (o) => cell(o.x, o.y), beside = (a, b) => Math.abs(a % L.w - b % L.w) + Math.abs(Math.floor(a / L.w) - Math.floor(b / L.w)) <= 1;
+    if (!Array.isArray(s.foes) || s.foes.length !== L.foes.length || !int(s.oops, 0, Rules.OOPS - 1)) return null;
+    for (const [p, P] of players.entries()) {
+      const Q = s.players[p]; if (!(Q.item === 0 || int(Q.item, 1, 3) && kinds.includes(Q.item)) || typeof Q.use !== 'boolean' || typeof Q.caught !== 'boolean' || !int(Q.help, 0, Rules.HELP - 1) || !int(Q.grace, 0, Rules.GRACE)) return null;
+      if (Q.use && !(Q.item === Rules.BUBBLE || Q.item === Rules.ICE) || Q.caught && (!L.ground.has(at(P)) || Q.grace || Q.use) || Q.help && !Q.caught) return null;
+      Object.assign(P, { item: Q.item, use: Q.use, caught: Q.caught, help: Q.help, grace: Q.grace });
+    }
+    if (s.oops && !players.every((P) => P.caught)) return null;
+    S.oops = s.oops; S.foes = s.foes.map((F, k) => { const D = L.foes[k];
+      return F && typeof F === 'object' && D.cells.includes(F.i) && D.cells.includes(F.to) && beside(F.i, F.to) && int(F.k, 0, D.chase ? 0 : D.cells.length - 1) && typeof F.back === 'boolean' && int(F.w, 0, Rules.PACE[+D.chase] - 1)
+        && (F.how === 0 ? F.left === 0 : int(F.how, 1, 3) && kinds.includes(F.how) && int(F.left, 1, Rules.HELD[F.how]) && F.to === F.i && F.w === 0) ? { i: F.i, to: F.to, k: F.k, back: F.back, w: F.w, how: F.how, left: F.left } : null; });
+    if (S.foes.includes(null)) return null;
+  }
   return S.won && !(Rules.home(S) && players.every((P) => P.m === 0 && !P.zap) && !S.turn) ? null : S;
 }
 // a room code is 4 of these pictures
@@ -1545,7 +1663,7 @@ const pic = (i) => `<svg viewBox="0 0 24 24" role="img" aria-label="${PICS[i][0]
 const Two = {
   page: 'off', entry: [], msg: '', hosting: false,                            // the panel: off (Host or Join) | join | connecting | (joined) wait, back, pick, rest
   sid: 0, ep: 0, own: false, me: 0, col: null, run: 0, at: null, lv: 0, dz: null,       // the puzzle being shared; sid 0: none. at: null | 'pick' | 'play'
-  code: null, friend: null, paused: false, over: false, saw: -1, left: false, met: false, alone: false, goneAt: 0, away: false, tries: 0, fulls: 0, n: 0, taps: 0, tapDir: 0, queue: [], clock: 0, timer: 0, wait: 0, lastPulse: 0,
+  code: null, friend: null, paused: false, over: false, saw: -1, left: false, met: false, alone: false, goneAt: 0, away: false, tries: 0, fulls: 0, n: 0, taps: 0, tapDir: 0, uses: 0, queue: [], clock: 0, timer: 0, wait: 0, lastPulse: 0,
   follows() { return this.at === 'play' && !this.own; },
 
   // ---- starting, joining, leaving
@@ -1585,7 +1703,7 @@ const Two = {
     if (full) this.meet(false); else { this.goneAt ||= Date.now(); this.sync(); }
   },
   meet(stayed) {                                              // both are in the room: each says hi, and nothing else counts until then
-    this.friend = { stayed, hi: false, since: performance.now(), n: -1, run: -1, stop: false, d: null, g: false, k: null, tap: null, heard: 0, bye: false, on: this.at === 'play' && !(this.queue[this.queue.length - 1] ?? S).won };
+    this.friend = { stayed, hi: false, since: performance.now(), n: -1, run: -1, stop: false, d: null, g: false, k: null, tap: null, u: null, use: false, heard: 0, bye: false, on: this.at === 'play' && !(this.queue[this.queue.length - 1] ?? S).won };
     this.page = 'joined'; this.msg = '';                      // (a friend can walk in while this player is at the keypad)
     Net.send({ t: 'hi', g: 'cc', v: PAGE_V, id: this.sid, own: this.own, ep: this.ep, on: this.friend.on });
     this.sync();
@@ -1639,10 +1757,10 @@ const Two = {
   pick(n) { if (!this.own) return; clearTimeout(doneTimer); Object.assign(this, { at: 'pick', lv: n, run: this.run + 1, paused: false, over: false }); this.look(); this.pulse(); this.sync(); },
   look() { choose(this.lv); view.wonAt = 0; S = Rules.start(this.lv); paint(); build(S); },             // the cube from outside
   stop(on) { this.paused = on; this.letGo(); this.sync(); this.pulse(); },
-  letGo() { const F = this.friend; if (F) { F.d = F.tap = null; F.g = false; } },
+  letGo() { const F = this.friend; if (F) { F.d = F.tap = null; F.g = F.use = false; } },
   friendInput() {                                             // a quick press waits its turn; a held key only counts while word of it is fresh
-    const F = this.friend; if (!F?.hi || F.stop) return { dir: null, grab: false };
-    const fresh = performance.now() - F.heard < 1000; return { dir: F.tap ?? (fresh ? F.d : null), grab: F.g && (fresh || F.tap != null) };
+    const F = this.friend; if (!F?.hi || F.stop) return { dir: null, grab: false, use: false };
+    const fresh = performance.now() - F.heard < 1000; return { dir: F.tap ?? (fresh ? F.d : null), grab: F.g && (fresh || F.tap != null), use: F.use };
   },
 
   // 30 times a second: say how it is here, and notice a line that has gone quiet
@@ -1655,16 +1773,16 @@ const Two = {
     const stop = this.paused || document.hidden;
     if (this.own) { const s = this.at === 'play' ? { ...S, events: undefined, level: undefined } : null; Net.send({ t: 'st', n: ++this.n, id: this.sid, ep: this.ep, me: this.me, col: this.col, run: this.run, at: this.at, lv: this.lv, ...(this.lv === Rules.DESIGN && { dz: this.dz }), stop, s }); return; }
     let I = { dir: null, grab: false };
-    if (this.at === 'play' && view.state === 'play') { const k = Input.takeTap(this.me); if (k != null) { this.taps++; this.tapDir = k; } I = Input.mine(this.me); }
-    Net.send({ t: 'st', n: ++this.n, run: this.run, d: I.dir, g: I.grab, k: this.taps, kd: this.tapDir, stop });
+    if (this.at === 'play' && view.state === 'play') { const k = Input.takeTap(this.me); if (k != null) { this.taps++; this.tapDir = k; } I = Input.mine(this.me); if (I.use) { this.uses++; Input.usedUp(this.me); } }
+    Net.send({ t: 'st', n: ++this.n, run: this.run, d: I.dir, g: I.grab, k: this.taps, kd: this.tapDir, u: this.uses, stop });
   },
   onSt(m) {
     const F = this.friend; if (!F?.hi || !int(m.n, 0, 2 ** 48) || (F.n >= 0 && (m.n <= F.n || m.n > F.n + 1e5)) || typeof m.stop !== 'boolean' || !int(m.run, 0, 1e9)) return;
     if (this.own) {                                           // the friend's presses, and only presses
-      if (!(m.d === null || int(m.d, 0, 3)) || typeof m.g !== 'boolean' || !int(m.k, 0, 2 ** 48) || !int(m.kd, 0, 3)) return;
+      if (!(m.d === null || int(m.d, 0, 3)) || typeof m.g !== 'boolean' || !int(m.k, 0, 2 ** 48) || !int(m.kd, 0, 3) || !int(m.u, 0, 2 ** 48)) return;
       F.n = m.n; F.heard = performance.now(); const was = F.stop; F.stop = m.stop;
       const now = m.run === this.run && this.at === 'play';   // a press meant for the last cube doesn't count in this one
-      F.d = now ? m.d : null; F.g = now && m.g; if (F.k !== null && m.k !== F.k && now) F.tap = m.kd; F.k = m.k;
+      F.d = now ? m.d : null; F.g = now && m.g; if (F.k !== null && m.k !== F.k && now) F.tap = m.kd; F.k = m.k; if (F.u !== null && m.u !== F.u && now) F.use = true; F.u = m.u;
       if (was !== F.stop) { this.letGo(); this.sync(); }
       return;
     }
@@ -1702,6 +1820,11 @@ const Two = {
     if (S.players.some((P, p) => P.zap > was.players[p].zap)) Sound.zap(); if (S.blocks.some((b, i) => b.x !== was.blocks[i].x || b.y !== was.blocks[i].y)) Sound.push();
     const did = (how) => [...S.players, ...S.blocks].some((o, i) => { const w = [...was.players, ...was.blocks][i]; return o.how === how && o.m > 0 && (w.how !== how || w.x !== o.x || w.y !== o.y); });
     if (did(3)) Sound.pop(); if (did(6)) Sound.boing(); if (S.up !== was.up) Sound.flip(); if (S.lifts.some((l, k) => l.i !== was.lifts[k].i)) Sound.lift();
+    if (S.foes) {
+      const P = (f) => S.players.some((q, p) => f(q, was.players[p])), F = (f) => S.foes.some((q, k) => f(q, was.foes[k]));
+      if (P((a, b) => a.item && a.item !== b.item)) Sound.take(); if (P((a, b) => a.caught && !b.caught)) Sound.caught(); if (P((a, b) => a.grace > b.grace)) Sound.freed();
+      if (F((a, b) => !b.how && (a.how === 1 || a.how === 2))) Sound.shot(); if (F((a, b) => !b.how && a.how === 3)) Sound.bump(); if (F((a, b) => b.how && !a.how)) Sound.loose();
+    }
     if (S.won && !view.wonAt) { Sound.won(); win(this.saw === this.run); }
     [0, 1].forEach(offer);
   },
@@ -1763,7 +1886,7 @@ const Two = {
   status() {
     const F = this.friend;
     return { page: this.page, screen: view.state !== 'two' ? view.state : this.page === 'joined' ? this.sub : this.page, msg: this.msg, code: this.code, sid: this.sid, own: this.own, me: this.me, at: this.at, lv: this.lv, run: this.run, ep: this.ep, away: this.away, alone: this.isAlone(), tries: this.tries, paused: this.paused, taps: this.taps, col: this.col,
-      friend: F ? { hi: F.hi, stop: F.stop, d: F.d, g: F.g, k: F.k, tap: F.tap, n: F.n } : null };
+      friend: F ? { hi: F.hi, stop: F.stop, d: F.d, g: F.g, k: F.k, tap: F.tap, n: F.n, u: F.u, use: F.use } : null };
   },
 };
 $('two').onclick = (e) => { const b = e.target.closest('button'); if (b && !b.disabled) Two.act(b.dataset.a, +b.dataset.i); };
@@ -1772,7 +1895,13 @@ $('two').onclick = (e) => { const b = e.target.closest('button'); if (b && !b.di
 let S = Rules.start(0), manual = false, acc = 0, last = 0, now = 0, picked = Math.max(0, Save.d.done.findIndex((d, n) => !d && unlocked(n))),      // the first cube not finished yet
   hintUntil = 0, doneTimer = 0;
 const choose = (n) => { if (n < Rules.LEVELS.length) picked = n; };      // a cube somebody made is never the one chosen on the title screen
-const offer = (p) => { const on = view.state === 'play' && !S.won && (Two.at !== 'play' || p === Two.me) && Rules.blockBeside(S, p) >= 0; pads.offerGrab(p, on); $('tip' + p).classList.toggle('on', on); };
+const offer = (p) => { const on = view.state === 'play' && !S.won && (Two.at !== 'play' || p === Two.me) && Rules.blockBeside(S, p) >= 0; pads.offerGrab(p, on); $('tip' + p).classList.toggle('on', on); offerUse(p); };
+// what a player can do with what they hold: a button on a touch screen, the key on a keyboard. A shield works by itself
+function offerUse(p) {
+  const P = S.players[p], on = S.foes && view.state === 'play' && !S.won && !P.caught && (Two.at !== 'play' || p === Two.me) && (P.item === Rules.BUBBLE || P.item === Rules.ICE), k = on ? P.item : 0, ready = on && Rules.aim(S, p) >= 0, tip = $('tipu' + p);
+  pads.offerUse(p, k, k && THING[k].svg + THING[k].name.toUpperCase(), k && THING[k].col, ready);
+  tip.classList.toggle('on', on); tip.classList.toggle('dim', !ready); if (k && tip.lastElementChild.textContent !== THING[k].name) tip.lastElementChild.textContent = THING[k].name;
+}
 function plateSounds() {
   const was = room.downWas, down = {};
   for (const p of room.plates) down[p.id] = Rules.pressed(S, p.id);
@@ -1781,9 +1910,10 @@ function plateSounds() {
 }
 function tick() {
   if (view.state !== 'play' || S.won || Two.follows()) return;           // on two devices only one of them runs the rules
-  Rules.step(S, [Input.read(0), Input.read(1)]);
+  const rolling = S.turn > 0; Rules.step(S, [Input.read(0), Input.read(1)]);
+  if (!rolling && !S.turn) [0, 1].forEach((p) => Input.usedUp(p));      // the rules have it now, or it had nothing to use
   // a quick press is used up when the rules take it. One made during a slide, a ride or the room turning over waits until then
-  S.players.forEach((P, p) => { if (P.zap || S.events.some((e) => e.t === 'act' && e.p === p)) Input.took(p); });
+  S.players.forEach((P, p) => { if (P.zap || P.caught || S.events.some((e) => e.t === 'act' && e.p === p)) Input.took(p); });
   plateSounds();
   for (const e of S.events) { Sound[e.t]?.(); if (e.t === 'key' || e.t === 'unlock') { showKeys(); hintUntil = Math.min(hintUntil, now + 0.01); } if (e.t === 'won') win(); }
   [0, 1].forEach(offer);
@@ -1858,10 +1988,10 @@ addEventListener('keydown', (e) => {
   KEYS.forEach((K, q) => {
     const k = K[e.code], p = whose(q); if (k === undefined) return; e.preventDefault();
     if (view.touch && !pads.state.some((z) => z.dir != null)) { view.touch = false; layout(); }
-    if (k === 'grab') Input.grab[p].add(e.code); else if (!e.repeat) { Input.down[p] = Input.down[p].filter((d) => d !== k).concat(k); Input.tap[p] = k; }
+    if (k === 'grab') Input.grab[p].add(e.code); else if (k === 'use') { if (!e.repeat) Input.use[p] = true; } else if (!e.repeat) { Input.down[p] = Input.down[p].filter((d) => d !== k).concat(k); Input.tap[p] = k; }
   });
 });
-addEventListener('keyup', (e) => KEYS.forEach((K, q) => { const k = K[e.code], p = whose(q); if (k === undefined) return; if (k === 'grab') Input.grab[p].delete(e.code); else Input.down[p] = Input.down[p].filter((d) => d !== k); }));
+addEventListener('keyup', (e) => KEYS.forEach((K, q) => { const k = K[e.code], p = whose(q); if (k === undefined) return; if (k === 'grab') Input.grab[p].delete(e.code); else if (k !== 'use') Input.down[p] = Input.down[p].filter((d) => d !== k); }));
 addEventListener('pointerdown', (e) => { Sound.wake(); if (e.pointerType === 'touch' && !view.touch) { view.touch = true; layout(); } }, true);
 addEventListener('blur', () => { Input.clear(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); Two.seen(); });
