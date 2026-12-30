@@ -151,11 +151,20 @@ Map letters:  # wall   . floor   1 2 where the players start   E the way out (bo
   a b c d   floor buttons: door A B C D is open while a player or a block is on a button with its letter
   k m       keys: the first player to touch lock K or M with that key opens it for good. Keys are shared.
   o         a block: walk into it to push it; hold grab and walk away from it to pull it
+  ~         ice: whoever or whatever moves on to it slides on until it is off the ice or something is in the way. Nobody slides while pulling
+  t s       teleporters, two squares of each letter: stepping on one brings you to its twin. While the twin is taken you wait on it
+  _         a hole: nothing gets in or falls in. Only a platform crosses it
+  v ^       pillars: v stands up while gravity is the usual way, ^ while it is flipped. One that comes up under somebody lifts them on top
+  g         the gravity switch: stepping on it (or a block landing on it) turns gravity over for everybody. Nobody changes square
+Platforms: { id, x, y, dir, n } starts on hole square x, y. While a button with its letter is held it goes n squares that way and waits
+there; when the button is let go it comes back. It carries one player or one block, and never sets off while somebody is stepping on or off.
+Ice, teleporters, holes and gravity switches only have room for one, player or block. On other floor two players can stand side by side.
 Lasers: { x, y, dir } is the wall square a beam comes out of. on/off/at (in moves) make it blink; without them it stays on.
 A block, a wall or a closed door stops a beam. A hit only sends that player back to the last square they stood on outside every beam.
 =========================================================================== */
 const Rules = (() => {
-  const MOVE = 12, DIZZY = 36;                       // ticks: one square, and the pause after a laser hit
+  const MOVE = 12, DIZZY = 36, TURN = 48;            // ticks: one square, the pause after a laser hit, and the room turning over
+  const SLIDE = 1, WAIT = 2, POP = 3, RIDE = 4;      // how a body is moving when it isn't its own doing (0: it is, or it stands still). WAIT: on a teleporter, for its twin to be free
   const DX = [0, 1, 0, -1], DY = [-1, 0, 1, 0];
   const LEVELS = [
     { name: 'Hold the Door', hint: 'One holds the button. One goes through.',
@@ -223,7 +232,7 @@ const Rules = (() => {
   function level(n) {
     if (cache[n]) return cache[n];
     const D = LEVELS[n], h = D.map.length, w = D.map[0].length;
-    const L = { n, w, h, name: D.name, hint: D.hint, tile: D.map.join('').split(''), lasers: D.lasers, starts: [], blocks: [], keys: [], exits: [], plates: [], doors: [] };
+    const L = { n, w, h, name: D.name, hint: D.hint, tile: D.map.join('').split(''), lasers: D.lasers, starts: [], blocks: [], keys: [], exits: [], plates: [], doors: [], lifts: D.lifts || [], twin: {} };
     L.tile.forEach((c, i) => {
       if (c === '1' || c === '2') L.starts[c - 1] = i;
       else if (c === 'o') L.blocks.push(i);
@@ -231,6 +240,7 @@ const Rules = (() => {
       else if (c === 'E') L.exits.push(i);
       else if (c >= 'a' && c <= 'd') L.plates.push({ i, id: c });
       else if (c >= 'A' && c <= 'Z') L.doors.push({ i, id: c.toLowerCase(), lock: c === 'K' || c === 'M' });
+      else if (c === 't' || c === 's') { const j = L.tile.findIndex((q, k) => q === c && k !== i); L.twin[i] = j; }
       if ('12okm'.includes(c)) L.tile[i] = '.';
     });
     L.danger = new Set(); L.steady = new Set();       // every square a beam could ever reach / a beam that never blinks could reach
@@ -240,8 +250,8 @@ const Rules = (() => {
   const inside = (L, x, y) => x >= 0 && y >= 0 && x < L.w && y < L.h;
 
   function start(n) {
-    const L = level(n), body = (i) => ({ x: i % L.w, y: Math.floor(i / L.w), px: i % L.w, py: Math.floor(i / L.w), m: 0 });
-    return { level: n, tick: 0, won: false, taken: [], opened: [], blocks: L.blocks.map(body),
+    const L = level(n), body = (i) => ({ x: i % L.w, y: Math.floor(i / L.w), px: i % L.w, py: Math.floor(i / L.w), m: 0, how: 0 });
+    return { level: n, tick: 0, won: false, up: false, turn: 0, lifts: L.lifts.map(() => ({ i: 0, from: 0, m: 0 })), taken: [], opened: [], blocks: L.blocks.map(body),
       players: L.starts.map((i) => ({ ...body(i), dir: 0, zap: 0, safe: i, grip: false })), events: [] };
   }
 
@@ -266,42 +276,71 @@ const Rules = (() => {
     return pressed(S, id);
   }
   const isDoor = (t) => t >= 'A' && t <= 'Z' && t !== 'E';
-  const isOpen = (S, x, y) => { const L = level(S.level); if (!inside(L, x, y)) return false; const t = L.tile[y * L.w + x]; return t !== '#' && (!isDoor(t) || doorOpen(S, x, y)); };
+  const isUp = (S, t) => t === (S.up ? '^' : 'v');    // does a pillar with this letter stand up now?
+  // could a beam pass? And could somebody walk there: a hole is no way through unless a platform is waiting there, not just passing
+  const clear = (S, x, y) => { const L = level(S.level); if (!inside(L, x, y)) return false; const t = L.tile[y * L.w + x]; return t !== '#' && !isUp(S, t) && (!isDoor(t) || doorOpen(S, x, y)); };
+  const isOpen = (S, x, y) => clear(S, x, y) && (at(S, x, y) !== '_' || S.lifts.some((l, k) => l.m === 0 && l.i === goal(S, k) && liftCell(S, k) === y * level(S.level).w + x));
+  const at = (S, x, y) => { const L = level(S.level); return inside(L, x, y) ? L.tile[y * L.w + x] : '#'; };
+  const liftCell = (S, k, i = S.lifts[k].i) => { const L = level(S.level), z = L.lifts[k]; return (z.y + DY[z.dir] * i) * L.w + z.x + DX[z.dir] * i; };
+  const goal = (S, k) => { const z = level(S.level).lifts[k]; return pressed(S, z.id) ? z.n : 0; };      // where platform k should be waiting now
+  const single = (t) => t !== undefined && '~ts_g'.includes(t);                 // room for one
+  // is anybody or anything but `me` on this square, or a player (or something being teleported) still leaving it?
+  const taken = (S, x, y, me) => S.players.some((q) => q !== me && stillIn(q, x, y)) || S.blocks.some((b) => b !== me && ((b.x === x && b.y === y) || (b.how === POP && stillIn(b, x, y))));
   const lit = (z, tick) => !z.on || (Math.floor(tick / MOVE) + z.at) % (z.on + z.off) < z.on;
   // the squares a beam covers now: from its wall square on, until a wall, a closed door or a block
   function beam(S, z) {
     const L = level(S.level), out = [];
-    for (let x = z.x + DX[z.dir], y = z.y + DY[z.dir]; isOpen(S, x, y) && !blockAt(S, x, y); x += DX[z.dir], y += DY[z.dir]) out.push(y * L.w + x);
+    for (let x = z.x + DX[z.dir], y = z.y + DY[z.dir]; clear(S, x, y) && !blockAt(S, x, y); x += DX[z.dir], y += DY[z.dir]) out.push(y * L.w + x);
     return out;
   }
+
+  function go(o, x, y, how = 0) { o.px = o.x; o.py = o.y; o.x = x; o.y = y; o.m = MOVE; o.how = how; }
 
   // ---- one player's move: returns true if the player moved. The only place a body changes square, apart from sendBack.
   function move(S, p, dir, grab) {
     const L = level(S.level), P = S.players[p], nx = P.x + DX[dir], ny = P.y + DY[dir];
-    const go = (o, x, y) => { o.px = o.x; o.py = o.y; o.x = x; o.y = y; o.m = MOVE; };
-    const someoneIn = (x, y) => S.players.some((q) => stillIn(q, x, y));
     const held = grab && dir === (P.dir + 2) % 4 ? blockAt(S, P.x + DX[P.dir], P.y + DY[P.dir]) : null;   // walking away from a grabbed block
     if (!held) P.dir = dir;
     const t = inside(L, nx, ny) ? L.tile[ny * L.w + nx] : '#', id = t.toLowerCase();
     if ((t === 'K' || t === 'M') && !S.opened.includes(id) && S.taken.includes(id)) { S.opened.push(id); S.events.push({ t: 'unlock', id, p }); }
     if (!isOpen(S, nx, ny)) return false;
-    const b = blockAt(S, nx, ny);
+    const b = blockAt(S, nx, ny), ice = (x, y) => (at(S, x, y) === '~' ? SLIDE : 0);
+    if (single(t) && (S.players.some((q) => q !== P && stillIn(q, nx, ny)) || S.blocks.some((q) => q !== b && q.how === POP && stillIn(q, nx, ny)))) return false;
     if (b) {
       const bx = nx + DX[dir], by = ny + DY[dir];
-      if (held || b.m > 0 || !isOpen(S, bx, by) || blockAt(S, bx, by) || someoneIn(bx, by) || L.tile[by * L.w + bx] === 'E') return false;   // never onto the way out
-      go(b, bx, by); S.events.push({ t: 'push', p });
+      if (held || b.m > 0 || !isOpen(S, bx, by) || taken(S, bx, by, b) || L.tile[by * L.w + bx] === 'E') return false;   // never onto the way out
+      go(b, bx, by, ice(bx, by)); S.events.push({ t: 'push', p });
     }
     const ox = P.x, oy = P.y;
     if (held && (held.m > 0 || S.players.some((q) => q !== P && stillIn(q, ox, oy)) || L.tile[oy * L.w + ox] === 'E')) return false;
-    go(P, nx, ny);
+    go(P, nx, ny, held ? 0 : ice(nx, ny));                                       // hold on to a block and neither of you slides
     if (held) { go(held, ox, oy); S.events.push({ t: 'push', p }); }
     return true;
   }
   // a player has reached a square without being hit on the way: it may be their new safe square, or hold a key
   function arrive(S, p) {
     const L = level(S.level), P = S.players[p], i = cell(L, P);
-    if (!L.danger.has(i)) P.safe = i;
+    if (!L.danger.has(i) && L.tile[i] !== '_') P.safe = i;
     for (const k of L.keys) if (k.i === i && !S.taken.includes(k.id)) { S.taken.push(k.id); S.events.push({ t: 'key', id: k.id, p }); }
+  }
+  // A body's square is done: does it slide on, or go through a teleporter, or turn gravity over? None of it needs a player to press anything
+  function land(S, o) {
+    const L = level(S.level), t = L.tile[cell(L, o)], dx = o.x - o.px, dy = o.y - o.py, x = o.x + dx, y = o.y + dy, was = o.how; o.how = 0;
+    if (was === SLIDE && t === '~' && isOpen(S, x, y) && !taken(S, x, y, o) && !(at(S, x, y) === 'E' && S.blocks.includes(o))) go(o, x, y, SLIDE);
+    else if (was !== POP && L.twin[cell(L, o)] !== undefined) o.how = WAIT;
+    else if (t === 'g' && !S.turn) { S.up = !S.up; S.turn = TURN; S.events.push({ t: 'flip' }); }
+  }
+  // the platforms set off, one square at a time, with whoever is on them; then whoever waits on a teleporter goes if its twin is free
+  function carry(S) {
+    const L = level(S.level), all = [...S.players, ...S.blocks];
+    S.lifts.forEach((l, k) => {
+      if (l.m > 0) return;
+      const to = goal(S, k); l.from = l.i; if (l.i === to) return;
+      const here = liftCell(S, k), on = all.filter((o) => cell(L, o) === here || (o.m > 0 && o.py * L.w + o.px === here)); if (on.some((o) => o.m > 0)) return;
+      l.i += Math.sign(to - l.i); l.m = MOVE; const c = liftCell(S, k); for (const o of on) go(o, c % L.w, Math.floor(c / L.w), RIDE);
+      S.events.push({ t: 'lift' });
+    });
+    for (const o of all) if (o.how === WAIT && o.m === 0) { const j = L.twin[cell(L, o)], x = j % L.w, y = Math.floor(j / L.w); if (!taken(S, x, y, o)) { go(o, x, y, POP); S.events.push({ t: 'pop' }); } }
   }
   // a laser hit: back to the last safe square (or, if a block is there now, the nearest free square to it)
   function sendBack(S, p) {
@@ -309,10 +348,10 @@ const Rules = (() => {
     let to = P.safe;
     while (q.length) {
       const i = q.shift(), x = i % L.w, y = Math.floor(i / L.w);
-      if (!blockAt(S, x, y) && !L.danger.has(i)) { to = i; break; }
+      if (!blockAt(S, x, y) && !L.danger.has(i) && !(single(L.tile[i]) && (L.tile[i] === '_' || taken(S, x, y, P)))) { to = i; break; }
       for (let d = 0; d < 4; d++) { const j = i + DX[d] + DY[d] * L.w; if (isOpen(S, x + DX[d], y + DY[d]) && !seen.has(j)) { seen.add(j); q.push(j); } }
     }
-    P.px = P.x; P.py = P.y; P.x = to % L.w; P.y = Math.floor(to / L.w); P.m = 0; P.zap = DIZZY; P.safe = to;
+    P.px = P.x; P.py = P.y; P.x = to % L.w; P.y = Math.floor(to / L.w); P.m = 0; P.how = 0; P.zap = DIZZY; P.safe = to;
     S.events.push({ t: 'zap', p });
   }
   const home = (S) => S.players.every((P) => level(S.level).tile[cell(level(S.level), P)] === 'E');
@@ -320,14 +359,18 @@ const Rules = (() => {
   function step(S, inputs) {
     S.events = [];
     if (S.won) return S;
-    for (const b of S.blocks) if (b.m > 0) b.m--;
-    S.players.forEach((P, p) => { if (P.m > 0 && --P.m === 0) arrive(S, p); });
+    if (S.turn > 0) { S.turn--; S.tick++; return S; }             // the room is turning over: everything waits
+    for (const l of S.lifts) if (l.m > 0) l.m--;
+    for (const b of S.blocks) if (b.m > 0 && --b.m === 0) land(S, b);
+    S.players.forEach((P, p) => { if (P.m > 0 && --P.m === 0) { arrive(S, p); land(S, P); } });
+    if (S.turn > 0) { S.tick++; return S; }
+    carry(S);
     S.players.forEach((P, p) => {
       const I = inputs[p] || {};
       if (P.zap > 0) { P.zap--; return; }
       const b = I.grab ? blockBeside(S, p) : -1;
       if (P.m === 0 && b >= 0) P.dir = b;             // taking hold turns the player to the block
-      if (P.m === 0 && I.dir != null) move(S, p, I.dir, !!I.grab);
+      if (P.m === 0 && I.dir != null) { S.events.push({ t: 'act', p }); move(S, p, I.dir, !!I.grab); }
       P.grip = b >= 0 && blockBeside(S, p) >= 0;
     });
     const L = level(S.level);
@@ -339,7 +382,7 @@ const Rules = (() => {
     if (home(S) && S.players.every((P) => P.m === 0 && !P.zap)) { S.won = true; S.events.push({ t: 'won' }); }
     return S;
   }
-  return { MOVE, DX, DY, LEVELS, level, start, step, move, arrive, sendBack, pressed, doorOpen, isOpen, isDoor, blockAt, blockBeside, lit, beam, home };
+  return { MOVE, TURN, DX, DY, LEVELS, level, start, step, move, arrive, land, carry, sendBack, pressed, doorOpen, isOpen, isDoor, isUp, single, liftCell, blockAt, blockBeside, lit, beam, home };
 })();
 </script>
 
