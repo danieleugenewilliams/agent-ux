@@ -32,3 +32,16 @@ export function withLevels(text, k) {
 }
 // the page as it was with its first five levels (#423): for saves and devices that still have it
 export const oldPage = () => execFileSync('git', ['-C', path.dirname(fileURLToPath(import.meta.url)), 'show', 'dcdb9f6:../cube-cooperation.html'], { maxBuffer: 1 << 26 });
+
+export const bodiesOf = (S) => [...S.players, ...S.blocks];
+// is anybody where they can't be? Players may share ordinary floor, as they always could; everything else has a square to itself
+export function clash(Rules, S) {
+  const L = Rules.level(S.level), all = bodiesOf(S), c = (o) => o.y * L.w + o.x;
+  for (let i = 0; i < all.length; i++) {
+    const t = L.tile[c(all[i])];
+    if (t === undefined || t === '#' || (t === '_' && !S.lifts.some((l, k) => Rules.liftCell(S, k) === c(all[i])))) return `body ${i} is on ${t}`;
+    for (let j = i + 1; j < all.length; j++) if (c(all[i]) === c(all[j]) && (i > 1 || j > 1 || Rules.single(t))) return `bodies ${i} and ${j} are in one square`;
+  }
+  return null;
+}
+export const waiting = (Rules, S) => { const T = JSON.parse(JSON.stringify(S)); Rules.carry(T); return bodiesOf(T).some((o) => o.m) || T.lifts.some((l) => l.m); };   // a teleporter that's just about to go

@@ -94,6 +94,53 @@
   .grab svg { width: 28px; height: 28px; }
   #loading { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; text-align: center; padding: 20px; background: var(--ink); font-size: 22px; }
   @media (prefers-reduced-motion: reduce) { #hint { transition: none; } }
+
+  /* the level designer (#430): the list of cubes, the editor and its little panel. The squares get all the room there is */
+  #make { background: rgba(20,33,58,.88); }
+  .cubes { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; max-width: 760px; }
+  .cube { position: relative; width: 104px; height: 104px; padding: 8px; border-radius: 16px; background: var(--h, #31466f); box-shadow: 0 5px 0 rgba(0,0,0,.35); } .cube.on { outline: 4px solid #fff; outline-offset: 2px; }
+  .cube > svg { display: block; width: 88px; height: 88px; border-radius: 6px; }
+  .badge { position: absolute; right: -6px; bottom: -6px; width: 40px; height: 40px; border-radius: 12px; background: var(--paper); display: grid; place-items: center; } .badge svg { width: 28px; height: 28px; }
+  .cube.size { width: 128px; height: auto; } .cube.size > svg { width: 112px; height: 112px; margin-bottom: 6px; }
+  textarea { width: min(560px, 88vw); height: 128px; padding: 12px; border: 0; border-radius: 14px; background: var(--paper); color: var(--ink); font: 700 20px/1.4 ui-monospace, Menlo, Consolas, monospace; resize: none; user-select: text; -webkit-user-select: text; }
+  #edit { position: fixed; inset: 0; z-index: 30; display: none; background: var(--ink); justify-content: center; align-items: center; gap: 8px; padding: calc(6px + var(--st)) calc(6px + var(--sr)) calc(6px + var(--sb)) calc(6px + var(--sl)); }
+  #edit.on { display: flex; }
+  #board { flex: none; width: min(100vh - 12px - var(--st) - var(--sb), 100vw - 308px - var(--sl) - var(--sr), 860px); aspect-ratio: 1; }
+  @supports (height: 100dvh) { #board { width: min(100dvh - 12px - var(--st) - var(--sb), 100vw - 308px - var(--sl) - var(--sr), 860px); } }
+  #board svg { display: block; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+  #tools { flex: 0 1 380px; min-width: 288px; display: flex; flex-direction: column; gap: 5px; }
+  #tools .bar { display: flex; gap: 4px; justify-content: space-between; }
+  .kit { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
+  .t { min-width: 44px; height: 44px; padding: 3px; border-radius: 10px; background: #31466f; display: grid; place-items: center; }
+  .t svg { width: 34px; height: 34px; border-radius: 5px; } .t.on { background: var(--go); } .t:disabled { opacity: .3; cursor: default; }
+  .bar .t { flex: 1; } .bar .t svg { width: 26px; height: 26px; } .bar .go { flex: 2; font-size: 19px; font-weight: 900; } .bar .play { background: var(--go); color: var(--ink); }
+  #kinds { min-height: 44px; } #tip { min-height: 40px; margin: 0; font-size: 14px; line-height: 20px; font-weight: 500; text-align: center; } #tip b { font-weight: 900; } #tip.say { color: #ffd98a; font-weight: 700; }
+  @media (min-height: 560px) and (min-width: 1000px) { .t { height: 56px; } .t svg { width: 44px; height: 44px; } #tools { gap: 12px; } #tip { font-size: 17px; line-height: 24px; min-height: 72px; } }
+  @media (max-aspect-ratio: 1/1) {
+    #edit { flex-direction: column; } #board { width: min(100vw - 12px, 100vh - 350px - var(--st) - var(--sb)); } #tools { flex: none; width: min(100%, 640px); }
+    .kit { grid-template-columns: repeat(7, 1fr); }
+    @supports (height: 100dvh) { #board { width: min(100vw - 12px, 100dvh - 350px - var(--st) - var(--sb)); } }
+    @media (min-width: 700px) { .t { height: 56px; } .t svg { width: 44px; height: 44px; } #tools { gap: 10px; } #tip { font-size: 18px; line-height: 24px; } #board { width: min(100vw - 12px, 100vh - 440px); } }
+  }
+  #pop { position: fixed; inset: 0; z-index: 40; display: none; overflow: auto; padding: 14px; background: rgba(10,17,32,.72); } #pop.on { display: flex; }
+  #pop > .in { margin: auto; max-width: 620px; padding: 20px 22px; border-radius: 22px; background: #1d2d50; display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; }
+  #pop h2 { font-size: clamp(26px, 6vmin, 42px); } #pop p { margin: 0; text-wrap: balance; }
+  .mark { width: 60px; height: 60px; border-radius: 50%; display: grid; place-items: center; font-size: 38px; font-weight: 900; line-height: 1; background: #5b6785; } .mark.yes { background: #2fbf71; } .mark.no { background: #ff6b4a; }
+  .choose { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; } .choose .t { width: 48px; height: 48px; } .choose .t.on { box-shadow: 0 0 0 4px #fff; } .choose i { width: 32px; height: 32px; border-radius: 9px; background: var(--h); }
+  @media (max-height: 460px) { #pop > .in { padding: 12px 18px; gap: 8px; } .mark { width: 44px; height: 44px; font-size: 28px; } textarea { height: 84px; } #make .in { gap: 10px; } }
+
+  /* the paper: the sheet and nothing else, one US Letter page, black on white */
+  #sheet { display: none; }
+  @media print {
+    @page { size: letter portrait; margin: 0.4in; }
+    html, body { height: auto; overflow: visible; background: #fff; color: #000; }
+    body > :not(#sheet) { display: none !important; }
+    #sheet { display: block; width: 7.7in; height: 10.1in; overflow: hidden; font: 500 9.5pt/1.2 'Rubik', system-ui, sans-serif; color: #000; }
+    #sheet h1 { font-size: 19pt; margin: 0 0 .06in; letter-spacing: 0; } #sheet .top { display: flex; gap: .2in; } #sheet .top > svg { width: 5.5in; height: 5.5in; flex: none; }
+    #sheet .side { flex: 1; display: flex; flex-direction: column; } #sheet .side p { margin: 0 0 .1in; } #sheet .lines { flex: 1; background: repeating-linear-gradient(#fff 0 .31in, #888 .31in .32in); print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+    #sheet .key { display: grid; grid-template-columns: 1fr 1fr; gap: .05in .22in; margin-top: .1in; } #sheet .key div { display: flex; align-items: center; gap: .08in; break-inside: avoid; } #sheet .key .s { display: flex; flex: none; gap: .03in; min-width: .37in; } #sheet .key svg { width: .35in; height: .35in; }
+    #sheet .key b { font-weight: 900; }
+  }
 </style>
 <script type="importmap">
 { "imports": {
@@ -110,7 +157,7 @@
   <h1><span>Cube</span> <span>Cooperation</span></h1>
   <div class="who" id="who"></div>
   <div class="levels" id="levels"></div>
-  <div class="row"><button class="big" id="playBtn">Play</button><button class="btn" id="twoBtn">On two devices</button></div>
+  <div class="row"><button class="big" id="playBtn">Play</button><button class="btn" id="twoBtn">On two devices</button><button class="btn" id="makeBtn">Make a cube</button></div>
 </div></div>
 
 <div id="hud">
@@ -134,10 +181,15 @@
   <h2 id="doneT">You got out!</h2>
   <div class="note" id="doneWait">Your friend picks what comes next.</div>
   <button class="big" id="nextBtn">Next cube</button>
-  <div class="row"><button class="btn" id="replayBtn">Play it again</button><button class="btn" id="levelsBtn">All levels</button><button class="btn" id="doneLeaveBtn">Leave</button></div>
+  <div class="row"><button class="btn hide" id="keepBtn">Keep this cube</button><button class="btn" id="replayBtn">Play it again</button><button class="btn" id="levelsBtn">All levels</button><button class="btn" id="doneLeaveBtn">Leave</button></div>
 </div></div>
 
 <div id="two" class="screen"><div class="in" id="twoIn"></div></div>
+<div id="make" class="screen"><div class="in" id="makeIn"></div></div>
+<div id="edit"><div id="board"></div><div id="tools"></div></div>
+<div id="pop" role="dialog" aria-modal="true"><div class="in" id="popIn"></div></div>
+<div id="sheet"></div>
+
 
 <script id="cube-rules">
 /* ===========================================================================
@@ -478,9 +530,12 @@ const Solver = (() => {
   //    in any order, and any player who is free may press in between. That covers every timing there can be (and some there can't), and
   //    whatever comes to rest from it has to have a way out too.
   // A plain step, a teleport, a spring's throw and the room turning over have nothing half-way that a friend could change, so those are finished at once.
+  // But for one thing: on the last step into a teleporter or on to a gravity switch, a friend may be about to reach the other end, or another
+  // switch, in the same instant. Then both wait, or the room turns over once and not twice. So that step counts as being on the move (`mids`).
   // more: goal(S) is what counts as a win (else both on the way out); limit is the most positions to look at (cut: it stopped there, so
-  // what it did not find may still be there); pause() is waited for now and then.
-  async function explore(Rules, n, who, lasers, avoid = false, { goal = Rules.home, limit = Infinity, pause = null } = {}) {
+  // what it did not find may still be there); pause() is waited for now and then, and stops it by giving back false;
+  // dead: false when stuck() will not be asked for, which saves half the memory.
+  async function explore(Rules, n, who, lasers, avoid = false, { goal = Rules.home, limit = Infinity, pause = null, dead = !avoid } = {}) {
     const L = Rules.level(n), N = L.w * L.h, ids = L.keys.map((k) => k.id), nb = L.blocks.length, danger = Uint8Array.from({ length: N }, (_, i) => +L.danger.has(i));
     const nl = L.lifts.length, flips = L.tile.includes('g'), waits = Object.keys(L.twin).length > 0, SLIDE = 1, WAIT = 2;
     // squares are numbered without the walls, and a safe square only counts where there are lasers, so that a cube can have more blocks
@@ -498,7 +553,7 @@ const Solver = (() => {
       return k;
     };
     const moving = () => { for (const o of bodies) if (o.m > 0) return true; for (const l of S.lifts) if (l.m > 0) return true; return false; };
-    const way = (o) => Rules.DX.findIndex((dx, d) => o.px + dx === o.x && o.py + Rules.DY[d] === o.y);
+    const way = (o) => Rules.DX.findIndex((dx, d) => dx === Math.sign(o.x - o.px) && Rules.DY[d] === Math.sign(o.y - o.py));
     const key = () => { const k = enc(S); return moving() ? k + ':' + bodies.map((o) => (o.m ? o.how * 4 + way(o) : '')).join() + ':' + S.lifts.map((l) => l.i + (l.m ? (l.i > l.from ? '+' : '-') : '')).join() : k; };
     const dec = (id) => {
       let k = id, on = null; if (typeof id === 'string') { on = id.split(':'); k = +on[0]; }
@@ -518,9 +573,11 @@ const Solver = (() => {
     // (cc-levels.mjs checks the levels for it), so nothing is ever hit while it moves by itself.
     const stop = (o) => { o.m = 0; const p = S.players.indexOf(o); if (p >= 0) Rules.arrive(S, p); Rules.land(S, o); S.turn = 0; o.px = o.m ? o.px : o.x; o.py = o.m ? o.py : o.y; };
     const plain = !nl && !waits && !flips && !L.tile.includes('~') && !L.tile.includes('j');              // levels 1 to 5: nothing ever moves by itself
+    let mids = [];
+    const joint = (o) => o.m > 0 && o.how !== 3 && (L.twin[at(o)] !== undefined || L.tile[at(o)] === 'g');
     const quick = () => {
       if (plain) { S.players.forEach((P, p) => { if (P.m > 0) { P.m = 0; P.px = P.x; P.py = P.y; Rules.arrive(S, p); } }); for (const b of S.blocks) { b.m = 0; b.px = b.x; b.py = b.y; } return; }
-      for (let go = true; go;) { go = false; for (const o of [...S.blocks, ...S.players]) if (o.m > 0 && o.how !== SLIDE && !(nl && S.lifts.some((l, k) => l.m > 0 && Rules.liftCell(S, k) === at(o)))) { stop(o); go = true; } if (nl || waits) Rules.carry(S); if (waits && bodies.some((o) => o.m > 0 && o.how === 3)) go = true; }
+      for (let go = true; go;) { go = false; if (!avoid && (waits || flips) && bodies.some((o) => o.how !== SLIDE && joint(o))) mids.push(key()); for (const o of [...S.blocks, ...S.players]) if (o.m > 0 && o.how !== SLIDE && !(nl && S.lifts.some((l, k) => l.m > 0 && Rules.liftCell(S, k) === at(o)))) { stop(o); go = true; } if (nl || waits) Rules.carry(S); if (waits && bodies.some((o) => o.m > 0 && o.how === 3)) go = true; }
     };
     // A cube somebody made may have a laser where things do move by themselves. When only safe moves are wanted, a beam that never blinks
     // spoils a move it hits half-way; otherwise see `struck` below, and carried() for what can't be promised about such a cube.
@@ -557,7 +614,7 @@ const Solver = (() => {
     const wins = [], none = new Set();
     const hits = (steadyOnly) => { const out = new Set(); for (const z of L.lasers) if (!steadyOnly || !z.on) for (const c of Rules.beam(S, z)) out.add(c); return out; };
     for (let i = 0; i < size; i++) {
-      if (pause && i % 20000 === 19999) await pause(i);
+      if (pause && i % 20000 === 19999 && await pause(i) === false) { cut = true; break; }
       if (size > limit) { cut = true; break; }
       const here = keyOf(i); dec(here);
       S.players.forEach((P, p) => { if (L.tile[at(P)] === 'E') exit[p] = true; });
@@ -565,8 +622,10 @@ const Solver = (() => {
       if (still && goal(S)) { wins.push(i); if (won < 0) won = i; if (avoid) break; }
       let dirty = false;
       const add = (step, sure) => {
+        for (const k of mids) if (find(k) < 0) put(k, i, step);
+        mids = [];
         const k = key(); let j = find(k); if (j < 0) j = put(k, i, step);
-        if (sure && !avoid) edges.push(i, j);
+        if (sure && dead) edges.push(i, j);
       };
       const back = () => { if (dirty) { dec(here); dirty = false; } };
       // struck: a door, a pillar or a block that moved after the press may have let a beam through to somebody who is standing still
@@ -580,6 +639,8 @@ const Solver = (() => {
         const on = bodies.map((o, q) => (o.m > 0 && o.how === SLIDE ? q : -1)).filter((q) => q >= 0), up = S.lifts.map((l, k) => (l.m > 0 ? k : -1)).filter((k) => k >= 0);
         for (const q of on) { back(); dirty = true; stop(bodies[q]); quick(); add(null, false); }
         for (const k of up) { back(); dirty = true; lift(k); quick(); add(null, false); }
+        const flip = flips ? bodies.map((o, q) => (o.m > 0 && L.tile[at(o)] === 'g' ? q : -1)).filter((q) => q >= 0) : [];
+        if (flip.length > 1) { back(); dirty = true; const up = S.up; for (const q of flip) stop(bodies[q]); S.up = !up; quick(); add(null, false); }
         back(); dirty = true; settle(); add(null, true);
       }
       for (const p of who) for (let dir = 0; dir < 4; dir++) for (const grab of [false, true]) {
@@ -801,19 +862,19 @@ const Design = (() => {
   //   stuck: true, they may get into a position with no way out left; false, never; null, not known
   async function check(Rules, Solver, n, { limit, pause, say = () => {} }) {
     const out = { can: 'unsure', solo: [null, null], stuck: null, size: 0 }, sure = !Solver.carried(Rules, n).length;
-    const go = async (who, avoid, goal) => { try { const r = await Solver.explore(Rules, n, who, 'real', avoid, { limit, pause, ...(goal && { goal }) }); out.size += r.size; return r; } catch { return null; } };      // it throws if there are too many positions to number
+    const go = async (who, avoid, goal, dead = !avoid) => { try { const r = await Solver.explore(Rules, n, who, 'real', avoid, { limit, pause, dead, ...(goal && { goal }) }); out.size += r.size; return r; } catch { return null; } };      // it throws if there are too many positions to number
     const proved = (r, goal) => {
       const beats = r?.plan && Solver.schedule(Rules, n, r.plan); if (!beats) return false;
       const S = Rules.start(n); for (const s of [...beats, null]) for (let t = 0; t < Rules.MOVE; t++) Rules.step(S, [0, 1].map((p) => (s && s.p === p ? { dir: t ? null : s.dir, grab: s.grab } : {})));
       return goal(S);
     };
     const there = (p) => (S) => { const L = Rules.level(n), P = S.players[p]; return L.tile[P.y * L.w + P.x] === 'E'; };
-    const quick = await go([0, 1], true); let full = null;
+    const quick = await go([0, 1], true);
     if (proved(quick, (S) => S.won)) out.can = 'yes';
-    else { full = await go([0, 1], false); if (full && !full.cut && full.won < 0 && sure) out.can = 'no'; }
+    else { const full = await go([0, 1], false, null, false); if (full && !full.cut && full.won < 0 && sure) out.can = 'no'; }
     say(out); if (out.can !== 'yes') return out;
-    for (const p of [0, 1]) { const goal = there(p); if (proved(await go([p], true, goal), goal)) out.solo[p] = true; else { const r = await go([p], false); if (r && !r.cut && sure && !r.exit[p]) out.solo[p] = false; } say(out); }
-    full = await go([0, 1], false); if (full && !full.cut) { const bad = full.stuck().length; if (bad) out.stuck = true; else if (sure) out.stuck = false; }
+    for (const p of [0, 1]) { const goal = there(p); if (proved(await go([p], true, goal), goal)) out.solo[p] = true; else { const r = await go([p], false, null, false); if (r && !r.cut && sure && !r.exit[p]) out.solo[p] = false; } say(out); }
+    const full = await go([0, 1], false); if (full && !full.cut) { const bad = full.stuck().length; if (bad) out.stuck = true; else if (sure) out.stuck = false; }
     say(out); return out;
   }
   return { PIECES, SIZES, PICS, HUES, NAMES, LONGEST, FLOOR, WALL, EXIT, find, where, count, blank, sound, put, track, problems, loose, compile, encode, decode, tidy, check };
@@ -1001,7 +1062,7 @@ let room = null;                                              // everything buil
 const WALL = 0.6;                                             // inner walls are low, so nobody gets lost behind one
 function build(S) {
   if (room) { scene.remove(room.g); room.g.traverse((o) => { if (o.isMesh || o.isPoints) { o.geometry.dispose(); for (const m of [].concat(o.material)) m.dispose(); } }); for (const b of room.buddies) b.userData.num.material.map.dispose(); room.you?.material.map.dispose(); room.floorTex.dispose(); room.wallTex.dispose(); }
-  const L = Rules.level(S.level), N = L.w, g = new THREE.Group(), hue = HUES[S.level % HUES.length], X = (i) => i % N - (N - 1) / 2, Z = (i) => Math.floor(i / N) - (N - 1) / 2;
+  const L = Rules.level(S.level), N = L.w, g = new THREE.Group(), hue = HUES[Rules.def(S.level).hue ?? S.level % HUES.length], X = (i) => i % N - (N - 1) / 2, Z = (i) => Math.floor(i / N) - (N - 1) / 2;
   scene.background = new THREE.Color(hue).multiplyScalar(0.16);
   const floorTex = tileTex.clone(); floorTex.wrapS = floorTex.wrapT = THREE.RepeatWrapping; floorTex.repeat.set(N, N);
   const wallTex = tileTex.clone(); wallTex.wrapS = wallTex.wrapT = THREE.RepeatWrapping; wallTex.repeat.set(N / 2, N / 2);
@@ -1058,7 +1119,7 @@ function build(S) {
   const mats = L.exits.map((i) => { const m = mesh(new RoundedBoxGeometry(0.9, 0.05, 0.9, 2, 0.02), mat('#ffd54a', { emissive: '#ffb300', emissiveIntensity: 0.25 }), X(i), 0.02, Z(i), false); g.add(m); return m; });
   // inner walls
   const walls = L.tile.map((c, i) => (c === '#' ? i : -1)).filter((i) => i >= 0);
-  const wm = new THREE.InstancedMesh(new RoundedBoxGeometry(1, WALL + 0.1, 1, 2, 0.05), mat(new THREE.Color(hue).lerp(new THREE.Color('#fff'), 0.28)), walls.length), M = new THREE.Matrix4();
+  const wm = new THREE.InstancedMesh(new RoundedBoxGeometry(1, WALL + 0.1, 1, 2, 0.05), mat(new THREE.Color(hue).lerp(new THREE.Color('#fff'), 0.28)), Math.max(1, walls.length)), M = new THREE.Matrix4(); wm.count = walls.length;
   walls.forEach((i, k) => wm.setMatrixAt(k, M.makeTranslation(X(i), WALL / 2 - 0.05, Z(i)))); wm.castShadow = wm.receiveShadow = true; g.add(wm);
   const danger = new THREE.MeshBasicMaterial({ color: '#ff2d2d', transparent: true, opacity: 0.13, depthWrite: false });
   for (const i of L.danger) { const d = new THREE.Mesh(new THREE.PlaneGeometry(1, 0.5), danger); d.rotation.x = -Math.PI / 2; d.position.set(X(i), 0.012, Z(i)); g.add(d); }
@@ -1188,7 +1249,7 @@ const box = (c) => ({ x0: Math.min(...c.map((p) => p[0])), x1: Math.max(...c.map
 const bounds = (d) => { camera.position.copy(LOOK).multiplyScalar(d); camera.lookAt(0, 0, 0); return box(corners()); };
 function aim(time) {
   const W = innerWidth, H = innerHeight;
-  if (view.state === 'title' || (view.state === 'two' && Two.at !== 'play')) {   // the cube seen from outside, turning a little
+  if (['title', 'make', 'edit'].includes(view.state) || (view.state === 'two' && Two.at !== 'play')) {   // the cube seen from outside, turning a little
     const a = calm ? 0.35 : Math.sin(time * 0.25) * 0.5, d = room.N * (W > H ? 2.9 : 4.4); camera.clearViewOffset();
     camera.position.set(Math.sin(a) * d * 0.9, room.N * 0.5 + d * 0.33, Math.cos(a) * d * 0.9); camera.lookAt(0, room.N * 0.45, 0); return;
   }
@@ -1213,7 +1274,8 @@ const Input = {
 The room, the 4 pictures and the home game server (scripts/ww-relay.mjs) are Wild World's; so is Net, the only thing that talks to it.
 One device LEADS (Two.own): it runs Rules.step, picks the cube, starts again and goes on. The other FOLLOWS: it sends what its own
 player presses and shows the state it is sent; it never runs the rules, so the two can't disagree.
-  leader   -> { t:'st', n, id, ep, me, col, run, at, lv, stop, s }   the whole game, 30 times a second (a lost one doesn't matter)
+  leader   -> { t:'st', n, id, ep, me, col, run, at, lv, dz, stop, s }   the whole game, 30 times a second (a lost one doesn't matter)
+                                                                 dz: only for a cube somebody made (#430), its code
   follower -> { t:'st', n, run, d, g, k, kd, stop }                  direction held, grab, and the k-th quick press (kd: which way)
   both     -> { t:'hi', g, v, id, own, ep, on }                      once on meeting (on: in the middle of a cube);  { t:'bye' } on leaving
 Whoever starts leads as Player 1. The follower always holds the newest state, so if the leader's page is closed or reloaded the one
@@ -1312,7 +1374,7 @@ const PICS = [['cube', '<path fill="#c98a4b" d="M12 2 21 7v10l-9 5-9-5V7z"/><pat
 const pic = (i) => `<svg viewBox="0 0 24 24" role="img" aria-label="${PICS[i][0]}">${PICS[i][1]}</svg>`;
 const Two = {
   page: 'off', entry: [], msg: '', hosting: false,                            // the panel: off (Host or Join) | join | connecting | (joined) wait, back, pick, rest
-  sid: 0, ep: 0, own: false, me: 0, col: null, run: 0, at: null, lv: 0,       // the puzzle being shared; sid 0: none. at: null | 'pick' | 'play'
+  sid: 0, ep: 0, own: false, me: 0, col: null, run: 0, at: null, lv: 0, dz: null,       // the puzzle being shared; sid 0: none. at: null | 'pick' | 'play'
   code: null, friend: null, paused: false, over: false, saw: -1, left: false, met: false, alone: false, goneAt: 0, away: false, tries: 0, fulls: 0, n: 0, taps: 0, tapDir: 0, queue: [], clock: 0, timer: 0, wait: 0, lastPulse: 0,
   follows() { return this.at === 'play' && !this.own; },
 
@@ -1338,8 +1400,8 @@ const Two = {
   leave() { this.end(); title(); },
   end(msg = '') {                                             // no longer joined, and nothing kept of it
     this.bye(); Net.close(); clearInterval(this.timer); clearTimeout(this.wait); clearTimeout(doneTimer);
-    if (this.at) picked = this.lv;
-    Object.assign(this, { page: 'off', msg, sid: 0, ep: 0, own: false, me: 0, col: null, run: 0, at: null, code: null, friend: null, paused: false, over: false, saw: -1, left: false, met: false, alone: false, goneAt: 0, away: false, tries: 0, fulls: 0, queue: [], timer: 0, wait: 0 });
+    if (this.at) choose(this.lv);
+    Object.assign(this, { page: 'off', msg, sid: 0, ep: 0, own: false, me: 0, col: null, run: 0, at: null, code: null, friend: null, paused: false, over: false, saw: -1, left: false, met: false, alone: false, goneAt: 0, away: false, tries: 0, fulls: 0, queue: [], timer: 0, wait: 0, dz: null });
     if (msg) { title(); this.draw(); show('two'); }
   },
   found() { Object.assign(this, { sid: 1 + Math.floor(Math.random() * 2 ** 40), ep: 1, own: true, me: 0, col: Save.d.colours.slice(), run: 0, at: 'pick', lv: unlocked(picked) ? picked : 0 }); },
@@ -1405,7 +1467,7 @@ const Two = {
   // ---- playing: what the leader decides
   begin(n) { if (!this.own) return; Object.assign(this, { at: 'play', lv: n, run: this.run + 1, paused: false, over: false }); this.letGo(); enter(n, Rules.start(n)); this.pulse(); },
   pick(n) { if (!this.own) return; clearTimeout(doneTimer); Object.assign(this, { at: 'pick', lv: n, run: this.run + 1, paused: false, over: false }); this.look(); this.pulse(); this.sync(); },
-  look() { picked = this.lv; view.wonAt = 0; S = Rules.start(this.lv); paint(); build(S); },             // the cube from outside
+  look() { choose(this.lv); view.wonAt = 0; S = Rules.start(this.lv); paint(); build(S); },             // the cube from outside
   stop(on) { this.paused = on; this.letGo(); this.sync(); this.pulse(); },
   letGo() { const F = this.friend; if (F) { F.d = F.tap = null; F.g = false; } },
   friendInput() {                                             // a quick press waits its turn; a held key only counts while word of it is fresh
@@ -1421,7 +1483,7 @@ const Two = {
     if (!F.hi) { if (t - F.since > TWO.hello) { if (this.sid && !F.stayed) Net.lost(); else this.refuse('That didn\'t work. Refresh the page on both devices.'); } return; }
     if (t - Net.heardAt > (F.stop ? TWO.asleep : TWO.silent)) { Net.lost(); return; }
     const stop = this.paused || document.hidden;
-    if (this.own) { const s = this.at === 'play' ? { ...S, events: undefined, level: undefined } : null; Net.send({ t: 'st', n: ++this.n, id: this.sid, ep: this.ep, me: this.me, col: this.col, run: this.run, at: this.at, lv: this.lv, stop, s }); return; }
+    if (this.own) { const s = this.at === 'play' ? { ...S, events: undefined, level: undefined } : null; Net.send({ t: 'st', n: ++this.n, id: this.sid, ep: this.ep, me: this.me, col: this.col, run: this.run, at: this.at, lv: this.lv, ...(this.lv === Rules.DESIGN && { dz: this.dz }), stop, s }); return; }
     let I = { dir: null, grab: false };
     if (this.at === 'play' && view.state === 'play') { const k = Input.takeTap(this.me); if (k != null) { this.taps++; this.tapDir = k; } I = Input.mine(this.me); }
     Net.send({ t: 'st', n: ++this.n, run: this.run, d: I.dir, g: I.grab, k: this.taps, kd: this.tapDir, stop });
@@ -1437,9 +1499,12 @@ const Two = {
       return;
     }
     if (!int(m.id, 1, 2 ** 41) || !int(m.ep, 1, 1e6) || !int(m.me, 0, 1) || !Array.isArray(m.col) || m.col.length !== 2 || !m.col.every((c) => int(c, 0, COLOURS.length - 1)) || m.col[0] === m.col[1]
-      || m.run < F.run || !['pick', 'play'].includes(m.at) || !int(m.lv, 0, Rules.LEVELS.length - 1)) return;
-    const s = m.at === 'play' ? clean(m.s, m.lv) : null; if (m.at === 'play' && !s) return;
-    const fresh = m.id !== this.sid || m.run !== this.run || m.at !== this.at || m.lv !== this.lv || 1 - m.me !== this.me, last = this.queue[this.queue.length - 1];
+      || m.run < F.run || !['pick', 'play'].includes(m.at) || !(int(m.lv, 0, Rules.LEVELS.length - 1) || m.lv === Rules.DESIGN)) return;
+    // a cube somebody made comes as its code with every message, and is only read when it is another one than before
+    const other = m.lv === Rules.DESIGN && m.dz !== this.dz, d = other ? Design.decode(m.dz).d : null, def = d && Design.compile(d); if (other && !def) return;
+    const had = other && Rules.setDesign(def), s = m.at === 'play' ? clean(m.s, m.lv) : null; if (m.at === 'play' && !s) { if (other) Rules.setDesign(had); return; }
+    if (other) this.dz = m.dz;
+    const fresh = other || m.id !== this.sid || m.run !== this.run || m.at !== this.at || m.lv !== this.lv || 1 - m.me !== this.me, last = this.queue[this.queue.length - 1];
     if (!fresh && s && last && s.tick < last.tick) return;    // older than what is here already
     if (m.id !== this.sid) this.saw = -1;
     const stopped = F.stop; F.n = m.n; F.run = m.run; F.heard = performance.now(); F.stop = m.stop;
@@ -1485,7 +1550,7 @@ const Two = {
   sync(always = false) {
     const [state, sub] = this.where().split(':'); this.sub = sub || null;
     if (state === 'two') this.draw();
-    if (always || view.state !== state) { if (state === 'pause') $('pauseHint').textContent = Rules.LEVELS[S.level].hint; show(state); } else if (state === 'two') this.focus();
+    if (always || view.state !== state) { if (state === 'pause') $('pauseHint').textContent = Rules.def(S.level).hint; show(state); } else if (state === 'two') this.focus();
   },
   draw() {
     const sub = this.page === 'joined' ? this.where().split(':')[1] : this.page, b = (a, t, cls = 'btn') => `<button class="${cls}" data-a="${a}">${t}</button>`, note = (t, cls = '') => `<div class="note ${cls}">${t}</div>`;
@@ -1498,13 +1563,17 @@ const Two = {
       connecting: () => `<h2>Finding the game…</h2>${this.sid && this.page === 'joined' ? b('leave', 'Leave') : b(this.sid ? 'theirs' : 'leave', 'Cancel')}`,
       wait: () => `<h2>${this.at !== 'play' ? 'Waiting for your friend' : this.left ? 'Your friend left' : 'Your friend dropped out'}</h2>${note(this.at === 'play' ? 'Your cube is safe. To come back to it, they tap On two devices, Join, then these pictures:' : 'On the other device tap On two devices, Join, then these pictures:')}${code()}${msg}${this.met ? note('Does your friend have pictures too? One of you taps Join.') : ''}<div class="row">${this.met ? b('theirs', 'Join') : ''}${b('leave', 'Leave')}</div>`,
       back: () => `<h2>Getting back together…</h2>${note(this.tries > 4 ? 'Is the game server still running? Your cube is safe.' : 'Your cube is safe.')}${b('leave', 'Leave')}`,
-      pick: () => `<h2>You're together!</h2>${who()}<div class="levels">${Rules.LEVELS.map((L, n) => `<button class="lv ${n === this.lv ? 'on' : ''}" data-a="lv" data-i="${n}" aria-label="Level ${n + 1}: ${L.name}" ${this.own && (unlocked(n) || n === this.lv) ? '' : 'disabled'}>${n + 1}${this.own && Save.d.done[n] ? STAR : ''}</button>`).join('')}</div>${this.own ? `<div class="row">${b('play', 'Play', 'big')}${b('leave', 'Leave')}</div>` : note('Your friend picks the cube.') + b('leave', 'Leave')}`,
+      pick: () => `<h2>You're together!</h2>${who()}<div class="levels">${Rules.LEVELS.map((L, n) => `<button class="lv ${n === this.lv ? 'on' : ''}" data-a="lv" data-i="${n}" aria-label="Level ${n + 1}: ${L.name}" ${this.own && (unlocked(n) || n === this.lv) ? '' : 'disabled'}>${n + 1}${this.own && Save.d.done[n] ? STAR : ''}</button>`).join('')}</div>${this.own ? this.mineToo() : this.lv === Rules.DESIGN ? `<div class="row">${cubeButton({ d: Design.decode(this.dz).d }, 0, 'none', true, true)}${this.keeps === this.dz ? note('Kept in My cubes.') : b('keep', 'Keep this cube')}</div>` : ''}${this.own ? `<div class="row">${b('play', 'Play', 'big')}${b('leave', 'Leave')}</div>` : note('Your friend picks the cube.') + b('leave', 'Leave')}${this.msg ? msg : ''}`,
       rest: () => `<h2>Your friend paused</h2>${note('The game goes on when they come back.')}${b('leave', 'Leave')}`,
     }[sub]();
     if (html === this.html) return;
     const f = document.activeElement?.closest?.('#twoIn button'), at = f && [f.dataset.a, f.dataset.i];
     $('twoIn').innerHTML = html; this.html = html; this.kept = sub === this.drawn ? at : null; this.drawn = sub;
   },
+  // the cubes made on this device, for the one who picks. Only those that can be played
+  cubes() { return Cubes.all().filter((c) => !Design.problems(c.d).length); },
+  mineToo() { const all = this.cubes(), at = this.lv === Rules.DESIGN; return (at && !all.some((c) => c.code === this.dz) ? [{ d: Design.decode(this.dz).d, code: this.dz }, ...all] : all).length ? `<div class="cubes">${at && !all.some((c) => c.code === this.dz) ? cubeButton({ d: Design.decode(this.dz).d }, -1, 'dz', true) : ''}${all.map((c, i) => cubeButton(c, i, 'dz', at && c.code === this.dz)).join('')}</div>` : ''; },
+  keep() { const r = Make.take(this.dz, false); this.msg = r === true ? '' : r; if (r === true) this.keeps = this.dz; return r === true; },
   // the button that had the keyboard's focus keeps it through a redraw; on a new page the main one gets it. Leave and Cancel never
   // do: a page can change in the middle of a game, and the grab key would press them
   focus() {
@@ -1516,7 +1585,8 @@ const Two = {
     if (a === 'host') this.host(); else if (a === 'join') this.joinPage(); else if (a === 'key') this.tapKey(i); else if (a === 'del') { this.entry.pop(); this.msg = ''; this.draw(); this.focus(); }
     else if (a === 'x') { if (this.page === 'join') this.open(); else this.leave(); } else if (a === 'leave') this.leave();
     else if (a === 'theirs') { if (this.page === 'connecting') Net.close(); this.joinPage(); } else if (a === 'mine') this.mine();
-    else if (this.own && this.at === 'pick') { if (a === 'play') this.begin(this.lv); else if (a === 'lv' && (unlocked(i) || i === this.lv)) { this.lv = i; this.look(); this.draw(); this.focus(); this.pulse(); } }
+    else if (a === 'keep') { this.keep(); this.draw(); }
+    else if (this.own && this.at === 'pick') { if (a === 'play') this.begin(this.lv); else if (a === 'lv' && (unlocked(i) || i === this.lv)) { this.lv = i; this.look(); this.draw(); this.focus(); this.pulse(); } else if (a === 'dz') { const c = this.cubes()[i]; if (c) { this.dz = c.code; Rules.setDesign(Design.compile(c.d)); this.lv = Rules.DESIGN; this.look(); this.draw(); this.focus(); this.pulse(); } } }
   },
   key(e) { const d = /^(?:Digit|Numpad)([1-8])$/.exec(e.code); if (this.page !== 'join') return; if (d) this.tapKey(+d[1] - 1); else if (e.code === 'Backspace') this.act('del'); },
   // for the tests: read only
@@ -1531,6 +1601,7 @@ $('two').onclick = (e) => { const b = e.target.closest('button'); if (b && !b.di
 // ---- the game: one state, moved on by Rules.step at 60 ticks a second
 let S = Rules.start(0), manual = false, acc = 0, last = 0, now = 0, picked = Math.max(0, Save.d.done.findIndex((d, n) => !d && unlocked(n))),      // the first cube not finished yet
   hintUntil = 0, doneTimer = 0;
+const choose = (n) => { if (n < Rules.LEVELS.length) picked = n; };      // a cube somebody made is never the one chosen on the title screen
 const offer = (p) => { const on = view.state === 'play' && !S.won && (Two.at !== 'play' || p === Two.me) && Rules.blockBeside(S, p) >= 0; pads.offerGrab(p, on); $('tip' + p).classList.toggle('on', on); };
 function plateSounds() {
   const was = room.downWas, down = {};
@@ -1551,28 +1622,30 @@ const KEY_SVG = (id) => `<svg viewBox="0 0 24 24" fill="none" stroke="${SIGN[id]
 const showKeys = () => { $('keysHeld').innerHTML = S.taken.filter((id) => !S.opened.includes(id)).map(KEY_SVG).join(''); };
 function show(state) {
   view.state = state; Input.clear();
-  for (const id of ['title', 'pause', 'done', 'two']) $(id).classList.toggle('on', id === state);
+  for (const id of ['title', 'pause', 'done', 'two', 'make', 'edit']) $(id).classList.toggle('on', id === state);
   $('hud').classList.toggle('on', state === 'play'); if (state !== 'play') $('hint').classList.remove('on');
   layout(); [0, 1].forEach(offer);
   const joined = !!Two.sid, leads = joined && Two.own;        // on two devices one of them picks the cube, starts again and goes on
   for (const id of ['againBtn', 'homeBtn', 'nextBtn', 'replayBtn']) $(id).classList.toggle('hide', joined && !leads);
-  $('levelsBtn').classList.toggle('hide', joined && !leads);
+  const made = S.level === Rules.DESIGN;                      // one of their own cubes: from here they go back to changing it
+  $('levelsBtn').classList.toggle('hide', joined && (!leads || made)); $('homeBtn').textContent = made && !joined ? 'Change it' : 'All levels'; $('levelsBtn').textContent = made && !joined ? 'My cubes' : 'All levels';
+  $('keepBtn').classList.toggle('hide', !(made && joined && !leads)); $('keepBtn').textContent = Two.keeps === Two.dz ? 'Kept in My cubes' : 'Keep this cube';
   $('leaveBtn').classList.toggle('hide', !joined); for (const id of ['doneWait', 'doneLeaveBtn']) $(id).classList.toggle('hide', !joined || leads); $('keysOne').classList.toggle('hide', joined); $('keysTwo').classList.toggle('hide', !joined);
   if (state === 'two') { Two.focus(); return; }
   const first = { title: 'playBtn', pause: 'resumeBtn', done: leads || !joined ? 'nextBtn' : null }[state]; if (first) $(first).focus({ preventScroll: true }); else document.activeElement?.blur?.();
 }
 function startLevel(n) { if (Two.sid) Two.begin(n); else enter(n, Rules.start(n)); }
 function enter(n, state) {
-  clearTimeout(doneTimer); picked = n; S = state; view.wonAt = 0; acc = 0; build(S); view.swoop = now;
-  $('lname').textContent = `${n + 1}. ${Rules.LEVELS[n].name}`; $('hint').textContent = Rules.LEVELS[n].hint; showKeys();
+  clearTimeout(doneTimer); choose(n); S = state; view.wonAt = 0; acc = 0; build(S); view.swoop = now;
+  $('lname').textContent = (n === Rules.DESIGN ? '' : n + 1 + '. ') + Rules.def(n).name; $('hint').textContent = Rules.def(n).hint; showKeys();
   if (Two.sid) Two.sync(true); else show('play');
   $('hint').classList.toggle('on', view.state === 'play'); hintUntil = now + 7;
 }
 function win(save = true) {
-  view.wonAt = now || 0.001; if (save) { Save.d.done[S.level] = true; Save.write(); }
+  view.wonAt = now || 0.001; if (save && S.level !== Rules.DESIGN) { Save.d.done[S.level] = true; Save.write(); }
   const n = S.level; doneTimer = setTimeout(() => {
-    const lastOne = n === Rules.LEVELS.length - 1;
-    $('doneT').textContent = lastOne ? 'You escaped every cube!' : 'You got out!'; $('nextBtn').textContent = lastOne ? 'All levels' : 'Next cube'; $('levelsBtn').style.display = lastOne ? 'none' : ''; if (Two.sid) { Two.over = true; Two.sync(); } else show('done');
+    const lastOne = n === Rules.LEVELS.length - 1, made = n === Rules.DESIGN;
+    $('doneT').textContent = lastOne ? 'You escaped every cube!' : 'You got out!'; $('nextBtn').textContent = made ? (Two.sid ? 'All levels' : 'Change it') : lastOne ? 'All levels' : 'Next cube'; $('levelsBtn').style.display = lastOne ? 'none' : ''; if (Two.sid) { Two.over = true; Two.sync(); } else show('done');
   }, 1500);
 }
 function title() {
@@ -1598,16 +1671,18 @@ $('resumeBtn').onclick = () => resume();
 $('twoBtn').onclick = () => Two.open();
 $('leaveBtn').onclick = $('doneLeaveBtn').onclick = () => Two.leave();
 $('againBtn').onclick = $('replayBtn').onclick = () => startLevel(S.level);
-$('homeBtn').onclick = $('levelsBtn').onclick = () => { picked = S.level; title(); };
-$('nextBtn').onclick = () => { if (S.level === Rules.LEVELS.length - 1) { picked = 0; title(); } else startLevel(S.level + 1); };
+$('homeBtn').onclick = $('levelsBtn').onclick = (e) => { if (S.level === Rules.DESIGN && !Two.sid) { Make.leave(e.currentTarget.id === 'homeBtn'); return; } choose(S.level); title(); };
+$('keepBtn').onclick = () => { $('keepBtn').textContent = Two.keep() ? 'Kept in My cubes' : 'No room for it'; };
+$('nextBtn').onclick = () => { if (S.level === Rules.DESIGN) { if (Two.sid) title(); else Make.leave(true); } else if (S.level === Rules.LEVELS.length - 1) { picked = 0; title(); } else startLevel(S.level + 1); };
 $('soundBtn').onclick = () => { Save.d.sound = !Save.d.sound; Save.write(); menu(); };
-function pause() { if (view.state !== 'play' || S.won) return; $('pauseHint').textContent = Rules.LEVELS[S.level].hint; if (Two.sid) Two.stop(true); else show('pause'); }
+function pause() { if (view.state !== 'play' || S.won) return; $('pauseHint').textContent = Rules.def(S.level).hint; if (Two.sid) Two.stop(true); else show('pause'); }
 function resume() { if (Two.sid) Two.stop(false); else show('play'); }
 
 const whose = (p) => (Two.at === 'play' ? Two.me : p);                       // on two devices both sets of keys move this device's own player
 addEventListener('keydown', (e) => {
   Sound.wake();
-  if (e.code === 'Escape') { if (!e.repeat) { if (view.state === 'pause') resume(); else if (view.state === 'two') Two.back(); else pause(); } return; }
+  if (view.state === 'make' || view.state === 'edit') Make.key(e);
+  else if (e.code === 'Escape') { if (!e.repeat) { if (view.state === 'pause') resume(); else if (view.state === 'two') Two.back(); else pause(); } return; }
   if (view.state === 'two') Two.key(e);
   if (view.state !== 'play') { if (e.repeat && (e.code === 'Enter' || e.code === 'Space')) e.preventDefault(); return; }   // a held grab key never presses a menu button
   KEYS.forEach((K, q) => {
@@ -1621,8 +1696,280 @@ addEventListener('pointerdown', (e) => { Sound.wake(); if (e.pointerType === 'to
 addEventListener('blur', () => { Input.clear(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); Two.seen(); });
 addEventListener('pagehide', () => Two.bye());
-addEventListener('contextmenu', (e) => e.preventDefault());
+addEventListener('contextmenu', (e) => { if (!e.target.closest?.('textarea')) e.preventDefault(); });      // (a code is copied and pasted)
 addEventListener('resize', layout); addEventListener('orientationchange', () => setTimeout(layout, 200));
+
+/* ---- the level designer (#430) ---------------------------------------------------------------------------------------------------
+Make: the screens. Design (its own script, above) knows what a cube is; symbol() draws the pieces, the same on the squares, on the tools and,
+in black and white, on the paper sheet; Cubes keeps the cubes in this browser. Nothing here touches Save, the progress on the built-in cubes.
+A cube comes in from outside only as a code, and only through Design.decode; the page shows what decode made of it, never the text itself. */
+const P_ = Design.PIECES, SHAPES = { a: 'circle', b: 'triangle', c: 'square', d: 'star', t: 'round', s: 'diamond', k: 'one-dot', m: 'two-dot' };
+const TOOLS = [                                               // kits: which of Design.PIECES a tool puts down
+  { kits: ['floor'], name: 'Floor', tip: 'Rubs out what is there. Tap or drag.' },
+  { kits: ['wall'], name: 'Wall', tip: 'Nobody gets through. Tap or drag.' },
+  { kits: ['start1', 'start2', 'exit'], name: 'Players and way out', tip: 'Tap where each one goes. The way out is in the back wall.' },
+  { kits: ['button'], name: 'Button', tip: 'Works the door or platform with the same shape.' },
+  { kits: ['door'], name: 'Door', tip: 'Open while the button with the same shape is held.' },
+  { kits: ['key'], name: 'Key', tip: 'Opens every lock with the same dots.' },
+  { kits: ['lock'], name: 'Lock', tip: 'Opens for good with the key with the same dots.' },
+  { kits: ['block'], name: 'Block', tip: 'Push it or pull it. It can hold a button down.' },
+  { kits: ['laser'], name: 'Laser', tip: 'Sends you back. It shines right or left. 1 and 2 take turns.' },
+  { kits: ['ice'], name: 'Ice', tip: 'You slide until something stops you. Tap or drag.' },
+  { kits: ['spring'], name: 'Spring', tip: 'Throws you over the next square, the way you were going.' },
+  { kits: ['ring'], name: 'Teleporter', tip: 'Put down two the same: in at one, out at the other.' },
+  { kits: ['hole'], name: 'Hole', tip: 'Only a platform gets across. Tap or drag.' },
+  { kits: ['lift'], name: 'Platform', tip: 'Crosses the holes to its stop while its button is held.' },
+  { kits: ['stop'], name: 'Platform stop', tip: 'Where the platform with the same shape goes, in a straight line.' },
+  { kits: ['pillar'], name: 'Pillar', tip: 'Down arrow: stands at the start. Up arrow: stands when gravity is flipped.' },
+  { kits: ['flip'], name: 'Gravity switch', tip: 'Step on it to flip gravity. The pillars change over.' },
+].map((T) => ({ ...T, of: P_.flatMap((P, i) => (T.kits.includes(P.kit) ? [i] : [])) }));
+const pieceName = (i) => { const P = P_[i], T = TOOLS.find((t) => t.of.includes(i)); return { start1: 'Player 1', start2: 'Player 2', exit: 'Way out' }[P.kit] || (P.kit === 'pillar' ? `Pillar, ${P.sign === 'v' ? 'down' : 'up'} arrow` : P.kit === 'laser' ? `Laser, ${P.dir === 1 ? 'right' : 'left'}, ${['always on', 'blinks first', 'blinks second'][P.beat]}` : P.sign ? `${T.name}, ${SHAPES[P.sign]}` : T.name); };
+
+// ---- one piece in a square of 24 by 24. ink: for paper, black on white; everything can be told apart by shape and drawn with a pencil
+function symbol(i, ink = false) {
+  const P = P_[i], K = '#000', col = ink ? K : SIGN[P.sign] || TWIN[P.sign] || '#14213a', dark = ink ? K : '#14213a', back = (c) => (ink ? '' : `<rect width="24" height="24" fill="${c}"/>`);
+  const shape = (id, fill, k = 1, more = '') => `<g transform="translate(12 12) scale(${k})" fill="${fill}" ${more}>${{ a: '<circle r="6"/>', b: '<path d="M0-6.600 6.900 5.100H-6.900z"/>', c: '<rect x="-5.300" y="-5.300" width="10.600" height="10.600"/>', d: '<path d="M0-7.500 1.900-2.600 7.100-2.300 3.100 1 4.400 6.100 0 3.200-4.400 6.100-3.100 1-7.100-2.300-1.900-2.600z"/>' }[id]}</g>`;
+  const arrow = (up, x = 12, k = 1, fill = dark) => `<path transform="translate(${x} 12) scale(${k} ${up ? k : -k})" fill="${fill}" d="M0-8 6-1H2.300V8H-2.300V-1H-6z"/>`;
+  const dots = (y, fill) => (P.sign === 'k' ? [12] : [9.300, 14.700]).map((x) => `<circle cx="${x}" cy="${y}" r="1.700" fill="${fill}"/>`).join('');
+  const line = (d, w = 2, c = dark, more = '') => `<path d="${d}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" ${more}/>`;
+  switch (P.kit) {
+    case 'floor': return '';
+    case 'wall': return ink ? '<rect width="24" height="24" fill="#aaa"/>' : back('#6f82b4') + line('M0 8H24M0 16H24M8 0V8M16 8V16M8 16V24', 1.200, '#4c5d8c');
+    case 'start1': case 'start2': { const p = P.kit === 'start2' ? 1 : 0; return `<rect x="3.500" y="3.500" width="17" height="17" rx="5" fill="${ink ? '#fff' : `var(--c${p + 1})`}" stroke="${dark}" stroke-width="1.600"/><text x="12" y="17.200" text-anchor="middle" font-size="14.500" font-weight="900" fill="${ink ? K : '#fff'}">${p + 1}</text>`; }
+    case 'exit': return back('#ffe49a') + `<path d="M4.500 22V10a7.500 7.500 0 0 1 15 0V22z" fill="${ink ? '#fff' : '#6fd0ff'}" stroke="${dark}" stroke-width="2"/>` + arrow(true, 12, 0.620);
+    case 'button': return `<circle cx="12" cy="12" r="10" fill="${ink ? '#fff' : col}" stroke="${ink ? K : '#fff'}" stroke-width="1.800"/>` + shape(P.sign, ink ? K : '#fff', 0.780);
+    case 'door': return `<rect x="1.500" y="1.500" width="21" height="21" fill="${ink ? '#fff' : col}" stroke="${dark}" stroke-width="3"/>` + shape(P.sign, ink ? K : '#fff', 0.950);
+    case 'key': return line('M12 9V21M12 20.500H16.500M12 16.500H15.500', 2.600, col) + `<circle cx="12" cy="6.800" r="5" fill="${ink ? '#fff' : '#fff'}" stroke="${col}" stroke-width="2.200"/>` + dots(6.800, col).replace(/9\.3/g, '10').replace(/14\.7/g, '14').replace(/r="1\.7"/g, 'r="1.500"');
+    case 'lock': return back(col) + `<path d="M7.500 11V7.500a4.500 4.500 0 0 1 9 0V11" fill="none" stroke="${ink ? K : '#fff'}" stroke-width="2.200"/><rect x="4" y="10.500" width="16" height="11" rx="1.500" fill="#fff" stroke="${dark}" stroke-width="1.600"/>` + dots(16, dark);
+    case 'block': return `<rect x="2.500" y="2.500" width="19" height="19" rx="1.500" fill="${ink ? '#fff' : '#e6b06f'}" stroke="${ink ? K : '#8a5526'}" stroke-width="2"/>` + line('M3 3 21 21M21 3 3 21', 1.800, ink ? K : '#8a5526');
+    case 'ice': return back('#bfeaff') + line('M3 11 11 3M5 19 19 5M13 21 21 13', 2.200, ink ? K : '#fff') + (ink ? '' : line('M3 11 11 3M5 19 19 5M13 21 21 13', 0.700, '#5fb4dd'));
+    case 'ring': return P.sign === 't' ? `<circle cx="12" cy="12" r="9.500" fill="${ink ? '#fff' : '#14213a'}" stroke="${col}" stroke-width="2.400"/><circle cx="12" cy="12" r="4.600" fill="none" stroke="${ink ? K : '#fff'}" stroke-width="2.200"/>` : `<path d="M12 1 23 12 12 23 1 12z" fill="${ink ? '#fff' : '#14213a'}" stroke="${col}" stroke-width="2.200"/><path d="M12 6.500 17.500 12 12 17.500 6.500 12z" fill="none" stroke="${ink ? K : '#fff'}" stroke-width="2.200"/>`;
+    case 'hole': return ink ? '<circle cx="12" cy="12" r="8.500" fill="#000"/>' : back('#10182c') + '<rect x="2.500" y="4" width="19" height="17.500" rx="3" fill="#05080f"/>';
+    case 'lift': return back('#10182c') + (ink ? '' : `<rect x="2" y="2" width="20" height="20" rx="2" fill="${col}"/>`) + shape(P.sign, ink ? K : '#fff', 0.820) + line('M3 2.500H21M3 21.500H21', 2.600, ink ? K : '#fff');
+    case 'stop': return back('#10182c') + shape(P.sign, ink ? '#fff' : 'none', 0.820, `stroke="${ink ? K : col}" stroke-width="2"`) + line('M3 2.500H21M3 21.500H21', 2.400, ink ? K : col, 'stroke-dasharray="1.500 5"');
+    case 'pillar': { const [b, f] = ink ? ['#fff', K] : PILLAR[P.sign]; return `<rect x="1.500" y="1.500" width="21" height="21" rx="4" fill="${b}" stroke="${ink ? K : f}" stroke-width="1.600"/>` + arrow(P.sign === '^', 12, 0.950, f); }
+    case 'flip': return `<circle cx="12" cy="12" r="10.300" fill="${ink ? '#fff' : '#8f9bb8'}" stroke="${dark}" stroke-width="1.600"/>` + arrow(true, 8, 0.720, ink ? K : '#fff1cf') + arrow(false, 16, 0.720);
+    case 'spring': return line('M5 21H19M6 17.500 18 14.500M6 14.500 18 11.500M6 11.500 18 8.500', 2, ink ? K : '#5b6785') + line('M4 5H20', 4, ink ? K : SPRING);
+    case 'laser': {
+      const r = P.dir === 1, X = (x) => (r ? x : 24 - x), red = ink ? K : '#ff2d2d', body = `<rect x="${r ? 0 : 17}" y="3" width="7" height="18" fill="${ink ? K : '#22304f'}"/>`;
+      return back('#6f82b4') + (ink ? '' : `<rect x="${r ? 7 : 2}" y="5" width="15" height="14" rx="2" fill="#fff"/>`) + body + line(`M${X(8)} ${P.beat ? 16.500 : 12}H${X(19)}M${X(16)} ${P.beat ? 13.500 : 8.500}L${X(20)} ${P.beat ? 16.500 : 12}L${X(16)} ${P.beat ? 19.500 : 15.500}`, 2, red)
+        + (P.beat ? `<text x="${X(13)}" y="12" text-anchor="middle" font-size="9.500" font-weight="900" fill="${ink ? K : '#14213a'}">${P.beat}</text>` : '');
+    }
+  }
+  return '';
+}
+const icon = (i, ink) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ink ? '' : '<rect width="24" height="24" fill="#f3e6cd"/>'}${symbol(i, ink)}${ink ? '<rect x=".4" y=".4" width="23.200" height="23.200" fill="none" stroke="#000" stroke-width=".8"/>' : ''}</svg>`;
+
+// ---- a whole cube, 24 to a square. edge: with letters and numbers round it, so that a square on paper is easy to find on the screen
+function picture(d, { ink = false, edge = 0, over = '' } = {}) {
+  const N = d.size, W = N * 24; let out = ink ? '' : `<rect width="${W}" height="${W}" fill="#f3e6cd"/>`;
+  d.cells.forEach((c, k) => { const s = symbol(c, ink); if (s) out += `<g transform="translate(${k % N * 24} ${Math.floor(k / N) * 24})">${s}</g>`; });
+  if (edge) for (let i = 0; i <= N; i++) out += `<path d="M0 ${i * 24}H${W}M${i * 24} 0V${W}" stroke="${ink ? '#555' : 'rgba(20,33,58,.28)'}" stroke-width="${ink ? 0.6 : 0.8}"/>`;
+  if (edge) for (let i = 0; i < N; i++) out += `<text x="${i * 24 + 12}" y="-3" text-anchor="middle" font-size="9.500" font-weight="700" fill="${ink ? '#000' : '#b9c5e6'}">${'ABCDEFGHIJK'[i]}</text><text x="-7" y="${i * 24 + 15.500}" text-anchor="middle" font-size="9.500" font-weight="700" fill="${ink ? '#000' : '#b9c5e6'}">${i + 1}</text>`;
+  return `<svg viewBox="${-edge} ${-edge} ${W + edge + (edge ? 1 : 0)} ${W + edge + (edge ? 1 : 0)}" ${edge ? '' : 'aria-hidden="true"'}>${out}${over}</svg>`;
+}
+
+// ---- the cubes kept in this browser, under a key of their own: { v: 1, list: [{ id, c: code }] }. What can't be read is left as it is, and
+// is never written over; what can't be written stays in `held` until the page is closed, and the screen says so
+const Cubes = (() => {
+  const KEY = 'cube-cooperation-designs:v1', MOST = 40, held = new Map(); let bad = '';
+  const good = (e) => e && typeof e === 'object' && typeof e.id === 'string' && /^[a-z0-9]{1,16}$/.test(e.id) && typeof e.c === 'string';
+  function load() {                                           // { list } as it is stored, or { shut } when it isn't ours to write
+    let raw; try { raw = localStorage.getItem(KEY); } catch { return { list: [], shut: true }; }
+    if (raw === null) return { list: [] };
+    let v = null; try { v = JSON.parse(raw); } catch {}
+    if (v && typeof v === 'object' && Array.isArray(v.list)) return v.v === 1 ? { list: v.list } : { list: v.list, shut: true };      // a newer copy of the game wrote it: look, don't touch
+    return { list: [], raw };
+  }
+  function store(f) {
+    const now = load(); if (now.shut) return false;
+    try {
+      if (now.raw !== undefined) { const at = KEY + ':damaged', was = localStorage.getItem(at); if (!was?.includes(now.raw)) localStorage.setItem(at, was ? was + '\n' + now.raw : now.raw); }      // set aside before anything new goes there
+      localStorage.setItem(KEY, JSON.stringify({ v: 1, list: f(now.list) })); return true;
+    } catch { return false; }
+  }
+  return {
+    MOST,
+    all() {                                                   // [{ id, d, code }], and how many there are that this page can't open
+      const out = [], seen = new Set(); let odd = 0;
+      for (const e of load().list) { const r = good(e) && !seen.has(e.id) ? Design.decode(held.get(e.id) ?? e.c) : {}; if (r.d) { seen.add(e.id); out.push({ id: e.id, d: r.d, code: Design.encode(r.d) }); } else odd++; }
+      for (const [id, c] of held) if (!seen.has(id)) out.push({ id, d: Design.decode(c).d, code: c });
+      return Object.assign(out, { odd });
+    },
+    put(id, code) { const ok = store((list) => { const at = list.findIndex((e) => good(e) && e.id === id), e = { id, c: code }; return at < 0 ? [...list, e] : list.map((x, i) => (i === at ? e : x)); }); if (ok) held.delete(id); else held.set(id, code); return ok; },
+    drop(id) { const ok = store((list) => list.filter((e) => !(good(e) && e.id === id))); if (ok) held.delete(id); return ok; },
+    fresh() { const ids = new Set(load().list.map((e) => e?.id)); for (;;) { const id = Math.random().toString(36).slice(2, 10); if (id && !ids.has(id) && !held.has(id)) return id; } },
+    isHeld: (id) => held.has(id),
+  };
+})();
+
+const Make = {
+  page: 'home', d: null, id: null, undo: [], redo: [], tool: 1, kind: TOOLS.map(() => 0), msg: '', pop: null, verdict: null, worker: null, drag: null, saved: true, flag: [],
+  LIMIT: 2.5e6, TIME: 90000,                                  // where the check gives up: positions (about 300 MB), and ms
+
+  // ---- the list, a new cube, a code
+  home(msg = '') { this.stopCheck(); this.close(); this.page = 'home'; this.msg = msg; this.d = null; this.draw(); show('make'); },
+  go(page, msg = '') { this.page = page; this.msg = msg; this.draw(); show('make'); if (page === 'code') $('codeIn').focus(); },
+  draw() {
+    const b = (a, t, cls = 'btn') => `<button class="${cls}" data-a="${a}">${t}</button>`, msg = `<div class="note err" role="status">${this.msg}</div>`, all = Cubes.all();      // msg is only ever one of this page's own sentences
+    const sizes = (a) => `<div class="row">${Design.SIZES.map((n, i) => `<button class="cube size" data-a="${a}" data-i="${i}">${picture(Design.blank(n))}${['Small', 'Medium', 'Big'][i]}</button>`).join('')}</div>`;
+    $('makeIn').innerHTML = {
+      home: () => `<h2>My cubes</h2>${msg}${all.length ? `<div class="cubes">${all.map((c, i) => cubeButton(c, i, 'open')).join('')}</div>` : '<div class="note">Make a cube, then play it together.</div>'}${all.odd ? `<div class="note">${all.odd === 1 ? 'One cube' : all.odd + ' cubes'} here can't be opened by this copy of the game. Refresh the page to try again.</div>` : ''}
+        ${b('new', 'New cube', 'big')}<div class="row">${b('paper', 'Paper sheet')}${b('code', 'Open a code')}${b('x', 'Back')}</div>`,
+      size: () => `<h2>How big?</h2>${sizes('size')}${b('home', 'Back')}`,
+      paper: () => `<h2>Draw it on paper first</h2><div class="note">Print a sheet, draw your cube, then copy it square by square with New cube.</div>${sizes('print')}${b('home', 'Back')}`,
+      code: () => `<h2>Open a code</h2><div class="note">Type or paste the code from the other device.</div>${msg}<textarea id="codeIn" maxlength="${Design.LONGEST}" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Code"></textarea><div class="row">${b('opencode', 'Open', 'big')}${b('home', 'Back')}</div>`,
+    }[this.page]();
+  },
+  act(a, i) {
+    const all = a === 'open' || a === 'new' ? Cubes.all() : [];
+    if (a === 'x') title(); else if (a === 'home') this.home();
+    else if (a === 'new') { if (all.length >= Cubes.MOST) this.home(`That's ${Cubes.MOST} cubes, and there is no room for more. Delete one first.`); else this.go('size'); }
+    else if (a === 'paper' || a === 'code') this.go(a);
+    else if (a === 'size') { const n = Cubes.all().length; this.open(Cubes.fresh(), Design.blank(Design.SIZES[i], n % Design.PICS, n * 3 % Design.HUES)); }
+    else if (a === 'open' && all[i]) this.open(all[i].id, all[i].d);
+    else if (a === 'print') this.print(Design.blank(Design.SIZES[i]), true);
+    else if (a === 'opencode') { const text = $('codeIn').value, r = this.take(text); if (typeof r === 'string') { this.go('code', r); $('codeIn').value = text; } }
+  },
+  // a code from outside becomes one of the cubes here. The same cube twice is one cube. Returns a sentence when it can't
+  take(text, open = true) {
+    const r = Design.decode(text); if (!r.d) return r.why === 'newer' ? 'That cube needs a newer copy of the game. Refresh the page and try again.' : 'That code isn\'t right. Check it letter by letter.';
+    const all = Cubes.all(), code = Design.encode(r.d), same = all.find((c) => c.code === code); let id = same?.id;
+    if (!same) { if (all.length >= Cubes.MOST) return `That's ${Cubes.MOST} cubes, and there is no room for more. Delete one first.`; id = Cubes.fresh(); this.saved = Cubes.put(id, code); if (!open && !this.saved) return 'This browser has no room for it.'; }
+    if (open) this.open(id, r.d); return true;
+  },
+
+  // ---- the editor
+  open(id, d) { Object.assign(this, { id, d, undo: [], redo: [], verdict: null, flag: [], msg: '', saved: !Cubes.isHeld(id) }); this.close(); this.back(); },
+  back() { this.drag = null; this.page = 'edit'; this.tools(); this.board(); show('edit'); if (!this.saved) this.unsaved(); },
+  leave(it) { clearTimeout(doneTimer); if (it && this.d) this.back(); else this.home(); },                      // from playing it. A friend's cube isn't one of these
+  piece() { const T = TOOLS[this.tool]; return T.of[this.kind[this.tool]]; },
+  change(d, undo = true) {                                    // every change is kept at once
+    if (undo) { this.undo.push(this.d); if (this.undo.length > 300) this.undo.shift(); this.redo = []; }
+    this.d = d; this.verdict = null; this.flag = []; this.save();
+  },
+  save() { const was = this.saved; this.saved = Cubes.put(this.id, Design.encode(this.d)); if (was && !this.saved) this.unsaved(); },
+  unsaved() { this.show('unsaved'); },
+  step(back) { const from = back ? this.undo : this.redo, to = back ? this.redo : this.undo; if (!from.length || this.drag) return; to.push(this.d); this.change(from.pop(), false); this.msg = ''; this.tools(); this.board(); },
+  tools() {
+    const T = TOOLS[this.tool], t = (a, inner, label, cls = '', more = '') => `<button class="t ${cls}" data-a="${a}" aria-label="${label}" ${more}>${inner}</button>`, svg = (p) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.600" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+    $('tools').innerHTML = `<div class="bar">${t('home', svg('<path d="M15 5l-7 7 7 7"/>'), 'My cubes')}${t('undo', svg('<path d="M8 5 4 9l4 4M4.500 9H14a5.500 5.500 0 0 1 0 11H9"/>'), 'Undo', '', this.undo.length ? '' : 'disabled')}${t('redo', svg('<path d="m16 5 4 4-4 4M19.500 9H10a5.500 5.500 0 0 0 0 11h5"/>'), 'Redo', '', this.redo.length ? '' : 'disabled')}${t('more', svg('<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>'), 'More')}</div>
+      <div class="kit">${TOOLS.map((K, i) => t('tool', icon(K.of[this.kind[i]]), K.name, i === this.tool ? 'on' : '', `data-i="${i}" aria-pressed="${i === this.tool}"`)).join('')}</div>
+      <div class="kit" id="kinds">${T.of.length > 1 ? T.of.map((c, i) => t('kind', icon(c), pieceName(c), i === this.kind[this.tool] ? 'on' : '', `data-i="${i}" aria-pressed="${i === this.kind[this.tool]}"`)).join('') : ''}</div>
+      <p id="tip" role="status" class="${this.msg ? 'say' : ''}">${this.msg || `<b>${T.name}.</b> ${T.tip}`}</p>
+      <div class="bar">${t('check', 'Check', 'Check: can it be finished?', 'go')}${t('play', 'Play', 'Play', 'go play')}</div>`;
+  },
+  board() {
+    const d = this.drag?.d || this.d, N = d.size, X = (k) => k % N * 24 + 12, Y = (k) => Math.floor(k / N) * 24 + 12, P = P_[this.piece()]; let over = '';
+    d.cells.forEach((c, k) => { const L = P_[c]; if (L.kit !== 'laser') return; const by = L.dir === 1 ? 1 : -1; let x = k % N + by; const row = Math.floor(k / N) * N; while (x >= 0 && x < N && P_[d.cells[row + x]].c !== '#') x += by;
+      const a = k % N * 24 + (by > 0 ? 24 : 0), b = by > 0 ? x * 24 : (x + 1) * 24; if (a !== b) over += `<path d="M${a} ${Y(k)}H${b}" stroke="#ff2d2d" stroke-width="2.200" opacity=".5" ${L.beat ? 'stroke-dasharray="5 4"' : ''}/>`; });
+    for (const s of 'abcd') { const t = Design.track(d, s); if (t) over += `<path d="M${t.x * 24 + 12} ${t.y * 24 + 12}l${Rules.DX[t.dir] * t.n * 24} ${Rules.DY[t.dir] * t.n * 24}" stroke="${SIGN[s]}" stroke-width="3" stroke-dasharray="2 5" stroke-linecap="round"/>`; }
+    if (P.sign && P.kit !== 'pillar') {                       // what belongs to the piece in hand: joined up with it
+      const at = (kits) => d.cells.flatMap((c, k) => (P_[c].sign === P.sign && kits.includes(P_[c].kit) ? [k] : [])), from = at(['button', 'key']), to = at(['door', 'lift', 'lock']), rings = at(['ring']), col = SIGN[P.sign] || TWIN[P.sign], join = (a, b) => `<path d="M${X(a)} ${Y(a)}L${X(b)} ${Y(b)}" stroke="#fff" stroke-width="4.500" opacity=".8"/><path d="M${X(a)} ${Y(a)}L${X(b)} ${Y(b)}" stroke="${col}" stroke-width="2.600" stroke-dasharray="6 4"/>`;
+      for (const a of from) for (const b of to) over += join(a, b); if (rings.length === 2) over += join(...rings);
+      for (const k of [...from, ...to, ...rings]) over += `<rect x="${X(k) - 12}" y="${Y(k) - 12}" width="24" height="24" fill="none" stroke="${col}" stroke-width="2.600"/>`;
+    }
+    for (const k of this.flag) over += `<rect x="${X(k) - 11}" y="${Y(k) - 11}" width="22" height="22" rx="3" fill="none" stroke="#e8002a" stroke-width="3" stroke-dasharray="4 3"/>`;
+    const at = this.drag?.at; if (at >= 0 && !P.brush) { const x = at % N * 24, y = Math.floor(at / N) * 24; over += `<path d="M${x} 0h24V${N * 24}h-24zM0 ${y}V${y + 24}H${N * 24}v-24z" fill="#ffc83d" opacity=".28"/><g transform="translate(${x} ${y})">${symbol(this.piece())}<rect width="24" height="24" fill="none" stroke="#e8002a" stroke-width="2.600"/></g>`; }
+    $('board').innerHTML = picture(d, { edge: 14, over });
+  },
+  cell(e) { const r = $('board').getBoundingClientRect(), n = this.d.size, u = r.width / (n * 24 + 15), x = Math.floor(((e.clientX - r.left) / u - 14) / 24), y = Math.floor(((e.clientY - r.top) / u - 14) / 24); return x >= 0 && y >= 0 && x < n && y < n ? y * n + x : -1; },
+  // a finger or the mouse on the squares. Wall, floor, ice and holes are painted along the way; anything else follows the finger and is only
+  // put down when it is lifted, so a finger that lands beside the right square can still slide to it, or off the squares to change its mind
+  down(e) { if (this.pop || e.button > 0) return; if (this.drag) { this.cancel(); return; } const at = this.cell(e); if (at < 0) return; e.preventDefault(); this.drag = { id: e.pointerId, at, d: this.d, i: this.piece(), last: at, why: '' }; try { $('board').setPointerCapture(e.pointerId); } catch {} if (P_[this.drag.i].brush) this.dab(at); this.board(); },
+  dab(k) { const v = Design.put(this.drag.d, k, this.drag.i); if (Array.isArray(v)) this.drag.d = { ...this.drag.d, cells: v }; else this.drag.why = v; },
+  move(e) {
+    const D = this.drag; if (!D || e.pointerId !== D.id) return; const at = this.cell(e); if (at === D.at) return; D.at = at;
+    if (P_[D.i].brush && at >= 0) {                           // a quick finger skips squares: paint the ones between
+      const N = this.d.size, x0 = D.last % N, y0 = Math.floor(D.last / N), dx = at % N - x0, dy = Math.floor(at / N) - y0, n = Math.max(Math.abs(dx), Math.abs(dy), 1);
+      for (let i = 1; i <= n; i++) this.dab(Math.round(y0 + dy * i / n) * N + Math.round(x0 + dx * i / n)); D.last = at;
+    }
+    this.board();
+  },
+  up(e) {
+    const D = this.drag; if (!D || e.pointerId !== D.id) return; const P = P_[D.i]; if (!P.brush && D.at >= 0) this.dab(D.at);
+    this.drag = null; this.msg = D.why === 'full' ? `${P.max} blocks is the most a cube can have.` : D.why === 'keep' && !(P.brush && D.d !== this.d) ? 'Players and the way out can be moved, but not covered.' : '';
+    if (D.d !== this.d && D.d.cells.some((c, k) => c !== this.d.cells[k])) {
+      this.change(D.d);
+      if (P.kit === 'lift' && !this.d.cells.includes(Design.find('stop', P.sign))) { this.tool = TOOLS.findIndex((T) => T.kits[0] === 'stop'); this.kind[this.tool] = this.kind[TOOLS.findIndex((T) => T.kits[0] === 'lift')]; this.msg = 'Now tap where this platform stops, in a straight line.'; }      // the second half of a pair is next in hand
+      else if (P.kit === 'ring' && Design.count(this.d, D.i) === 1) this.msg = 'Now tap where its twin goes.';
+    }
+    this.tools(); this.board();
+  },
+  cancel() { if (!this.drag) return; this.drag = null; this.board(); },
+
+  // ---- the little panel
+  close() { this.pop = null; $('pop').classList.remove('on'); $('popIn').innerHTML = ''; },
+  show(what) {
+    this.pop = what; const b = (a, t, cls = 'btn') => `<button class="${cls}" data-a="${a}">${t}</button>`, code = () => { const c = Design.encode(this.d).replace(/(.{4})(?=.)/g, '$1 '); return `<textarea id="codeOut" readonly aria-label="Code">${c}</textarea>`; };
+    $('popIn').innerHTML = {
+      check: () => this.answer(b),
+      fix: () => `<div class="mark no" aria-hidden="true">!</div><h2>Not ready yet</h2>${Design.problems(this.d).slice(0, 4).map((p) => `<p>${words(p)}</p>`).join('')}${b('close', 'OK', 'big')}`,
+      more: () => `<h2>${Design.NAMES[this.d.pic]} cube</h2><div class="choose">${PICS.map((P, i) => `<button class="t ${i === this.d.pic ? 'on' : ''}" data-a="pic" data-i="${i}" aria-label="Picture: ${Design.NAMES[i]}" style="background:var(--paper)">${pic(i)}</button>`).join('')}</div><div class="choose">${HUES.map((h, i) => `<button class="t ${i === this.d.hue ? 'on' : ''}" data-a="hue" data-i="${i}" aria-label="Walls: colour ${i + 1}" style="--h:${h}"><i></i></button>`).join('')}</div><div class="row">${b('code', 'Send it')}${b('print', 'Print it')}${b('delete', 'Delete')}</div>${b('close', 'Done', 'big')}`,
+      code: () => `<h2>Send this cube</h2><p>On the other device: Make a cube, Open a code. Then type or paste this:</p>${code()}<div class="row">${b('copy', 'Copy', 'big')}${b('close', 'Done')}</div><p>Playing on two devices? Your friend can tap Keep this cube.</p>`,
+      delete: () => `<h2>Delete this cube?</h2><div class="cube" style="--h:${HUES[this.d.hue]}">${picture(this.d)}</div><p>It can't come back.</p><div class="row">${b('close', 'Keep it', 'big')}${b('really', 'Delete')}</div>`,
+      unsaved: () => `<div class="mark no" aria-hidden="true">!</div><h2>This cube isn't saved</h2><p>This browser has no room, or doesn't let games save. The cube stays until you close the page. Copy its code to keep it.</p>${code()}<div class="row">${b('copy', 'Copy', 'big')}${b('close', 'OK')}</div>`,
+    }[what]();
+    $('pop').classList.add('on'); $('popIn').querySelector('.big')?.focus({ preventScroll: true });
+  },
+  tap(a, i) {
+    if (a === 'tool') { this.tool = i; this.msg = ''; this.flag = []; this.tools(); this.board(); }
+    else if (a === 'kind') { this.kind[this.tool] = i; const kit = TOOLS[this.tool].kits[0]; if (['button', 'door', 'lift', 'stop'].includes(kit)) TOOLS.forEach((T, t) => { if (['button', 'door', 'lift', 'stop'].includes(T.kits[0])) this.kind[t] = i; }); else if (kit === 'key' || kit === 'lock') TOOLS.forEach((T, t) => { if (['key', 'lock'].includes(T.kits[0])) this.kind[t] = i; }); this.msg = ''; this.tools(); this.board(); }      // the shape in hand stays in hand for what goes with it
+    else if (a === 'undo') this.step(true); else if (a === 'redo') this.step(false); else if (a === 'home') this.home();
+    else if (a === 'more' || a === 'code' || a === 'delete') this.show(a);
+    else if (a === 'close') { this.stopCheck(); this.close(); }
+    else if (a === 'play') { if (this.ready()) { this.stopCheck(); this.close(); Rules.setDesign(Design.compile(this.d)); startLevel(Rules.DESIGN); } }
+    else if (a === 'check') { if (this.ready()) this.check(); }
+    else if (a === 'stop') { this.stopCheck(); this.verdict = { ...(this.verdict || { can: 'unsure', solo: [null, null], stuck: null }), done: true }; this.show('check'); }
+    else if (a === 'pic' || a === 'hue') { if (this.d[a] !== i) { this.change({ ...this.d, [a]: i }); this.tools(); } if (this.pop !== 'unsaved') this.show('more'); }
+    else if (a === 'copy') { const t = $('codeOut'); t.focus(); t.select(); let ok = false; try { ok = document.execCommand('copy'); } catch {} const c = $('popIn').querySelector('[data-a=copy]'); c.textContent = ok ? 'Copied!' : 'Now press copy'; }      // (navigator.clipboard is not there on the home server's plain http)
+    else if (a === 'really') { const ok = Cubes.drop(this.id); this.home(ok ? '' : 'This browser didn\'t let the cube be deleted.'); }
+    else if (a === 'print') { this.close(); this.print(this.d, false); }
+  },
+  ready() { const bad = Design.problems(this.d); if (!bad.length) return true; this.flag = bad.flatMap((p) => p.at); this.board(); this.show('fix'); return false; },
+
+  // ---- can it be finished? In a Worker of its own, so the page never freezes; every answer comes as soon as it is known
+  check() {
+    this.stopCheck(); this.verdict = null; this.show('check'); const give = (v) => { this.verdict = v; if (v.done) this.stopCheck(); if (this.pop === 'check') this.show('check'); }, unsure = () => give({ ...(this.verdict || { can: 'unsure', solo: [null, null], stuck: null }), done: true });
+    try {
+      const url = URL.createObjectURL(new Blob([['cube-rules', 'cube-solver', 'cube-design'].map((id) => $(id).textContent).join('\n') + `
+        onmessage = async ({ data }) => { Rules.setDesign(data.def); const end = performance.now() + data.time; const v = await Design.check(Rules, Solver, Rules.DESIGN, { limit: data.limit, pause: () => performance.now() < end, say: (o) => postMessage({ ...o }) }); postMessage({ ...v, done: true }); };`], { type: 'text/javascript' }));
+      const w = this.worker = new Worker(url); URL.revokeObjectURL(url); w.onmessage = (e) => { if (this.worker === w) give(e.data); }; w.onerror = () => { if (this.worker === w) unsure(); };
+      w.postMessage({ def: Design.compile(this.d), limit: this.LIMIT, time: this.TIME });
+    } catch { unsure(); }
+  },
+  stopCheck() { this.worker?.terminate(); this.worker = null; },
+  answer(b) {
+    const v = this.verdict, more = !v?.done, [one, two] = v?.solo || [], p = (t) => (t ? `<p>${t}</p>` : ''), odd = Design.loose(this.d).slice(0, 3).map((x) => p(words(x))).join('');
+    if (!v || (v.can === 'unsure' && more)) return `<div class="mark" aria-hidden="true">…</div><h2>Looking for a way out</h2><p>This can take a minute.</p>${b('stop', 'Stop')}`;
+    if (v.can === 'no') return `<div class="mark no" aria-hidden="true">✕</div><h2>There is no way out</h2><p>Every move was tried. You can still play it, or change it.</p>${odd}<div class="row">${b('close', 'Change it', 'big')}${b('play', 'Play')}</div>`;
+    if (v.can !== 'yes') return `<div class="mark" aria-hidden="true">?</div><h2>Couldn't tell</h2><p>There is too much to try, or it needs very quick timing. Play it and find out!</p>${odd}<div class="row">${b('close', 'Change it', 'big')}${b('play', 'Play')}</div>`;
+    const who = one === false && two === false ? 'It needs both of you.' : one === true && two === true ? 'It doesn\'t need both of you: each player can get out without help.' : one === false || two === false ? `It needs both of you: Player ${one === false ? 1 : 2} can't get out without help.${one === true || two === true ? ` Player ${one === true ? 1 : 2} can.` : ''}` : more ? '' : 'Couldn\'t tell if it needs both of you.';
+    const stuck = v.stuck === true ? 'You might get stuck. Then pause and tap Restart level.' : v.stuck === false ? 'You can never get stuck.' : more ? '' : 'Couldn\'t tell if you might get stuck.';
+    return `<div class="mark yes" aria-hidden="true">✓</div><h2>It can be finished!</h2>${p(who)}${p(stuck)}${odd}${more ? '<p>Still looking…</p>' : ''}<div class="row">${b('play', 'Play', 'big')}${b('close', 'Change it')}</div>`;
+  },
+
+  // ---- the paper sheet: these squares, and what to draw for each piece
+  print(d, blank) {
+    const line = (i, name, tip) => `<div><span class="s">${i.map((k) => icon(k, true)).join('')}</span><span><b>${name}</b> ${tip}</span></div>`, SAY = { button: 'works what has the same shape', door: 'open while its button is held', key: 'opens locks with the same dots', lock: 'needs its key', block: 'push or pull it', laser: 'arrow: which way. 1, 2: they take turns', ice: 'you slide', spring: 'throws you over one square', ring: 'draw two the same', hole: 'only platforms cross', lift: 'solid lines, any shape', stop: 'dotted lines, same shape, straight line', pillar: 'down: up at first. Up: after a flip', flip: 'pillars change over', wall: 'colour the square in', start1: 'the way out is two squares at the top' };
+    const bare = blank ? { ...d, cells: d.cells.map(() => 0) } : d;
+    $('sheet').innerHTML = `<h1>${blank ? 'Draw a cube' : Design.NAMES[d.pic] + ' cube'}</h1><div class="top">${picture(bare, { ink: true, edge: 14 })}<div class="side"><p><b>Same shape, same team.</b> A button works every door and platform with its shape: circle, triangle, square or star.</p><p>${blank ? `When it is drawn: Make a cube, New cube, ${['Small', 'Medium', 'Big'][Design.SIZES.indexOf(d.size)]}. Copy it square by square.` : 'Letters and numbers help you find a square.'}</p><p><b>Notes</b></p><div class="lines"></div></div></div>
+      <div class="key">${TOOLS.filter((T) => T.kits[0] !== 'floor').map((T) => line(T.kits[0] === 'laser' ? T.of.slice(0, 3) : T.kits[0] === 'button' || T.kits[0] === 'door' ? T.of : ['lift', 'stop'].includes(T.kits[0]) ? T.of.slice(0, 2) : T.of, T.name + ':', SAY[T.kits[0]] || '')).join('')}</div>`;
+    const go = () => { try { window.print(); } catch {} }; if (document.fonts?.ready) document.fonts.ready.then(go); else go();
+  },
+  key(e) {
+    if (e.code === 'Escape') { if (this.pop) this.tap('close'); else if (view.state === 'edit') { if (this.drag) this.cancel(); else this.home(); } else if (this.page === 'home') title(); else this.home(); return; }
+    if (view.state === 'edit' && !this.pop && (e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); this.step(!e.shiftKey); }
+  },
+  // for the tests: read only
+  status() { return { page: view.state === 'edit' ? 'edit' : this.page, pop: this.pop, code: this.d && Design.encode(this.d), id: this.id, tool: TOOLS[this.tool].name, piece: this.piece(), undo: this.undo.length, redo: this.redo.length, saved: this.saved, held: Cubes.all().filter((c) => Cubes.isHeld(c.id)).length, kits: TOOLS.map((T) => T.of), verdict: this.verdict, busy: !!this.worker, msg: this.msg }; },
+};
+const words = ({ why, sign }) => { const s = SHAPES[sign]; return { twin: `The ${s} teleporter needs a twin.`, stop: `The ${s} platform needs its stop.`, lift: `The ${s} stop needs its platform.`, line: `The ${s} platform and its stop must be in one straight line.`, holes: `The ${s} platform needs holes all the way to its stop.`, cross: `The ${s} platform crosses another one's way.`, nobutton: `Nothing works the ${s} door or platform: it has no button.`, nodoor: `The ${s} button doesn't work anything.`, nokey: `The ${s} lock has no key.`, nolock: `The ${s} key has no lock.` }[why]; };
+const cubeButton = (c, i, a, on = false, off = false) => `<button class="cube ${on ? 'on' : ''}" data-a="${a}" data-i="${i}" aria-label="${Design.NAMES[c.d.pic]} cube, number ${i + 1}" style="--h:${HUES[c.d.hue]}" ${off ? 'disabled' : ''}>${picture(c.d)}<span class="badge">${pic(c.d.pic)}</span></button>`;
+$('makeBtn').onclick = () => Make.home();
+$('makeIn').onclick = (e) => { const b = e.target.closest('button'); if (b && !b.disabled) Make.act(b.dataset.a, +b.dataset.i); };
+$('tools').onclick = $('popIn').onclick = (e) => { const b = e.target.closest('button'); if (b && !b.disabled) Make.tap(b.dataset.a, +b.dataset.i); };
+$('board').onpointerdown = (e) => Make.down(e); $('board').onpointermove = (e) => Make.move(e); $('board').onpointerup = (e) => Make.up(e); $('board').onpointercancel = () => Make.cancel();
 
 function frame(t) {
   requestAnimationFrame(frame);
@@ -1630,15 +1977,17 @@ function frame(t) {
   if (!manual && view.state === 'play') { acc += dt; while (acc >= TICK) { acc -= TICK; tick(); } }
   if (hintUntil && now > hintUntil) { hintUntil = 0; $('hint').classList.remove('on'); }
   if (Two.follows()) Two.watch(dt);
+  if (view.state === 'edit') return;                          // the editor covers it all
   draw(S, Two.follows() ? Two.ahead() : manual || view.state !== 'play' ? 0 : acc / TICK, dt, now); aim(now); renderer.render(scene, camera);
 }
 document.fonts?.ready.then(() => { if (view.state === 'title' || view.state === 'two') build(S); });      // the number on each head uses the page font
 title(); $('loading').remove(); requestAnimationFrame(frame);
 
-// for tests and tools: read the game, start a level, and run the clock by hand. Nothing here can move a player or win a level.
+// for tests and tools: read the game, start a level, and run the clock by hand. Nothing here can move a player or win a level;
+// checkLimits only makes the designer's Check give up sooner.
 window.__cc = {
   Rules, start: startLevel, title, manual(on) { manual = on; acc = 0; }, step(n = 1) { for (let i = 0; i < n; i++) tick(); },
-  get state() { return JSON.parse(JSON.stringify(S)); }, get two() { return Two.status(); }, get screen() { return view.state; }, get pads() { return pads.state; }, get touch() { return view.touch; }, get swooping() { return now - view.swoop < 1.2; },
+  get state() { return JSON.parse(JSON.stringify(S)); }, get two() { return Two.status(); }, get screen() { return view.state; }, get make() { return Make.status(); }, checkLimits(positions, ms) { Make.LIMIT = positions; Make.TIME = ms; }, get pads() { return pads.state; }, get touch() { return view.touch; }, get swooping() { return now - view.swoop < 1.2; },
   get floor() { aim(view.swoop + 9); const b = box(corners()); aim(now); return b; },   // where the floor and the way out are on screen, once the camera has flown in
 };
 </script>

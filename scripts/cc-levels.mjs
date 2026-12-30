@@ -37,7 +37,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { useRulesOf, loadRules, explore, ARROWS, shortest, planFor, plans, atRest, carried, withLevels, oldPage } from './cc-solver.mjs';
+import { useRulesOf, loadRules, explore, ARROWS, shortest, planFor, plans, atRest, carried, withLevels, oldPage, bodiesOf, clash, waiting } from './cc-solver.mjs';
 
 // touch-play goes through every level at the pace of real touches, so it gets longer; it prints as it goes, so a slow one can be seen moving
 const RUN_TIMEOUT_MS = { keys: 30, touch: 30, 'touch-play': 60, saves: 30 }, SAVE = 'cube-cooperation:v1';
@@ -83,17 +83,6 @@ function lint(Rules, n) {
   for (const i of carried(Rules, n)) bad.push(`a laser at ${i % L.w},${Math.floor(i / L.w)}, where somebody may be carried`);
   return bad;
 }
-const bodiesOf = (S) => [...S.players, ...S.blocks];
-// is anybody where they can't be? Players may share ordinary floor, as they always could; everything else has a square to itself
-function clash(Rules, S) {
-  const L = Rules.level(S.level), all = bodiesOf(S), c = (o) => o.y * L.w + o.x;
-  for (let i = 0; i < all.length; i++) {
-    const t = L.tile[c(all[i])];
-    if (t === undefined || t === '#' || (t === '_' && !S.lifts.some((l, k) => Rules.liftCell(S, k) === c(all[i])))) return `body ${i} is on ${t}`;
-    for (let j = i + 1; j < all.length; j++) if (c(all[i]) === c(all[j]) && (i > 1 || j > 1 || Rules.single(t))) return `bodies ${i} and ${j} are in one square`;
-  }
-  return null;
-}
 // two players pressing anything at all
 function randomPlay(Rules, n, found, games = 60, ticks = 3000) {
   let seed = 11 + n; const r = () => ((seed = Math.imul(seed ^ seed >>> 15, 2246822519) + 0x9e3779b9 | 0) >>> 0) / 2 ** 32, wrong = []; let rests = 0, total = 0;
@@ -109,7 +98,6 @@ function randomPlay(Rules, n, found, games = 60, ticks = 3000) {
   }
   return { wrong, rests, total };
 }
-const waiting = (Rules, S) => { const T = JSON.parse(JSON.stringify(S)); Rules.carry(T); return bodiesOf(T).some((o) => o.m) || T.lifts.some((l) => l.m); };   // a teleporter that's just about to go
 
 async function runLevels() {
   const [out, ok] = checker(), Rules = loadRules(), all = Rules.LEVELS.map((L) => L.map.join('')), has = (re) => all.some((m) => re.test(m));
