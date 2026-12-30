@@ -17,7 +17,7 @@
 //   paper    - the sheet: one US Letter page, no colour, a picture of every piece, letters and numbers.
 //
 // Usage:
-//   node scripts/cc-design.mjs                    # everything (about 10 minutes; longer on a busy laptop)
+//   node scripts/cc-design.mjs                    # everything (about 7 minutes; longer on a busy laptop)
 //   node scripts/cc-design.mjs --run edit         # one run (repeatable)
 //   node scripts/cc-design.mjs path/cube-cooperation.html --shots dir
 // Chrome: CHROME=/path, else Playwright's chrome-headless-shell, else Google Chrome / Chromium. Node 22+.
@@ -26,7 +26,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
-import { useRulesOf, loadRules, explore, planFor, atRest, schedule, carried, clash, waiting, Solver } from './cc-solver.mjs';
+import { useRulesOf, loadRules, planFor, clash, waiting } from './cc-solver.mjs';
 import { useDevices, sleep, checker, startRelay, lineTo, killAll, device, must, host, join, together, stand, begin, pick, play, byKeys } from './cc-device.mjs';
 
 const RUN_TIMEOUT_MS = 40 * 60000, SAVE = 'cube-cooperation:v1', KEY = 'cube-cooperation-designs:v1';
@@ -42,8 +42,9 @@ const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), p
 if (path.basename(page) !== 'cube-cooperation.html') { console.error('the page must be called cube-cooperation.html: the relay serves its folder'); process.exit(2); }
 try { useRulesOf(page); } catch (e) { console.error(e.message); process.exit(2); }
 useDevices({ page, shots });
-// the designer's own part of the page that is being checked (cc-solver.mjs has this repo's)
-const html = fs.readFileSync(page, 'utf8'), part = (id) => new RegExp(`<script id="${id}">([\\s\\S]*?)<\\/script>`).exec(html)[1], Design = vm.runInNewContext(part('cube-design') + ';Design', {}), P = Design.PIECES;
+// the search and the designer's own part, from the page that is being checked
+const html = fs.readFileSync(page, 'utf8'), part = (id) => new RegExp(`<script id="${id}">([\\s\\S]*?)<\\/script>`).exec(html)[1], { Solver, Design } = vm.runInNewContext(part('cube-solver') + part('cube-design') + ';({ Solver, Design })', {}), P = Design.PIECES;
+const { atRest, schedule, carried } = Solver, explore = (Rules, n, who, lasers, avoid = false, more = {}) => Solver.explore(Rules, n, who, lasers, avoid, { pause: () => new Promise(setImmediate), ...more });
 
 // ---- cubes drawn with one letter a square: as in the rules' maps, and w x y z for the platforms a b c d, W X Y Z for their stops,
 // > } ] lasers to the right (always, first, second) and < { [ to the left
@@ -212,7 +213,11 @@ async function runEdit(ok, A, B, R) {
 async function runSaves(ok, A, B, R) {
   await A.open(R.url); const built = await firstWin(A); ok('level 1 is finished for real, and saved', JSON.parse(built).done[0] === true, built); const still = async (what) => ok(`  ${what}: the built-in progress is byte for byte the same`, await raw(A, SAVE) === built, [built, await raw(A, SAVE)]);
   const stored = async () => JSON.parse(await raw(A, KEY)), tiles = () => A.ev(`document.querySelectorAll('#makeIn [data-a=open]').length`);
-  await fresh(A, 7); await layOut(A, BOTH); const code = (await make(A)).code; await A.tap('#tools [data-a=more]'); await A.tap('#popIn [data-a=pic][data-i="3"]'); await A.tap('#popIn [data-a=hue][data-i="6"]'); await A.shot('more'); await A.tap('#popIn [data-a=close]');
+  await fresh(A, 7); await layOut(A, BOTH); const code = (await make(A)).code; await A.tap('#tools [data-a=more]');
+  await A.ev(`document.addEventListener('copy', () => { window.copied = String(document.activeElement.value ?? '').slice(document.activeElement.selectionStart, document.activeElement.selectionEnd); }), true`);
+  await A.tap('#popIn [data-a=code]'); await A.shot('send'); const sent = await A.ev(`document.getElementById('codeOut').value`); await A.tap('#popIn [data-a=copy]'); ok('Send it shows this cube\'s code in groups of four, and Copy copies all of it', Design.tidy(sent) === code && /^(\S{4} )+\S{1,4}$/.test(sent) && await A.ev('window.copied') === sent && await A.text('#popIn [data-a=copy]') === 'Copied!', [sent, code, await A.ev('window.copied')]);
+  B.touchy = true; await B.size(390, 844, true); await B.open(R.url); await B.tap('#makeBtn'); await openCode(B, sent.toLowerCase(), true); ok('  typed on another device it opens the same cube, and that is kept there', (await make(B)).code === code && JSON.parse(await raw(B, KEY)).list[0].c === code, await make(B)); await B.shot('opened-from-code');
+  await A.tap('#popIn [data-a=close]'); await A.tap('#tools [data-a=more]'); await A.tap('#popIn [data-a=pic][data-i="3"]'); await A.tap('#popIn [data-a=hue][data-i="6"]'); await A.shot('more'); await A.tap('#popIn [data-a=close]');
   const badge = Design.decode((await make(A)).code).d; ok('a picture and a colour are its name', badge.pic === 3 && badge.hue === 6 && same2(badge.cells, cube(BOTH).cells), badge); await still('made');
   await A.open(R.url); await A.tap('#makeBtn'); ok('after a reload it is still there', await tiles() === 1, await tiles()); await A.tap('#makeIn [data-a=open]'); ok('  just as it was', (await make(A)).code === Design.encode(badge), await make(A));
   await hold(A, 1); await drag(A, 7, [36]); const c2 = (await make(A)).code; await A.press('Escape'); await A.open(R.url); await A.tap('#makeBtn'); await A.tap('#makeIn [data-a=open]'); ok('a change is saved without asking, over the same cube', (await make(A)).code === c2 && c2 !== code && (await stored()).list.length === 1, await stored()); await still('changed');
@@ -256,6 +261,7 @@ async function runCheck(ok, A, B, R) {
   await A.tap('#tools [data-a=check]'); await A.until('window.__cc.make.busy'); await A.tap('#popIn [data-a=stop]'); await A.tap('#popIn [data-a=close]'); await hold(A, 1); await drag(A, 11 > 0 ? L4.map.length : 0, [L4.map.join('').indexOf('.')]); ok('  after a change there is no old answer left', (await make(A)).verdict === null, await make(A));
   await A.ev('window.__cc.checkLimits(500, 90000), true'); ok('too many positions: couldn\'t tell', /Couldn't tell/.test(await ask()) && (await make(A)).verdict.can === 'unsure', await make(A)); await A.tap('#popIn [data-a=close]');
   await A.ev('window.__cc.checkLimits(2.5e6, 0), true'); ok('out of time: couldn\'t tell', /Couldn't tell/.test(await ask()) && (await make(A)).verdict.can === 'unsure', await make(A)); await A.tap('#popIn [data-a=close]');
+  await A.ev(`window.Worker = function () { const w = { postMessage() {}, terminate() {} }; setTimeout(() => w.onerror?.({ preventDefault() {} }), 300); return w; }, true`); ok('a Worker that dies half-way, out of memory say: couldn\'t tell, and it stops looking', /Couldn't tell/.test(await ask()) && !(await make(A)).busy, await A.text('#popIn')); await A.tap('#popIn [data-a=close]');
   await A.ev('window.Worker = function () { throw new Error("no"); }, true'); ok('a browser that won\'t start a Worker: couldn\'t tell', /Couldn't tell/.test(await ask()), await A.text('#popIn'));
 }
 // a built-in level as a designed cube
