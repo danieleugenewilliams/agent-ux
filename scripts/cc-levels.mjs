@@ -26,7 +26,7 @@
 // Nothing sets a win or moves a player except the game's own input. Emulated touch, not a real phone or tablet.
 //
 // Usage:
-//   node scripts/cc-levels.mjs                    # everything (about an hour on a busy laptop)
+//   node scripts/cc-levels.mjs                    # everything (about 20 minutes, or an hour on a busy laptop)
 //   node scripts/cc-levels.mjs --run keys         # one run (repeatable): levels | cases | keys | touch | touch-play | saves
 //   node scripts/cc-levels.mjs path.html --shots dir
 // Chrome: CHROME=/path, else Playwright's chrome-headless-shell, else Google Chrome / Chromium. Node 22+.

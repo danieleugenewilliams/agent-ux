@@ -428,7 +428,7 @@ const Rules = (() => {
     S.events = [];
     if (S.won) return S;
     if (S.turn > 0) { S.turn--; S.tick++; return S; }             // the room is turning over: everything waits
-    for (const l of S.lifts) if (l.m > 0) l.m--;
+    for (const l of S.lifts) if (l.m > 0 && --l.m === 0) l.from = l.i;
     for (const b of S.blocks) if (b.m > 0 && --b.m === 0) land(S, b);
     S.players.forEach((P, p) => { if (P.m > 0 && --P.m === 0) { arrive(S, p); land(S, P); } });
     if (S.turn > 0) { S.turn--; S.tick++; return S; }

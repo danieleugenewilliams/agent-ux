@@ -568,14 +568,20 @@ async function runJunk(ok, A, B, R) {
   }
   w.close(); h.close();
 
-  // 4. and nothing real is ever refused: the page's own check, over every tick of two players pressing anything at all
+  // 4. and nothing real is ever refused: the page's own check, over every tick of two players pressing anything at all. Each game starts somewhere
+  //    along the shortest way out, so that the far ends of a level are tried as often as its start
   const text = fs.readFileSync(page, 'utf8'), from = text.indexOf('function clean(s, n) {'), clean = new Function('Rules', `const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;\n${text.slice(from, text.indexOf('\n}\n', from) + 2)}\nreturn clean;`)(Rules);
   let seed = 7; const rnd = () => ((seed = Math.imul(seed ^ seed >>> 15, 2246822519) + 0x9e3779b9 | 0) >>> 0) / 2 ** 32;
   for (let q = 0; q < Rules.LEVELS.length; q++) {
-    let ticks = 0, refused = null; const hows = new Set();
-    for (let g = 0; g < 25 && !refused; g++) { const S = Rules.start(q), I = [{}, {}], f = 0.02 + 0.1 * rnd(); for (let t = 0; t < 2500 && !S.won && !refused; t++, ticks++) { for (const p of [0, 1]) if (rnd() < f) I[p] = { dir: rnd() < 0.15 ? null : Math.floor(rnd() * 4), grab: rnd() < 0.3 }; Rules.step(S, I); bodies(S).forEach((o) => hows.add(o.how)); const c = clean(JSON.parse(JSON.stringify({ ...S, level: undefined, events: undefined })), q); if (!c || pick(c) !== pick(S)) refused = { t, S: JSON.stringify(S), c }; } }
+    let ticks = 0, refused = null; const hows = new Set(), M = Rules.start(q), starts = [JSON.stringify(M)];
+    for (const s of await planFor(q)) { for (let t = 0; t < 12; t++) Rules.step(M, [0, 1].map((p) => (s && s.p === p ? { dir: t ? null : s.dir, grab: s.grab } : {}))); if (!M.won) starts.push(JSON.stringify(M)); }
+    for (let g = 0; g < 100 && !refused; g++) { const S = JSON.parse(starts[Math.floor(rnd() * starts.length)]), I = [{}, {}], f = 0.02 + 0.1 * rnd(); for (let t = 0; t < 1000 && !S.won && !refused; t++, ticks++) { for (const p of [0, 1]) if (rnd() < f) I[p] = { dir: rnd() < 0.15 ? null : Math.floor(rnd() * 4), grab: rnd() < 0.3 }; Rules.step(S, I); bodies(S).forEach((o) => hows.add(o.how)); const c = clean(JSON.parse(JSON.stringify({ ...S, level: undefined, events: undefined })), q); if (!c || pick(c) !== pick(S)) refused = { t, S: JSON.stringify(S), c }; } }
     ok(`level ${q + 1}: all ${ticks} states of random play pass the check unchanged (ways of moving seen: ${[...hows].sort().join(' ')})`, !refused, refused);
   }
+  // too rare for random play: a platform arrives in the very tick that somebody steps on a gravity switch
+  for (let q = 0; q < Rules.LEVELS.length; q++) { const S = Rules.start(q), L = Rules.level(q), g = L.tile.indexOf('g'), d = [0, 1, 2, 3].find((k) => L.tile[g + Rules.DX[k] + Rules.DY[k] * L.w] === '.'); if (g < 0 || !L.lifts.length) continue;
+    const x = g % L.w, y = Math.floor(g / L.w); Object.assign(S.players[0], { x, y, px: x + Rules.DX[d], py: y + Rules.DY[d], m: 1, how: 0 }); Object.assign(S.lifts[0], { i: 1, from: 0, m: 1 }); Rules.step(S, [{}, {}]);
+    const c = clean(JSON.parse(JSON.stringify({ ...S, level: undefined, events: undefined })), q); ok(`level ${q + 1}: a platform that arrives just as gravity flips passes the check too`, S.turn > 0 && !S.lifts[0].m && c && pick(c) === pick(S), S); }
 }
 
 // ---- seat: the friend (in Node) goes quiet, so the page hangs up by itself; before it is back, somebody else sits down
