@@ -293,6 +293,7 @@ async function runTwo(ok, A, B, R) {
   await A.open(R.url); const built = await firstWin(A); await A.tap('#makeBtn'); await openCode(A, code); await A.tap('#tools [data-a=home]'); await A.tap('#makeIn [data-a=x]');
   await B.open(L.url); const pics = await host(A); await join(B, pics); await must('they did not meet', A.on('pick'), A, B); await must('they did not meet', B.on('pick'), A, B);
   ok('the one who picks sees their own cubes; the friend doesn\'t have any', await A.ev(`document.querySelectorAll('#twoIn [data-a=dz]').length`) === 1 && await B.ev(`document.querySelectorAll('#twoIn .cube').length`) === 0, null);
+  for (const [w, h] of [[667, 375], [360, 740]]) { await A.size(w, h, true); const b = await A.ev(buttons('#two')), y = await A.ev(`(() => { const r = document.querySelector('#twoIn [data-a=play]').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()`); ok(`  at ${w}x${h}: Play is on screen, and every button is big enough and clear of the rest`, y && !b.bad.length, [y, b]); await A.shot(`two-pick-${w}x${h}`); } await A.size(1280, 800);
   await A.tap('#twoIn [data-a=dz]'); ok('picking it shows it to the friend', await B.until(`window.__cc.two.lv === ${DESIGN} && !!document.querySelector('#twoIn .cube')`), await B.two()); await A.shot('two-pick-leader'); await B.shot('two-pick-friend');
   await B.tap('#twoIn [data-a=keep]'); ok('  who can keep it: that is how a cube moves over the home Wi-Fi', JSON.parse(await raw(B, KEY)).list[0].c === code && /Kept/.test(await B.text()), await raw(B, KEY));
   await A.ev('window.__cc.manual(true), true'); await B.ev('window.__cc.manual(true), true'); await A.tap('#twoIn [data-a=play]'); await must('it did not start', A.on('play'), A, B); await must('it did not start on the other', B.on('play'), A, B);
@@ -304,7 +305,7 @@ async function runTwo(ok, A, B, R) {
   await A.ev('window.__cc.manual(true), true'); wrong = await go(B, A, 2 * third); ok('  and they get out together', !wrong && await A.on('done') && await B.on('done'), wrong); await A.shot('two-done-friend');
   ok('  the built-in progress of both is as it was', await raw(A, SAVE) === built && !((await B.save()).done ?? []).some(Boolean), [built, await raw(A, SAVE), await B.save()]);
   await B.tap('#nextBtn'); await must('not back at picking', B.on('pick'), A, B); ok('  the one who leads can pick a built-in cube next', await (async () => { await B.tap('#twoIn .lv[data-i="0"]'); await B.tap('#twoIn [data-a=play]'); return A.until('window.__cc.state.level === 0 && window.__cc.screen === "play"'); })(), await A.two());
-  ok('  the code only goes with a designed cube', !(await (async () => { B.sent.length = 0; await B.until('window.__cc.two.friend.n > 0'); await sleep(300); return B.sent.some((m) => m.includes('"dz"')); })()) && B.sent.length > 0, B.sent.at(-1)?.slice(0, 200));
+  ok('  the code only goes with a designed cube', !(await (async () => { B.sent.length = 0; for (let k = 0; k < 200 && !B.sent.some((m) => m.includes('"at":"play"')); k++) await sleep(50); return B.sent.some((m) => m.includes('"dz"')); })()) && B.sent.length > 0, B.sent.at(-1)?.slice(0, 200));
 
   // the longest message there can be: the longest code, and as many things to say where they are as fit
   await A.open(R.url); await B.open(R.url); const full = { ...cube(EVERY), pic: 7, hue: 9 }, F = [5, 6, 7, 8]; { let n = 3; for (let k = 11; k < 121; k++) if (full.cells[k] === 0) full.cells[k] = n < 12 && k % 2 ? (n++, 17) : F[k % 4]; } const long = Design.encode(full); if (!Design.compile(full)) throw new Error('the longest cube is not a cube');
@@ -337,6 +338,13 @@ async function runLayout(ok, A, B, R) {
     for (const [a, what] of [['more', 'more'], ['code', 'send'], ['close'], ['more'], ['delete', 'delete'], ['close']]) { await A.tap(['more'].includes(a) ? '#tools [data-a=more]' : `#popIn [data-a=${a}]`); if (what) await see(what, '#pop', true); }
     await A.tap('#tools [data-a=home]'); await openCode(A, codeOf(BOTH, 2, 3)); await A.tap('#tools [data-a=check]'); await A.until('window.__cc.make.verdict?.done', 60000); await see('answer', '#pop', true); await A.tap('#popIn [data-a=close]'); await A.tap('#tools [data-a=home]'); await see('list', '#make', true);
     say(at);
+  }
+  // a full list on phones: the finger scrolls it to the last cube, and that opens
+  const list = Array.from({ length: 40 }, (_, i) => ({ id: 'c' + i, c: Design.encode({ ...cube(i % 2 ? BOTH : OPEN), pic: i % 8, hue: i % 10 }) }));
+  for (const [w, h] of [[667, 375], [390, 844]]) {
+    A.touchy = true; await A.size(w, h, true); await A.ev(`localStorage.setItem(${JSON.stringify(KEY)}, ${JSON.stringify(JSON.stringify({ v: 1, list }))}), true`); await A.open(R.url); await A.tap('#makeBtn'); const seen = `(() => { const r = document.querySelector('#makeIn .cube:last-child').getBoundingClientRect(); return r.bottom <= innerHeight && r.top >= 0; })()`, first = await A.ev(seen);
+    for (let k = 0; k < 40 && !(await A.ev(seen)); k++) { await A.touch('touchStart', [[1, w / 2, h - 40]]); for (let y = h - 60; y > 40; y -= 40) await A.touch('touchMove', [[1, w / 2, y]]); await A.touch('touchEnd', []); await sleep(60); }
+    ok(`${w}x${h}: a full list scrolls under a finger to the last cube, without opening one on the way`, !first && await A.ev(seen) && await A.ev('window.__cc.screen') === 'make', [first, await A.ev('window.__cc.screen')]); await sleep(400); await A.tap('#makeIn .cube:last-child'); ok('  which opens', (await make(A)).code === list[39].c, await make(A));
   }
 }
 
