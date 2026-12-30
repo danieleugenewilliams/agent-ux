@@ -33,7 +33,7 @@ export function lintFoes(Rules, n) {
   for (const i of owner.keys()) for (const d of DIRS) { const j = i + Rules.DX[d] + Rules.DY[d] * L.w; if (owner.has(j) && Math.abs(i % L.w - j % L.w) <= 1 && owner.get(j) !== owner.get(i)) bad(`two enemies' grounds touch at ${xy(i)}`); }
   D.map.join('').split('').forEach((c, i) => { if (c === ':' && !owner.has(i)) bad(`chaser floor with no chaser at ${xy(i)}`); });
   if (L.lasers.some((z) => z.on)) bad('a laser blinks');
-  if (Object.keys(L.stands).length && !L.foes.length) bad('stands but no enemies');
+  if ((Object.keys(L.stands).length || L.bells.length) && !L.foes.length) bad('stands or bells but no enemies');
   return out;
 }
 
@@ -110,8 +110,8 @@ export async function prove(Rules, n, { log = null } = {}) {
   // crossings by where they end: walk back over the ground to the edge they started from. Only one player moves meanwhile
   const starts = (p, v, f) => { const seen = new Set([v]), q = [v]; for (const x of q) into(x, (e) => { const u = A[e]; if (seen.has(u) || at[1 - p][u] !== at[1 - p][x]) return; if (on(p, u) >= 0 && on(p, u) === on(p, v)) { seen.add(u); q.push(u); } else if (calm(u)) { seen.add(u); f(u); } }); };
   const crossed = new Map(); let count = 0;
-  while (todo.length) {
-    const id = todo.pop(), w = Math.floor(id / 16), kb = id % 4, ka = (id % 16 - kb) / 4; if (++count % 200000 === 0) { log?.(`${count} looked at`); await new Promise(setImmediate); }
+  for (let q = 0; q < todo.length;) {                   // in the order they were found, so that `via` takes the short way
+    const id = todo[q++], w = Math.floor(id / 16), kb = id % 4, ka = (id % 16 - kb) / 4; if (++count % 200000 === 0) { log?.(`${count} looked at`); await new Promise(setImmediate); }
     const back = (u, need, what) => {                    // need(a, b): what is known afterwards, or null when it isn't sure to work
       for (const a of values) for (const b of values) { if (good[u * 16 + K(a, b)] || norm(u, a, b) !== K(a, b)) continue; for (const r of need(a, b)) if (norm(w, r[0], r[1]) === K(ka, kb)) { mark(u, a, b, what); break; } }
     };
@@ -139,7 +139,7 @@ export async function prove(Rules, n, { log = null } = {}) {
     const d = new Int16Array(m).fill(-1), q = []; for (let i = 0; i < m; i++) if (X.isRest(i) && on(p, i) < 0) { d[i] = 0; q.push(i); }
     for (const w of q) into(w, (e) => { const u = A[e]; if (d[u] < 0 && at[1 - p][u] === at[1 - p][w]) { d[u] = d[w] + 1; q.push(u); } }); return d;
   });
-  // can the friend, coming from square c off that ground, free a player caught at g? One who can stand beside them and still be off all enemy ground surely can.
+  // can the friend, coming from square c off that ground, free a player caught at g? One who can stand beside them, or on a rescue bell, and still be off all enemy ground surely can.
   // Anybody else has to go in: played out from every state of the enemy, for all they may both hold, with some wait that works
   const beside = (a, b) => Math.abs(a % L.w - b % L.w) + Math.abs(Math.floor(a / L.w) - Math.floor(b / L.w)) <= 1, rescued = new Map();
   const route = (k, a, ends) => { const seen = new Map([[a, null]]), q = [a]; for (const c of q) { if (ends(c)) { const r = []; for (let x = c; x !== a; x = seen.get(x)) r.unshift(x); return r; } for (const d of DIRS) { const j = c + Rules.DX[d] + Rules.DY[d] * L.w; if (L.foes[k].cells.includes(j) && beside(c, j) && !seen.has(j)) { seen.set(j, c); q.push(j); } } } return null; };
@@ -170,7 +170,7 @@ export async function prove(Rules, n, { log = null } = {}) {
     for (let i = 0; i < m; i++) if (X.isRest(i) && on(p, i) >= 0) {
       caughtAt++; if (walk[p][i] < 0 && !hurt[i]) noWalk[p].push(i);
       const g = at[p][i], c = at[1 - p][i]; if (owner[c] >= 0 || hurt[i]) continue;
-      if ((beside(g, c) && walk[p][i] > 0 && walk[p][i] < Rules.GRACE) || (walk[p][i] > 0 && DIRS.some((d) => { const j = c + Rules.DX[d] + Rules.DY[d] * L.w; return beside(c, j) && owner[j] === on(p, i); }) && canStep(i, 1 - p, on(p, i)) && goIn(on(p, i), g, c))) { ok[i] = 1; q.push(i); }
+      if (((beside(g, c) || L.bells.includes(c)) && walk[p][i] > 0 && walk[p][i] < Rules.GRACE) || (walk[p][i] > 0 && DIRS.some((d) => { const j = c + Rules.DX[d] + Rules.DY[d] * L.w; return beside(c, j) && owner[j] === on(p, i); }) && canStep(i, 1 - p, on(p, i)) && goIn(on(p, i), g, c))) { ok[i] = 1; q.push(i); }
     }
     while (q.length) { const w = q.pop(); into(w, (e) => { const u = A[e]; if (!ok[u] && at[p][u] === at[p][w]) { ok[u] = 1; q.push(u); } }); }
     for (let i = 0; i < m; i++) if (X.isRest(i) && on(p, i) >= 0 && !hurt[i] && !ok[i]) stuck[p].push(i);
@@ -180,5 +180,47 @@ export async function prove(Rules, n, { log = null } = {}) {
     if (noWalk[p].length) problems.push(`player ${p + 1} can't walk off enemy ground from ${noWalk[p].length} positions, such as ${X.show(noWalk[p][0])}`);
     if (stuck[p].length) problems.push(`nobody can free player ${p + 1} in ${stuck[p].length} positions, such as ${X.show(stuck[p][0])}`);
   }
-  return { problems, X, L, size: m, rest: X.rest, quiet, caughtAt, crossings: memo.size, rescues: rescued.size, good, via, norm, local, at, lost, A, B, out };
+  return { problems, X, L, size: m, rest: X.rest, quiet, caughtAt, crossings: memo.size, rescues: rescued.size, good, via, norm, local, at, lost, stuck, A, B, out };
+}
+
+// ---- somebody who wants to win, against the enemies as they really are. From S (or the start) to the end, with the page's own Rules.step: one entry a beat,
+// null, { p, dir, grab } or { p, use: true }. It looks at where things are before every press, so it also gets out of whatever it is put into: it
+// frees a caught friend and walks off enemy ground first. P is what prove() gave back. { beats, S } or { stuck: why, beats, S }
+export function winFrom(Rules, n, P, from = null, max = 3000) {
+  const { X, L, via, norm, at, B, out } = P, beats = [], owner = new Map(); let S = copy(from ?? Rules.start(n)); L.foes.forEach((F, k) => F.cells.forEach((i) => owner.set(i, k)));
+  const beat = (T, s) => { for (let t = 0; t < Rules.MOVE; t++) Rules.step(T, [0, 1].map((p) => (s?.p === p ? (s.use ? { use: !t } : { dir: t ? null : s.dir, grab: s.grab }) : {}))); return T; };
+  const rest = (T) => { const R = copy(T); Rules.step(R, [{}, {}]); return atRest(Rules, R) && R.players.every((O) => !O.zap) && !R.oops ? R : null; };       // a square's last tick is the next beat's first
+  const place = (R) => (R ? X.find(R) : -1), act = (s) => { beats.push(s); beat(S, s); };
+  const step = (to, only) => {                             // the press that leads to position `to`, or null
+    let best = null; for (const p of only ?? [0, 1]) for (const grab of [false, true]) for (const dir of DIRS) { const T = beat(copy(S), { p, dir, grab }); let w = 0; while (w < 60 && !T.won && !rest(T)) { beat(T, null); w++; } if ((!best || w < best.w) && (T.won ? X.wins.includes(X.find(T)) && X.find(T) === to : place(rest(T)) === to)) best = { w, s: { p, dir, grab } }; }
+    return best?.s ?? null;
+  };
+  const cross = (to, p) => {                               // over enemy ground without being caught, playing on from the enemy's real place
+    const key = (T) => JSON.stringify([T.players.map((O) => [O.x, O.y, O.item, O.use]), T.foes]), seen = new Set([key(S)]), q = [{ T: S, up: null, s: null }];
+    for (let i = 0; i < q.length && i < 60000; i++) for (const s of [null, ...DIRS.map((dir) => ({ p, dir, grab: false })), { p, use: true }, { p: 1 - p, use: true }]) {
+      const O = q[i].T.players[s ? s.p : 0]; if (s?.use && O.item !== Rules.BUBBLE && O.item !== Rules.ICE) continue;
+      const T = beat(copy(q[i].T), s), me = cell(L, T.players[p]), R = T.players.some((o) => o.caught) ? null : rest(T); if (!R || R.players.some((o) => o.caught)) continue;
+      const done = place(R) === to; if (!done && !(owner.has(me) || me === cell(L, S.players[p]))) continue;
+      const id = key(T); if (seen.has(id)) continue; seen.add(id); q.push({ T, up: q[i], s });
+      if (done) { const r = []; for (let N = q[q.length - 1]; N.up; N = N.up) r.unshift(N.s); return r; }
+    }
+    return null;
+  };
+  // the first step of the shortest way for one player alone to a position that is `end`
+  const alone = (i, p, end) => { const seen = new Map([[i, -1]]), q = [i]; for (const u of q) { if (u !== i && end(u)) { let v = u; while (seen.get(v) !== i) v = seen.get(v); return v; } out(u, (e) => { const v = B[e]; if (!seen.has(v) && at[1 - p][v] === at[1 - p][i]) { seen.set(v, u); q.push(v); } }); } return -1; };
+  while (!S.won && beats.length < max) {
+    const R = rest(S); if (!R) { act(null); continue; } if (R.won) { act(null); break; }
+    const i = place(R); if (i < 0) return { stuck: 'a position the search never saw', beats, S };
+    const caught = S.players.findIndex((o) => o.caught), onIt = R.players.findIndex((o) => !o.caught && owner.has(cell(L, o)));
+    if (caught >= 0) {
+      const q = 1 - caught, g = at[caught][i], near = (u) => L.bells.includes(at[q][u]) || Math.abs(at[q][u] % L.w - g % L.w) + Math.abs(Math.floor(at[q][u] / L.w) - Math.floor(g / L.w)) <= 1;
+      if (S.players[q].caught || near(i)) { act(null); continue; }
+      const to = alone(i, q, near); if (to < 0) return { stuck: 'nobody can come and free them', beats, S }; const s = step(to, [q]); act(s); continue;
+    }
+    if (onIt >= 0) { const to = alone(i, onIt, (u) => !owner.has(at[onIt][u])); if (to < 0) return { stuck: "they can't walk off", beats, S }; act(step(to, [onIt])); continue; }
+    const go = via.get(i * 16 + norm(i, R.players[0].item, R.players[1].item)); if (!go) return { stuck: 'no way on from ' + X.show(i), beats, S };
+    if (go.p === undefined) { const s = step(go.to); if (!s) return { stuck: 'no press leads on', beats, S }; act(s); continue; }
+    const way = cross(go.to, go.p); if (!way) return { stuck: 'the crossing did not work', beats, S }; for (const s of way) act(s);
+  }
+  return S.won ? { beats, S } : { stuck: 'too long', beats, S };
 }

@@ -217,6 +217,7 @@ Map letters:  # wall   . floor   1 2 where the players start   E the way out (bo
   3 4 5     stands (#432): stepping on one puts a bubble blaster, a freeze ball or a shield in your hand, in place of what you held. A stand
             never runs out, so nothing can be used up or lost for good
   :         a chaser's own floor. It never leaves it
+  h         a rescue bell: standing still on it frees a caught friend, however far away they are. (A door may be shut between the two of them)
 Platforms: { id, x, y, dir, n } starts on hole square x, y. While a button with its letter is held it goes n squares that way and waits
 there; when the button is let go it comes back. It carries one player or one block, and never sets off while somebody is stepping on or off.
 Ice, teleporters, springs, holes and gravity switches only have room for one, player or block. On other floor two players can stand side by side.
@@ -227,7 +228,7 @@ Enemies (#432): { x, y, go } is a patroller: it walks from x, y along `go` (^ > 
   The squares they can ever be on are their ground: plain floor that no block gets on to, and never a safe square.
   All they do, they do on the beat (every MOVE ticks). A player is in each square they enter for exactly one beat, however they time it, so
   nobody slips through an enemy by being quick, and what is true for one timing is true for all.
-  Caught: a player is stuck where they are until the friend has stood beside them for HELP beats. When both are caught, both go back to their
+  Caught: a player is stuck where they are until the friend has stood beside them, or on a rescue bell, for HELP beats. When both are caught, both go back to their
   last safe squares.
   A bubble goes in a straight line, any distance, over holes. A freeze ball reaches everything up to REACH squares away, over walls too. Either
   one is only used up when there is an enemy to hit. A shield works by itself: the enemy that bumps into it is dizzy and the shield is gone.
@@ -375,7 +376,7 @@ const Rules = (() => {
   function level(n) {
     if (cache[n]) return cache[n];
     const D = def(n), h = D.map.length, w = D.map[0].length;
-    const L = { n, w, h, name: D.name, hint: D.hint, tile: D.map.join('').split(''), lasers: D.lasers, starts: [], blocks: [], keys: [], exits: [], plates: [], doors: [], lifts: D.lifts || [], twin: {}, stands: {}, foes: [], ground: new Set() };
+    const L = { n, w, h, name: D.name, hint: D.hint, tile: D.map.join('').split(''), lasers: D.lasers, starts: [], blocks: [], keys: [], exits: [], plates: [], doors: [], lifts: D.lifts || [], twin: {}, stands: {}, bells: [], foes: [], ground: new Set() };
     L.tile.forEach((c, i) => {
       if (c === '1' || c === '2') L.starts[c - 1] = i;
       else if (c === 'o') L.blocks.push(i);
@@ -385,7 +386,8 @@ const Rules = (() => {
       else if (c >= 'A' && c <= 'Z') L.doors.push({ i, id: c.toLowerCase(), lock: c === 'K' || c === 'M' });
       else if (c === 't' || c === 's') { const j = L.tile.findIndex((q, k) => q === c && k !== i); L.twin[i] = j; }
       else if (c >= '3' && c <= '5') L.stands[i] = c - 2;
-      if ('12okm345'.includes(c)) L.tile[i] = '.';
+      else if (c === 'h') L.bells.push(i);
+      if ('12okm345h'.includes(c)) L.tile[i] = '.';
     });
     for (const f of D.foes || []) {                    // cells: a patroller's walk, square by square, or all of a chaser's floor
       const cells = [f.y * w + f.x], F = { chase: !!f.chase, loop: !!f.loop, cells };
@@ -560,7 +562,7 @@ const Rules = (() => {
     touch();
     S.players.forEach((P, p) => {
       if (!P.caught) return; const Q = S.players[1 - p];
-      P.help = !Q.caught && Q.m === 0 && Math.abs(P.x - Q.x) + Math.abs(P.y - Q.y) <= 1 ? P.help + 1 : 0;
+      P.help = !Q.caught && Q.m === 0 && (Math.abs(P.x - Q.x) + Math.abs(P.y - Q.y) <= 1 || L.bells.includes(pos(Q))) ? P.help + 1 : 0;
       if (P.help >= HELP) { P.caught = false; P.help = 0; P.grace = GRACE; S.events.push({ t: 'freed', p }); }
     });
     if (!S.players.every((P) => P.caught)) S.oops = 0;
@@ -855,7 +857,7 @@ const Solver = (() => {
     // for scripts/cc-foes.mjs: each position at rest, and every step from one of them to another that is sure to work: f(from, to)
     const state = (i) => { dec(keyOf(i)); return JSON.parse(JSON.stringify(S)); }, isRest = (i) => keys[i] >= 0;
     const sure = (f) => { for (let e = 0; e < edges.n; e += 2) if (!(edges.kind[e >> 1] & MAYBE) && keys[edges.a[e]] >= 0 && keys[edges.a[e + 1]] >= 0) f(edges.a[e], edges.a[e + 1]); };
-    return { size, cut, rest, exit, won, wins, state, isRest, sure, plan: won >= 0 ? path(won) : null, ends, show, path, has: (T) => find(enc(T)) >= 0 };
+    return { size, cut, rest, exit, won, wins, state, isRest, sure, plan: won >= 0 ? path(won) : null, ends, show, path, has: (T) => find(enc(T)) >= 0, find: (T) => find(enc(T)) };
   }
 
   // ---- a way out, as one input per beat (one square's worth of ticks), with waits put in so that no blinking laser hits anybody, and so
@@ -1367,6 +1369,12 @@ function build(S) {
     i = +i; g.add(mesh(new THREE.CylinderGeometry(0.4, 0.45, 0.07, 28), mat('#ffffff'), X(i), 0.03, Z(i)), mesh(new THREE.CylinderGeometry(0.33, 0.33, 0.03, 28), mat(THING[kind].col, { emissive: THING[kind].col, emissiveIntensity: 0.3 }), X(i), 0.075, Z(i), false));
     const m = makeThing(kind); m.scale.setScalar(1.25); m.position.set(X(i), 0.5, Z(i)); g.add(m); return { i, kind, m };
   });
+  // a rescue bell hangs in a little frame on a green mat. It swings while there is somebody to free
+  const bells = L.bells.map((i) => {
+    const G = new THREE.Group(), gold = mat('#ffd54a', { roughness: 0.25, metalness: 0.45, emissive: '#ffb300', emissiveIntensity: 0.25 }), wood = mat('#ffffff'), mark = mat('#2fbf71', { emissive: '#2fbf71', emissiveIntensity: 0.3 }), swing = new THREE.Group(); G.position.set(X(i), 0, Z(i));
+    G.add(mesh(new THREE.CylinderGeometry(0.44, 0.47, 0.05, 28), mark, 0, 0.025, 0)); for (const s of [-1, 1]) G.add(mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.86, 8), wood, s * 0.38, 0.43, -0.2)); const bar = mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.8, 8), wood, 0, 0.86, -0.2); bar.rotation.z = Math.PI / 2; G.add(bar);
+    swing.position.set(0, 0.84, -0.2); swing.add(mesh(new THREE.CylinderGeometry(0.1, 0.22, 0.3, 20), gold, 0, -0.24, 0), mesh(new THREE.SphereGeometry(0.1, 14, 10), gold, 0, -0.09, 0), mesh(new THREE.TorusGeometry(0.215, 0.03, 8, 24), gold, 0, -0.39, 0), mesh(new THREE.SphereGeometry(0.06, 10, 8), mat('#14213a'), 0, -0.43, 0)); swing.children[2].rotation.x = Math.PI / 2; G.add(swing); g.add(G); return { i, swing, mark };
+  });
   // a caught player sits in a soft see-through dome; its three lights come on while the friend is freeing them
   const domes = S.foes ? S.players.map(() => {
     const G = new THREE.Group(), dome = mesh(new THREE.SphereGeometry(0.56, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2), soap('#fff1b8', 0.38), 0, 0.02, 0, false); G.add(dome);
@@ -1384,7 +1392,7 @@ function build(S) {
   for (let i = 0; i < n; i++) { const c = new THREE.Color(COLOURS[i % 6]); cols.set([c.r, c.g, c.b], i * 3); pos.set([ex, 1.6, -H + 0.4], i * 3); const a = i * 2.399, v = 1.2 + (i % 7) * 0.45; vel.push([Math.cos(a) * v, 3.5 + (i % 5) * 0.9, 1.5 + Math.abs(Math.sin(a)) * v * 1.2]); }
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
   const confetti = new THREE.Points(geo, new THREE.PointsMaterial({ size: 0.17, vertexColors: true })); confetti.visible = false; confetti.frustumCulled = false; g.add(confetti);
-  scene.add(g); room = { g, N, L, X, Z, portals, springs, pillars, switches, lifts, ex, plates, doors, keys, blocks, lasers, buddies, mats, confetti, vel, floorTex, wallTex, you, foes, stands, domes, puffs: [], downWas: {} };
+  scene.add(g); room = { g, N, L, X, Z, portals, springs, pillars, switches, lifts, ex, plates, doors, keys, blocks, lasers, buddies, mats, confetti, vel, floorTex, wallTex, you, foes, stands, bells, domes, puffs: [], downWas: {} };
 }
 
 const ease = (now, to, dt, rate) => now + (to - now) * (1 - Math.exp(-rate * dt));
@@ -1470,6 +1478,8 @@ function drawFoes(S, dt, time) {
     if (q < 1) return true; room.g.remove(f.o); f.o.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } }); return false;
   });
   for (const z of room.stands) { const on = S.players.some((P) => P.y * room.N + P.x === z.i); z.m.position.y = (on ? 1.25 : 0.5) + wob(2.4) * 0.05; z.m.rotation.y = calm ? 0 : Math.sin(time * 1.4) * 0.5; }
+  const sos = S.players.some((P) => P.caught) && !S.players.every((P) => P.caught);
+  for (const z of room.bells) { const on = S.players.some((P) => !P.caught && P.m === 0 && P.y * room.N + P.x === z.i); z.swing.rotation.x = sos ? wob(on ? 16 : 6) * (on ? 0.55 : 0.28) : 0; z.mark.emissiveIntensity = sos ? 0.75 + wob(6) * 0.35 : 0.2; }
   S.players.forEach((P, p) => {
     const b = room.buddies[p], z = room.domes[p]; b.userData.things.forEach((m, k) => { m.visible = P.item === k + 1; });
     z.G.visible = P.caught; z.G.position.set(b.position.x, 0, b.position.z); z.dome.scale.setScalar(1 + wob(3) * 0.025); z.arcs.forEach((m, k) => { m.material.opacity = k < P.help ? 1 : 0.28; m.material.color.set(k < P.help ? '#5dff9b' : '#ffffff'); });

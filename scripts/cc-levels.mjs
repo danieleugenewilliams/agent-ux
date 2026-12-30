@@ -16,6 +16,7 @@
 //              The shortest way out gets longer from each level to the next (its number of moves; how hard it feels isn't measured).
 //   cases    - no browser. The awkward cases, one by one, on small made-up maps: a block pushed on to ice, a spring or a teleporter, a
 //              landing square or a twin that's taken, letting go of a platform half-way, gravity turning over while somebody holds a block...
+//              And enemies (#432): each item on each enemy, what stops a bubble, being caught, freed, both caught, and never slipping past.
 //   keys     - each level is played from start to finish in Chrome with real key presses for both players, no laser hits, on a clock the
 //              script winds by hand; then levels 1 and 2 again in real time. Also a laser hit, menus by keyboard, restart, saved progress.
 //   touch    - at 8 phone and tablet sizes: two fingers steer both players at once, lifting one leaves the other going, and no control
@@ -124,8 +125,8 @@ async function runLevels() {
 // ---- cases: small made-up maps, through the game's own step
 async function runCases() {
   const [out, ok] = checker();
-  const make = (map, lifts = [], lasers = []) => {
-    const w = Math.max(...map.map((r) => r.length)), Rules = loadRules((Ls) => { Ls.length = 0; Ls.push({ name: 'x', hint: '', map: [...map.map((r) => r.padEnd(w, '#')), 'EE'.padStart(w, '#')], lifts, lasers }); });
+  const make = (map, lifts = [], lasers = [], foes = undefined) => {
+    const w = Math.max(...map.map((r) => r.length)), Rules = loadRules((Ls) => { Ls.length = 0; Ls.push({ name: 'x', hint: '', map: [...map.map((r) => r.padEnd(w, '#')), 'EE'.padStart(w, '#')], lifts, lasers, ...(foes && { foes }) }); });
     const G = { Rules, S: Rules.start(0), seen: [], bad: null };
     G.tick = (I = [{}, {}]) => { Rules.step(G.S, I); G.seen.push(...G.S.events.map((e) => e.t)); G.bad ??= clash(Rules, G.S); return G; };
     G.wait = (n) => { for (let i = 0; i < n; i++) G.tick(); return G; };
@@ -193,6 +194,49 @@ async function runCases() {
   G = make(['1.^.', '2g.v']).go(0, '>>').go(1, '>'); is('a pillar rising under somebody lifts them on top', G, '2,0 1,1', !G.Rules.isOpen(G.S, 2, 0)); G.go(1, '>^'); is('... nobody else can come in', G, '2,0 2,1'); is('... and they can hop off', G.go(0, '>'), '3,0 2,1');
   G = make(['1g', '2g', 'v.']); G.tick([{ dir: 1 }, { dir: 1 }]).rest(); is('two players reaching switches together turn it over once', G, '1,0 1,1', G.S.up && G.seen.filter((e) => e === 'flip').length === 1);
   is('pulling a block back over a switch turns gravity over', make(['.g1o', '2v']).go(0, '<', true), '1,0 0,1 2,0');
+  // enemies and items (#432). now: where enemy k is and what holds it; beats(n): so many beats with nobody pressing; use: press the item button
+  const foe = (map, foes, more = {}) => { const G = make(map, more.lifts, more.lasers, foes), w = () => G.Rules.level(0).w; G.now = (k = 0) => `${G.S.foes[k].i % w()},${Math.floor(G.S.foes[k].i / w())}${['', ' bubble', ' ice', ' dizzy'][G.S.foes[k].how]}`;
+    G.beats = (n) => G.wait(12 * n); G.use = (p) => { G.tick([0, 1].map((q) => ({ use: q === p }))); return G.wait(11); }; G.step1 = (p, k) => { G.press(p, k); return G.wait(11); }; G.walk = (p, keys) => { for (const k of keys) G.step1(p, k); return G; }; G.has = (p, item) => { G.S.players[p].item = item; return G; }; return G; };
+  const P0 = { x: 1, y: 2, go: '>>' }, lane = ['1....2', '######', '#...##', '######'];
+  G = foe(lane, [P0]); const walked = []; for (let i = 0; i < 9; i++) { walked.push(G.now()[0]); G.beats(1); } ok('a patroller walks its path and back, two beats to a square', walked.join('') === '122332211' || walked.join('') === '112233221', walked.join(''));
+  G = foe(['1....2', '######', '#..###', '#..###'], [{ x: 1, y: 2, go: '>v<^', loop: true }]); const round = []; for (let i = 0; i < 9; i++) { round.push(G.now()); G.beats(1); } ok('... or round and round', new Set(round).size === 4 && round[0] === round[8] && !round.some((q, i) => i && Math.abs(q[0] - round[i - 1][0]) + Math.abs(q[2] - round[i - 1][2]) > 1), round);
+  const den = ['1.:::.2']; const C0 = { x: 3, y: 0, chase: true };
+  G = foe(den, [C0]).walk(0, '>'); ok('a chaser stays at home while nobody is on its floor', G.now() === '3,0', G.now()); G.has(0, 0).walk(0, '>'); G.beats(3); ok('... and comes for whoever steps on it', G.S.players[0].caught && G.now() === '2,0', [G.now(), G.S.players[0]]);
+  G.walk(1, '<'); G.beats(14); ok('... goes home when nobody else is there, and never leaves its floor', G.now() === '3,0' || G.now() === '4,0', G.now());
+  G = foe(['.:::::.', '.:::::.', '1.....2'], [{ x: 3, y: 0, chase: true }]).walk(0, '^>').walk(1, '^^').walk(1, '<'); G.beats(1); const near = G.now(); G.beats(6); ok('a chaser goes after the nearest player', G.S.players[1].caught !== G.S.players[0].caught, [near, G.S.players]);
+  // each item on each enemy
+  for (const [who, map, f] of [['patroller', ['1....2', '......'], { x: 2, y: 0, go: '>' }], ['chaser', ['1.::.2', '......'], { x: 2, y: 0, chase: true }]]) for (const [item, what, how] of [[1, 'bubble', ' bubble'], [2, 'freeze ball', ' ice']]) {
+    G = foe(map, [f]).has(0, item).use(0); ok(`a ${what} stops a ${who}, and is used up`, G.now().endsWith(how) && G.S.players[0].item === 0, [G.now(), G.S.players[0]]);
+    const at = G.now(); G.walk(0, '>>>>'); ok('... they can walk right through it', !G.S.players[0].caught && G.S.players[0].x === 4 && G.now() === at, [G.now(), G.S.players[0]]);
+    G.beats(G.Rules.HELD[item]); ok('... and it gets going again after a while', !G.S.foes[0].how, G.now());
+  }
+  for (const [who, map, f] of [['patroller', ['1....2'], { x: 2, y: 0, go: '>' }], ['chaser', ['1.::.2'], { x: 2, y: 0, chase: true }]]) {
+    G = foe(map, [f]).has(0, 3).walk(0, '>>>>'); ok(`a shield turns a ${who} away: it is dizzy, the shield is gone, nobody is caught`, !G.S.players[0].caught && G.S.players[0].x === 4 && G.S.players[0].item === 0 && G.seen.includes('bump') && G.now().endsWith('dizzy'), [G.now(), G.S.players[0], G.seen.join()]);
+    G.beats(G.Rules.HELD[3]); ok('... and it gets going again after a while', !G.S.foes[0].how, G.now());
+  }
+  const shot = (map, item, more) => { const G = foe(map, [{ x: 4, y: 0, go: '' }], more).has(0, item).use(0); return [G.S.foes[0].how > 0, G.S.players[0].item, G.seen.includes('miss')].join(); }, hit = 'true,0,false', missed = (item) => `false,${item},true`;
+  ok('a bubble flies any distance in a straight line, and over a hole', shot(['1....#', '2.....'], 1) === hit && shot(['1.__.#', '2.a...'], 1, { lifts: [{ id: 'a', x: 2, y: 0, dir: 1, n: 1 }] }) === hit, null);
+  ok('... but not through a wall, a block or a shut door, or round a corner; then it is kept', ['#', 'o', 'A'].every((t) => shot([`1.${t}..#`, '2..a..'], 1) === missed(1)) && shot(['......', '1..2..'], 1) === missed(1), null);
+  ok('a freeze ball reaches three squares away, over a wall too', shot(['.1#..#', '2.....'], 2) === hit && shot(['...#..', '..1#2.'], 2) === hit && shot(['...#..', '...1.2'], 2) === hit, null);
+  ok('... no further; then it is kept', shot(['1....#', '2.....'], 2) === missed(2) && shot(['...#..', '.1.#2.'], 2) === missed(2), null);
+  G = foe(['13.4.5', '2.....', '######', '#..###'], [{ x: 1, y: 3, go: '>' }]).walk(0, '>'); const held = [G.S.players[0].item]; G.beats(1); held[0] = G.S.players[0].item; for (const k of ['>>', '>>']) { G.walk(0, k); G.beats(1); held.push(G.S.players[0].item); } ok('a stand puts its item in your hand, in place of the one before', held.join() === '1,2,3', held);
+  G.walk(0, '<<'); G.beats(1); G.walk(1, '^>'); ok('... and never runs out: both can take one', G.S.players[0].item === 2, G.S.players.map((P) => P.item)); G.walk(1, '>>'); G.beats(1); ok('... the friend from the same stand', G.S.players.map((P) => P.item).join() === '2,2', G.S.players.map((P) => P.item));
+  // caught, freed, both caught
+  G = foe(['1....2', '......'], [{ x: 2, y: 0, go: '' }]).walk(0, '>>'); G.beats(1); ok('a player who meets an enemy is caught', G.S.players[0].caught && G.at() === '2,0 5,0', { ...G.S.players[0] });
+  G.has(0, 1).walk(0, '<^v>').use(0); ok('... and stuck: no step and no item works', G.S.players[0].caught && G.at() === '2,0 5,0' && G.S.players[0].item === 1, G.S.players[0]);
+  G.beats(200); ok('... however long it takes', G.S.players[0].caught, null); G.walk(1, 'v<<<'); G.beats(1); const soon = G.S.players[0].caught; G.beats(4); ok('a friend who stands beside them for a moment frees them', soon && !G.S.players[0].caught && G.seen.includes('freed'), G.S.players);
+  G.walk(0, 'v'); ok('... and they can walk off without being caught again at once', !G.S.players[0].caught && G.S.players[0].y === 1, G.S.players[0]);
+  G = foe(['1.....', '######', 'h....2'], [{ x: 2, y: 0, go: '' }]).walk(0, '>>'); G.beats(1); G.walk(1, '<<<<'); G.beats(6); const wait4 = G.S.players[0].caught; G.walk(1, '<'); G.beats(4); ok('a friend who stands on a rescue bell frees them from anywhere; one who stands next to it does not', wait4 && !G.S.players[0].caught && G.at().endsWith('0,2'), [wait4, G.S.players]);
+  G = foe(['1....2', '......'], [{ x: 2, y: 0, go: '>' }]).walk(0, '>>'); for (let i = 0; i < 9 && !G.S.players[0].caught; i++) G.beats(1); G.walk(1, '<<'); for (let i = 0; i < 9 && !G.S.players[1].caught && !G.seen.includes('both'); i++) G.beats(1);
+  G.beats(12); ok('when both are caught, both go back to the last safe square they stood on', G.seen.includes('both') && !G.S.players.some((P) => P.caught) && G.at() === '1,0 4,0', [G.at(), G.seen.join()]);
+  // the clock
+  const slips = []; for (let late = 0; late < 48; late++) { G = foe(['1.....2'], [{ x: 2, y: 0, go: '>>' }]).wait(late); for (let t = 0; t < 90; t++) G.tick([{ dir: 1 }, {}]); if (!G.S.players[0].caught) slips.push(late); }
+  ok('nobody slips past an enemy in a narrow passage, at whatever tick they set off', !slips.length, slips);
+  G = foe(['1.....2', '######.', '#...###'], [{ x: 1, y: 2, go: '>>' }]); G.beats(1); const b4 = JSON.stringify(G.S.foes[0]); G.S.foes[0].how = 1; G.S.foes[0].left = 5; G.S.foes[0].to = G.S.foes[0].i; G.S.foes[0].w = 0; const path = []; for (let i = 0; i < 24; i++) { path.push(+G.now()[0]); G.beats(1); }
+  ok('a patroller stopped half-way in a step goes on along its path without missing a square', path.every((x, i) => !i || Math.abs(x - path[i - 1]) <= 1) && path.includes(1) && path.includes(3), [b4, path]);
+  G = foe(['1g..2v', '######', '#...##'], [{ x: 1, y: 2, go: '>>' }]); G.press(0, '>'); for (let i = 0; i < 40 && !G.S.turn; i++) G.tick(); const still = JSON.stringify(G.S.foes); G.wait(30); ok('while the room turns over the enemies stand still too', G.S.turn > 0 && JSON.stringify(G.S.foes) === still, [G.S.turn, still, G.S.foes]); G.wait(60); ok('... and go on afterwards', JSON.stringify(G.S.foes) !== still, null);
+  is('a block is never pushed on to enemy ground', foe(['1o...', '2....'], [{ x: 2, y: 0, go: '>' }]).walk(0, '>'), '0,0 0,1 1,0');
+  is('... or pulled on to it', foe(['..1o.', '2....'], [{ x: 2, y: 0, go: '' }]).has(0, 3).go(0, '<', true), '2,0 0,1 3,0');
   return out;
 }
 

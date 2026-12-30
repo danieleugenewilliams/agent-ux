@@ -24,7 +24,11 @@ export const { atRest, schedule, carried } = Solver;
 export const ARROWS = '^>v<';
 export const best = [], plans = [];
 export const shortest = async (n) => (best[n] ??= await explore(loadRules(), n, [0, 1], 'real', true));
-export async function planFor(n) { if (!(n in plans)) { const { plan } = await shortest(n); plans[n] = plan && schedule(loadRules(), n, plan); } return plans[n]; }
+// a level with enemies (#432) needs more than the shortest way: see cc-foes.mjs
+const proofs = [];
+export const proofFor = async (n) => (proofs[n] ??= await (await import('./cc-foes.mjs')).prove(loadRules(), n));
+export async function planFor(n) { if (!(n in plans) && loadRules().LEVELS[n].foes) { const F = await import('./cc-foes.mjs'), R = loadRules(), w = F.winFrom(R, n, await proofFor(n)); plans[n] = w.stuck ? null : w.beats; }
+  if (!(n in plans)) { const { plan } = await shortest(n); plans[n] = plan && schedule(loadRules(), n, plan); } return plans[n]; }
 // the page's text with more levels, the last ones over again, so that nothing about it can count on how many there are
 export function withLevels(text, k) {
   const at = text.indexOf('  // ---- the parts of a level that never change'); if (at < 0) throw new Error('no place for more levels');
