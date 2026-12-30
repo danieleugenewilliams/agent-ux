@@ -40,7 +40,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { useRulesOf, loadRules, explore, planFor, atRest, withLevels, oldPage } from './cc-solver.mjs';
-import { useDevices, sleep, checker, startRelay, lineTo, stopRelayWait, killAll, device, must, host, enter, join, together, stand, begin, pick, same, ARROW, play, cells, WASD } from './cc-device.mjs';
+import { useDevices, sleep, checker, relays, startRelay, lineTo, stopRelayWait, killAll, device, must, host, enter, join, together, stand, begin, pick, same, ARROW, play, cells, WASD } from './cc-device.mjs';
 
 const RUN_TIMEOUT_MS = 90 * 60000, SAVE = 'cube-cooperation:v1';
 const args = process.argv.slice(2), runs = []; let target = null, shots = null;
@@ -255,7 +255,7 @@ async function runAlone(ok, A, B, R) {
     if (x.own === y.own || x.me === y.me || (leader && leader !== L) || !(await has(A, g)) || !(await has(B, g))) return { x, y, A: await A.state(), B: await B.state() };
     await L.ev('window.__cc.manual(true), true'); await F.ev('window.__cc.manual(true), true'); return play(L, F, x.me === 0 ? [A, B] : [B, A], 1, { from: 6, to: 9 });
   };
-  const scene = async (name, f) => { let bad; try { bad = await f(); } catch (e) { bad = String(e?.message || e); } ok(name, !bad, bad); await A.send('Page.navigate', { url: 'about:blank' }); await B.send('Page.navigate', { url: 'about:blank' }); };
+  const scene = async (name, f) => { const t0 = Date.now(); let bad; try { bad = await f(); } catch (e) { bad = String(e?.message || e); } ok(name, !bad, bad); console.log(`  ... ${name.slice(0, 90)}: ${bad ? 'FAIL' : 'ok'} (${((Date.now() - t0) / 1000).toFixed(0)} s)`); await A.send('Page.navigate', { url: 'about:blank' }); await B.send('Page.navigate', { url: 'about:blank' }); };
 
   for (const [who, Y, X] of [['the leader', A, B], ['the follower', B, A]]) for (const how of ['leaves', 'closes the page', 'reloads', 'loses the line']) for (const then of ['drops for a moment', 'drops until the room is forgotten', 'sees the server started again']) {
     await scene(`${who} ${how}; then the other ${then}: the cube is kept, with pictures that work, and they carry on`, async () => {

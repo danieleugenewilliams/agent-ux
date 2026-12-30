@@ -14,7 +14,8 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const checker = () => { const out = []; return [out, (name, pass, got) => { out.push({ name, pass: !!pass, got: pass ? undefined : got }); return !!pass; }]; };
 
 // ---- the relay and the Chromes: children of this script, killed on every way out
-const relays = new Set(), chromes = new Set();
+export const relays = new Set();
+const chromes = new Set();
 export async function startRelay(port = 0, more = [], root = path.dirname(page)) {
   const proc = spawn(process.execPath, [path.join(repo, 'scripts/ww-relay.mjs'), '--host', '127.0.0.1', '--port', String(port), '--root', root, ...more], { stdio: ['ignore', 'pipe', 'pipe'] });
   const R = { proc, out: '', exited: false }; relays.add(R);
