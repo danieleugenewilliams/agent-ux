@@ -5,7 +5,7 @@
 //              levels 1 to 5 are as they were, and each map is put together properly (see lint below). Any number of levels. For each level it
 //              walks through every position the players can bring about, using the game's own rules (the page's cube-rules script):
 //                together: the way out can be reached, and it can still be reached from every position the two of them can get into
-//                          (so no level gets stuck for good). A blinking laser may hit or be waited out; one that stays on always hits.
+//                          (so no level gets stuck for good), going by when each blinking laser is really on; one that stays on always hits.
 //                alone:    with one player never touching the controls, the other can't even REACH the way out (winning also needs both
 //                          on it). Lasers are harmless here, which only gives that player more freedom than the game does. What this
 //                          shows: a friend has to move. It does not stop one person from working both sets of controls.
@@ -37,7 +37,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { useRulesOf, loadRules, explore, ARROWS, shortest, planFor, plans, atRest, withLevels, oldPage } from './cc-solver.mjs';
+import { useRulesOf, loadRules, explore, ARROWS, shortest, planFor, plans, atRest, carried, withLevels, oldPage, bodiesOf, clash, waiting } from './cc-solver.mjs';
 
 // touch-play goes through every level at the pace of real touches, so it gets longer; it prints as it goes, so a slow one can be seen moving
 const RUN_TIMEOUT_MS = { keys: 30, touch: 30, 'touch-play': 60, saves: 30 }, SAVE = 'cube-cooperation:v1';
@@ -80,20 +80,8 @@ function lint(Rules, n) {
   if (/_/.test(all) && !D.lifts?.length) bad.push('holes and no platform');
   for (const l of D.lifts || []) for (let i = 0; i <= l.n; i++) { const x = l.x + Rules.DX[l.dir] * i, y = l.y + Rules.DY[l.dir] * i, at = `${x},${y}`; if (D.map[y]?.[x] !== '_') bad.push(`platform ${l.id} leaves its hole at ${at}`); if (tracks.has(at)) bad.push(`platforms cross at ${at}`); tracks.set(at, l.id); }
   // a laser never reaches a square where somebody might be moving by themselves, or be put down by something that moves them
-  const T = (x, y) => D.map[y]?.[x], near = (x, y, c, far) => [0, 1, 2, 3].some((d) => T(x + Rules.DX[d] * far, y + Rules.DY[d] * far) === c);
-  for (const i of L.danger) { const x = i % L.w, y = Math.floor(i / L.w); if (Rules.single(T(x, y)) || near(x, y, '~', 1) || near(x, y, 'j', 2)) bad.push(`a laser at ${x},${y}, where somebody may be carried`); }
+  for (const i of carried(Rules, n)) bad.push(`a laser at ${i % L.w},${Math.floor(i / L.w)}, where somebody may be carried`);
   return bad;
-}
-const bodiesOf = (S) => [...S.players, ...S.blocks];
-// is anybody where they can't be? Players may share ordinary floor, as they always could; everything else has a square to itself
-function clash(Rules, S) {
-  const L = Rules.level(S.level), all = bodiesOf(S), c = (o) => o.y * L.w + o.x;
-  for (let i = 0; i < all.length; i++) {
-    const t = L.tile[c(all[i])];
-    if (t === undefined || t === '#' || (t === '_' && !S.lifts.some((l, k) => Rules.liftCell(S, k) === c(all[i])))) return `body ${i} is on ${t}`;
-    for (let j = i + 1; j < all.length; j++) if (c(all[i]) === c(all[j]) && (i > 1 || j > 1 || Rules.single(t))) return `bodies ${i} and ${j} are in one square`;
-  }
-  return null;
 }
 // two players pressing anything at all
 function randomPlay(Rules, n, found, games = 60, ticks = 3000) {
@@ -110,7 +98,6 @@ function randomPlay(Rules, n, found, games = 60, ticks = 3000) {
   }
   return { wrong, rests, total };
 }
-const waiting = (Rules, S) => { const T = JSON.parse(JSON.stringify(S)); Rules.carry(T); return bodiesOf(T).some((o) => o.m) || T.lifts.some((l) => l.m); };   // a teleporter that's just about to go
 
 async function runLevels() {
   const [out, ok] = checker(), Rules = loadRules(), all = Rules.LEVELS.map((L) => L.map.join('')), has = (re) => all.some((m) => re.test(m));
@@ -126,8 +113,8 @@ async function runLevels() {
     ok(`${name}: together they get out, in ${plan?.length} moves at best, changing over ${plan?.filter((s, i, a) => i && a[i - 1].p !== s.p).length} times`, plan, 'no way out');
     if (FIRST_FIVE[n]) ok(`${name}: as many moves as it always took`, plan?.length === FIRST_FIVE[n], plan?.length);
     if (n) ok(`${name}: longer than the one before (${before} moves)`, plan?.length > before, plan?.length); before = plan?.length ?? before;
-    const full = await explore(Rules, n, [0, 1], 'real'), bad = full.stuck();
-    ok(`${name}: the way out can still be reached from all ${full.size} positions they can get into`, full.won >= 0 && bad.length === 0, { stuck: bad.length, such_as: bad.slice(0, 3).map(full.show) });
+    const full = await explore(Rules, n, [0, 1], 'real'), { dead, doubt } = await full.ends(), bad = [...dead, ...doubt];
+    ok(`${name}: the way out can still be reached from all ${full.size} positions they can get into`, full.won >= 0 && bad.length === 0, { stuck: dead.length, maybe: doubt.length, such_as: bad.slice(0, 3).map(full.show) });
     const rp = randomPlay(Rules, n, full); ok(`${name}: ${rp.total} ticks of random play keep everybody apart, and come to rest (${rp.rests} times) only where the search has been`, !rp.wrong.length && rp.rests > 1000, rp);
     for (const [what, used, cut] of FEATURES) if (used(D)) { const r = await explore(loadRules((Ls) => cut(Ls[n])), n, [0, 1], 'real', true); ok(`${name}: can't be won ${what}`, !r.plan, r.plan?.map((s) => s.p + 1 + ARROWS[s.dir]).join(' ')); }
   }
