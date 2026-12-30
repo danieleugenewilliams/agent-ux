@@ -102,7 +102,7 @@
   .cube > svg { display: block; width: 88px; height: 88px; border-radius: 6px; }
   .badge { position: absolute; right: -6px; bottom: -6px; width: 40px; height: 40px; border-radius: 12px; background: var(--paper); display: grid; place-items: center; } .badge svg { width: 28px; height: 28px; }
   .cube.size { width: 128px; height: auto; } .cube.size > svg { width: 112px; height: 112px; margin-bottom: 6px; }
-  textarea { width: min(560px, 88vw); height: 128px; padding: 12px; border: 0; border-radius: 14px; background: var(--paper); color: var(--ink); font: 700 20px/1.4 ui-monospace, Menlo, Consolas, monospace; resize: none; user-select: text; -webkit-user-select: text; }
+  textarea { flex: none; width: min(560px, 100vw - 72px); height: 128px; padding: 12px; border: 0; border-radius: 14px; background: var(--paper); color: var(--ink); font: 700 20px/1.4 ui-monospace, Menlo, Consolas, monospace; resize: none; user-select: text; -webkit-user-select: text; }
   #edit { position: fixed; inset: 0; z-index: 30; display: none; background: var(--ink); justify-content: center; align-items: center; gap: 8px; padding: calc(6px + var(--st)) calc(6px + var(--sr)) calc(6px + var(--sb)) calc(6px + var(--sl)); }
   #edit.on { display: flex; }
   #board { flex: none; width: min(100vh - 12px - var(--st) - var(--sb), 100vw - 308px - var(--sl) - var(--sr), 860px); aspect-ratio: 1; }
@@ -1911,7 +1911,8 @@ const Make = {
       delete: () => `<h2>Delete this cube?</h2><div class="cube" style="--h:${HUES[this.d.hue]}">${picture(this.d)}</div><p>It can't come back.</p><div class="row">${b('close', 'Keep it', 'big')}${b('really', 'Delete')}</div>`,
       unsaved: () => `<div class="mark no" aria-hidden="true">!</div><h2>This cube isn't saved</h2><p>This browser has no room, or doesn't let games save. The cube stays until you close the page. Copy its code to keep it.</p>${code()}<div class="row">${b('copy', 'Copy', 'big')}${b('close', 'OK')}</div>`,
     }[what]();
-    $('pop').classList.add('on'); $('popIn').querySelector('.big')?.focus({ preventScroll: true });
+    $('pop').classList.add('on'); const C = $('codeOut'); if (C) C.style.height = C.scrollHeight + 'px';      // all of the code shows: it may be copied by hand
+    $('popIn').querySelector('.big')?.focus({ preventScroll: true });
   },
   tap(a, i) {
     if (a === 'tool') { this.tool = i; this.msg = ''; this.flag = []; this.tools(); this.board(); }
