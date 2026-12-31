@@ -690,7 +690,8 @@ const Solver = (() => {
   // But for one thing: on the last step into a teleporter or on to a gravity switch, a friend may be about to reach the other end, or another
   // switch, in the same instant. Then both wait, or the room turns over once and not twice. So that step counts as being on the move (`mids`).
   // more: goal(S) is what counts as a win (else both on the way out); limit is the most positions to look at (cut: it stopped there, so
-  // what it did not find may still be there); pause() is waited for now and then, and stops it by giving back false;
+  // what it did not find may still be there); pause() is waited for at the start and then all the time (never more than a moment's work
+  // apart, here and in ends() and schedule(), #436), and stops it by giving back false;
   // dead: false when ends() will not be asked for, which saves half the memory.
   async function explore(Rules, n, who, lasers, avoid = false, { goal = Rules.home, limit = Infinity, pause = null, dead = !avoid } = {}) {
     const L = Rules.level(n), N = L.w * L.h, ids = L.keys.map((k) => k.id), nb = L.blocks.length, danger = Uint8Array.from({ length: N }, (_, i) => +L.danger.has(i));
@@ -768,10 +769,11 @@ const Solver = (() => {
       const j = size++; if (size > keys.length) { keys = more(keys); from = more(from); how = more(how); }
       from[j] = i; how[j] = step ? 1 + (step.p === undefined ? 0 : 1 + step.p * 8 + step.dir * 2 + step.grab) + (step.zap ? 32 : 0) : 0;
       if (typeof k === 'string') { keys[j] = -1; texts.set(k, j); textAt.set(j, k); return j; }
-      keys[j] = k; slots[slot(k)] = j + 1;
-      if (size * 2 > slots.length) { slots = new Int32Array(slots.length * 2); for (let q = 0; q < size; q++) if (keys[q] >= 0) slots[slot(keys[q])] = q + 1; }
-      return j;
+      keys[j] = k; slots[slot(k)] = j + 1; return j;
     };
+    // a bigger table once half of it is full, which is between two positions, as with millions of them it takes a while. One position adds far fewer
+    // than the 4096 places that are still free by then. False when the time is up: the old table is still good
+    const roomy = async () => { const old = slots; slots = new Int32Array(old.length * 2); for (let q = 0; q < size; q++) { if (q % 65536 === 65535 && pause && await pause() === false) { slots = old; return false; } if (keys[q] >= 0) slots[slot(keys[q])] = q + 1; } return true; };
     const stepOf = (i) => { const h = how[i], q = (h & 31) - 2, zap = h & 32 ? { zap: true } : {}; if (q < 0) return zap; dec(keyOf(from[i])); const P = S.players[q >> 3]; return { p: q >> 3, dir: q >> 1 & 3, grab: !!(q & 1), from: [P.x, P.y], ...zap }; };
     put(key(), -1, null);
     const edges = { a: new Int32Array(1 << 16), kind: new Uint8Array(1 << 15), n: 0, push(i, j, kind) { if (this.n + 2 > this.a.length) { this.a = more(this.a); this.kind = more(this.kind); } this.kind[this.n >> 1] = kind; this.a[this.n++] = i; this.a[this.n++] = j; } };                     // [from, to] pairs
@@ -780,8 +782,8 @@ const Solver = (() => {
     const wins = [], none = new Set();
     const hits = (steadyOnly) => { const out = new Set(); for (const z of L.lasers) if (!steadyOnly || !z.on) for (const c of Rules.beam(S, z)) out.add(c); return out; };
     for (let i = 0; i < size; i++) {
-      if (pause && i % 20000 === 19999 && await pause(i) === false) { cut = true; break; }
-      if (size > limit) { cut = true; break; }
+      if (pause && i % 256 === 0 && await pause() === false) { cut = true; break; }
+      if (size > limit || (size * 2 > slots.length && !await roomy())) { cut = true; break; }
       const here = keyOf(i); dec(here);
       S.players.forEach((P, p) => { if (L.tile[at(P)] === 'E') exit[p] = true; });
       const still = typeof here === 'number'; if (still) rest++;
@@ -875,16 +877,17 @@ const Solver = (() => {
     async function ends() {
       const m = size, E = edges.n / 2, cycle = blinks.reduce((c, z) => c / gcd(c, z.on + z.off) * (z.on + z.off), 1), lit = Uint8Array.from({ length: cycle }, (_, t) => blinks.reduce((k, z, b) => k | (Rules.lit(z, t * Rules.MOVE) ? 2 << b : 0), 1));
       // when nothing can ever get in the way of a beam, even two very quick players need it to be off; otherwise that is left open
-      const fixed = !nb && L.tile.every((t, i) => !danger[i] || !(Rules.isDoor(t) || t === 'v' || t === '^')), open = new Uint8Array(m), won = new Set(wins); let ticks = 0;
+      const fixed = !nb && L.tile.every((t, i) => !danger[i] || !(Rules.isDoor(t) || t === 'v' || t === '^')), open = new Uint8Array(m), won = new Set(wins), late = async () => (pause ? await pause() === false : false);
       // back: from the wins, everything that leads to them; otherwise from the start, everything it leads to. certain: only steps that are sure
       // to work, one after the other; otherwise each player may take one step a beat, which nobody can beat however they time it
       const spread = async (back, certain) => {
+        if (await late()) return null;
         const cov = certain || fixed ? cover : open, us = certain ? 1 : 4, beats = cycle * us, slot = new Int32Array(m).fill(-1); let slots = 0; for (let i = 0; i < m; i++) if (cov[i]) slot[i] = slots++;
         // b: the beat, and (times cycle) who has taken their step in it. Where a step of each sort ends when it's begun at b, and the other way round
         const sort = (kind) => (kind & HIT || (!certain && kind & GOES) ? 0 : kind & SECOND ? 2 : 1), blocked = (off, b) => (off & lit[b % cycle]) > 0;
         const ends = [0, 1, 2].map((p) => Array.from({ length: beats }, (_, b) => { const t = b % cycle, u = (b - t) / cycle; return !p ? b : certain ? (t + 1) % cycle : u & p ? (t + 1) % cycle + p * cycle : t + (u | p) * cycle; }));
         const goes = ends.map((to) => to.map((e, b) => (back ? to.flatMap((x, a) => (x === b ? [a] : [])) : [e])));
-        const next = new Int32Array(E), head = new Int32Array(m).fill(-1); for (let e = 0; e < E; e++) { const at = edges.a[2 * e + (back ? 1 : 0)]; next[e] = head[at]; head[at] = e; }
+        const next = new Int32Array(E), head = new Int32Array(m).fill(-1); for (let e = 0; e < E; e++) { if (e % 262144 === 262143 && await late()) return null; const at = edges.a[2 * e + (back ? 1 : 0)]; next[e] = head[at]; head[at] = e; }
         // First to be looked at: where nobody has to wait for a beat, which is most of them and the quickest. The others take turns, each with all
         // the beats that are new for it. Certain ways out are all found once nobody at rest is left without one, long before every beat has been tried
         const seen = new Uint8Array(m), when = new Uint8Array(slots * beats), queued = new Uint8Array(m), hot = new Int32Array(slots + 1); let calm = new Int32Array(1 << 12), nc = 0, h0 = 0, h1 = 0, left = Infinity;
@@ -893,10 +896,10 @@ const Solver = (() => {
           if (slot[i] < 0) { if (seen[i]) return; seen[i] = 1; if (keys[i] >= 0) left--; if (nc === calm.length) calm = more(calm); calm[nc++] = i; return; }
           const w = slot[i] * beats + b; if (when[w]) return; when[w] = 1; seen[i] = 1; if (!queued[i]) { queued[i] = 1; hot[h1++] = i; if (h1 > slots) h1 = 0; }
         };
-        const all = Array.from({ length: beats }, (_, b) => b);
-        if (back) { for (const w of wins) for (const b of all) if (!blocked(cov[w], b)) mark(w, b); } else mark(0, 0);
-        for (let k = 1; (nc || h0 !== h1) && left > 0; k++) {
-          if (k % 5000 === 0 && pause && await pause(ticks += 5000) === false) return null;
+        const all = Array.from({ length: beats }, (_, b) => b); let work = 0;      // (steps looked at since the last look at pause)
+        if (back) { for (const w of wins) { if (++work % 4096 === 0 && await late()) return null; for (const b of all) if (!blocked(cov[w], b)) mark(w, b); } } else mark(0, 0);
+        while ((nc || h0 !== h1) && left > 0) {
+          if (++work % 4096 === 0 && await late()) return null;
           let i, now = all; const any = nc > 0;
           if (any) i = calm[--nc]; else { i = hot[h0++]; if (h0 > slots) h0 = 0; queued[i] = 0; const w = slot[i] * beats; now = all.filter((b) => when[w + b] === 1); for (const b of now) when[w + b] = 2; }
           if (!back && won.has(i)) continue;
@@ -904,6 +907,7 @@ const Solver = (() => {
             const t = back ? (b % cycle + cycle - 1) % cycle : b % cycle; if (blocked(cov[i], t)) continue; if (!back) mark(i, (t + 1) % cycle); else if (b < cycle) for (let u = 0; u < us; u++) mark(i, t + u * cycle);
           }
           for (let e = head[i]; e >= 0; e = next[e]) {
+            if (++work % 4096 === 0 && await late()) return null;
             const kind = edges.kind[e], j = edges.a[2 * e + (back ? 0 : 1)]; if ((certain && kind & MAYBE) || (seen[j] && slot[j] < 0)) continue;
             const off = kind & HIT ? 0 : cov[back ? j : i] | (certain ? kind & 15 : 0), to = goes[sort(kind)];
             if (!off && slot[j] < 0) { mark(j, 0); continue; }
@@ -937,21 +941,24 @@ const Solver = (() => {
     const L = Rules.level(n), T = (x, y) => (x >= 0 && y >= 0 && x < L.w && y < L.h ? L.tile[y * L.w + x] : undefined), near = (x, y, c, far) => [0, 1, 2, 3].some((d) => T(x + Rules.DX[d] * far, y + Rules.DY[d] * far) === c);
     return [...L.danger].filter((i) => { const x = i % L.w, y = Math.floor(i / L.w); return Rules.single(T(x, y)) || near(x, y, '~', 1) || near(x, y, 'j', 2); });
   }
-  function schedule(Rules, n, plan) {
+  // null: there is none, or pause() gave back false
+  async function schedule(Rules, n, plan, { pause = null } = {}) {
+    let over = false; const late = async () => (over ||= pause ? await pause() === false : false);
     const clone = (S) => JSON.parse(JSON.stringify(S));
     const beat = (S, s) => { let hit = false; for (let t = 0; t < Rules.MOVE; t++) { Rules.step(S, [0, 1].map((p) => (s && s.p === p ? { dir: t ? null : s.dir, grab: s.grab } : {}))); hit ||= S.events.some((e) => e.t === 'zap'); } return hit; };
     // the same step at the same point of the lasers' cycle always goes the same way, so each is only tried once
     const cycle = Rules.level(n).lasers.reduce((c, z) => (z.on ? c * (z.on + z.off) : c), 1), failed = new Set();
-    const go = (S, i) => {
+    const go = async (S, i) => {
       if (i === plan.length) return [];
       const id = i * cycle + (S.tick / Rules.MOVE) % cycle; if (failed.has(id)) return null; failed.add(id);
       const W = clone(S);
       for (let w = 0; w < 30; w++) {
+        if (await late()) return null;
         const T = clone(W); let hit = beat(T, plan[i]), more = 0;
         // a square's last tick is the next beat's first, so after a plain step everybody is at rest one tick from now
         const busy = () => { const R = clone(T); Rules.step(R, [{}, {}]); return !atRest(Rules, R); };
-        for (; !hit && busy(); more++) { if (more > 60) return null; hit = beat(T, null); }
-        if (!hit) { const rest = go(T, i + 1); if (rest) return [...Array(w).fill(null), plan[i], ...Array(more).fill(null), ...rest]; }
+        for (; !hit && busy(); more++) { if (more > 60 || await late()) return null; hit = beat(T, null); }
+        if (!hit) { const rest = await go(T, i + 1); if (over) return null; if (rest) return [...Array(w).fill(null), plan[i], ...Array(more).fill(null), ...rest]; }
         if (beat(W, null)) return null;
       }
       return null;
@@ -1100,20 +1107,23 @@ const Design = (() => {
   //   solo:  for each player: true, they can reach the way out while the other never moves (played through too); false, they can't; null, not known
   //   stuck: true, they can get into a position with no way out left; false, never; null, not known, as when the only way out of
   //          somewhere needs a press between two beats, or a laser hit. It goes by when each blinking laser is really on
-  async function check(Rules, Solver, n, { limit, pause, say = () => {} }) {
+  // pause() gives back false when the time is up. Every part asks it all the time, and from then on nothing more is tried: what was proved by then
+  // is kept, and the rest is 'unsure' or null (#436)
+  async function check(Rules, Solver, n, { limit, pause: ask, say = () => {} }) {
+    let over = false; const pause = async () => !(over ||= ask ? await ask() === false : false);
     const out = { can: 'unsure', solo: [null, null], stuck: null, size: 0 }, sure = !Solver.carried(Rules, n).length;
-    const go = async (who, avoid, goal, dead = !avoid) => { try { const r = await Solver.explore(Rules, n, who, 'real', avoid, { limit, pause, dead, ...(goal && { goal }) }); out.size += r.size; return r; } catch { return null; } };      // it throws if there are too many positions to number
-    const proved = (r, goal) => {
-      const beats = r?.plan && Solver.schedule(Rules, n, r.plan); if (!beats) return false;
-      const S = Rules.start(n); for (const s of [...beats, null]) for (let t = 0; t < Rules.MOVE; t++) Rules.step(S, [0, 1].map((p) => (s && s.p === p ? { dir: t ? null : s.dir, grab: s.grab } : {})));
+    const go = async (who, avoid, goal, dead = !avoid) => { if (over) return null; try { const r = await Solver.explore(Rules, n, who, 'real', avoid, { limit, pause, dead, ...(goal && { goal }) }); out.size += r.size; return r; } catch { return null; } };      // it throws if there are too many positions to number
+    const proved = async (r, goal) => {
+      const beats = r?.plan && await Solver.schedule(Rules, n, r.plan, { pause }); if (!beats) return false;
+      const S = Rules.start(n); for (const s of [...beats, null]) { if (!await pause()) return false; for (let t = 0; t < Rules.MOVE; t++) Rules.step(S, [0, 1].map((p) => (s && s.p === p ? { dir: t ? null : s.dir, grab: s.grab } : {}))); }
       return goal(S);
     };
     const there = (p) => (S) => { const L = Rules.level(n), P = S.players[p]; return L.tile[P.y * L.w + P.x] === 'E'; };
     const quick = await go([0, 1], true);
-    if (proved(quick, (S) => S.won)) out.can = 'yes';
+    if (await proved(quick, (S) => S.won)) out.can = 'yes';
     else { const full = await go([0, 1], false, null, false); if (full && !full.cut && full.won < 0 && sure) out.can = 'no'; }
     say(out); if (out.can !== 'yes') return out;
-    for (const p of [0, 1]) { const goal = there(p); if (proved(await go([p], true, goal), goal)) out.solo[p] = true; else { const r = await go([p], false, null, false); if (r && !r.cut && sure && !r.exit[p]) out.solo[p] = false; } say(out); }
+    for (const p of [0, 1]) { const goal = there(p); if (await proved(await go([p], true, goal), goal)) out.solo[p] = true; else { const r = await go([p], false, null, false); if (r && !r.cut && sure && !r.exit[p]) out.solo[p] = false; } say(out); }
     const full = await go([0, 1], false); const ends = sure && full && !full.cut ? await full.ends().catch(() => null) : null;      // (out of memory: couldn't tell)
     if (ends?.dead.length) out.stuck = true; else if (ends && !ends.doubt.length) out.stuck = false;
     say(out); return out;
