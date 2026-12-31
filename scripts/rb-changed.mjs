@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Robot Battle: run the checks a change needs, two at a time (#342, "Faster checks").
+// Robot Battle: run the checks a change needs, up to two at a time (#342, "Faster checks").
 //
 // Picks the checks from the files that differ from the base (git: the merge-base with --base, to the files as they stand
 // here, uncommitted and untracked ones too), prints what it picked and why, runs them, and prints one summary. FILES below
@@ -17,7 +17,8 @@
 // machine that is busy already, two suites at once make each other reach their time limits, so there it runs one at a time.
 // The two sections that compare frame times (centipede and razor, perf) run by themselves, after the rest.
 //
-// Results: pass (exit 0 and a result line that says PASS, with at least one check counted), FAIL, TIMED OUT, CRASHED
+// Results: pass (exit 0 and a result line that says PASS, with at least one check counted;
+// rb-jump-sweep and check-html.sh print no count, so their own result lines are matched whole), FAIL, TIMED OUT, CRASHED
 // (anything else: killed, could not finish, no result line) and not run. Exit 0 only if every job picked passed; 1 if not;
 // 2 if it could not start; 130 if stopped (Ctrl-C). Each job has its own headless Chrome (the suites start them, muted) and its
 // own temporary folder. On every way out this stops the jobs it started, by process id, and any process they left behind.
