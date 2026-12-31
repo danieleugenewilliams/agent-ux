@@ -186,7 +186,7 @@ async function runBlinking(ok, Rules, rest) {
 
 // ---- the time limit (#436), with a clock of its own: `looks` is how often Check has asked for the time, and the time is up at whichever look is
 // wanted. So this doesn't depend on how fast or how busy the computer is. Work is counted too, in the game's own steps between two looks
-const SNAKE = ['####EE#####', '}.........[', '..........#', '.}#########', '...........', '#########{.', '...........', '.]#########', '...........', '#########[.', '....1.2....'];      // a long walk to a row that is always lit: no timing gets through, and trying them all takes many seconds (57 in Node on a busy laptop)
+const ROOMY = ['...EE....', '.........', '.........', '.........', '....o....', '.........', '.........', '.........', '...1.2...'];      // nothing hard, but 690,000 positions: about 6 seconds in Node
 const TIMED = { 'a door each way': cube(BOTH), 'walled off': cube(KNOWN['walled off'][0]), 'a spring into a pit': cube(KNOWN['a spring into a pit'][0]), 'thrown over a wall': Design.decode('100E4T083RC7171R13RR7KG0K1V1').d, 'a door open for only a moment': cube(KNOWN['a door open for only a moment'][0]),
   'a short walk to a row that is always lit': cube(['..EE...', '}.....[', '......#', '.######', '.......', '######.', '..1.2..']), 'a very small one': cube(['EE12###', ...Array(6).fill('#######')]), 'one loose block': cube(['..EE...', '.......', '.......', '...o...', '.......', '.......', '..1.2..']) };
 async function timed(def, upAt = Infinity) {                 // Check, with the time up at look number `upAt`
@@ -219,6 +219,21 @@ async function runTimed(ok) {
   ok(`the time is up inside each part of Check in turn (${tried} times: ${JSON.stringify(seen)}): it stops there and then, keeps what was proved, and says no more (at most ${most} steps between two looks)`, !wrong.length && same2([...names].sort(), all.sort()), [wrong.length, wrong.slice(0, 12), [...names]]);
 }
 
+// ---- the timing past blinking lasers (#441): what was tried is remembered by the point the lasers' cycle has reached, and that cycle is the time until
+// all of them are back where they began. Counted in the game's own steps, so it doesn't depend on how fast the computer is
+async function runCycle(ok) {
+  const LANE = ['##EE#######', '##.########', '##........{', '#########.#', '.........1#', '2##########'], CORNER = ['##EE#######', '###....{###', '######1####', '######2####'];      // CORNER can be won: go in as the beam goes off
+  const WALLS = Array(4).fill('}#}#}#}####'), fill = (rows, more) => { const g = [...rows, ...more]; while (g.length < 11) g.push('#'.repeat(11)); return cube(g); };      // lasers that shine on a wall and change nothing
+  const run = async (def) => { const Q = loadRules(); Q.setDesign(def); let steps = 0; const R = { ...Q, step: (...a) => { steps++; return Q.step(...a); } }, S = { ...Solver, schedule: (_, ...a) => Solver.schedule(R, ...a) }, v = await Design.check(Q, S, Q.DESIGN, { limit: 1e5 }); return { v: [v.can, v.solo, v.stuck], steps }; };
+  for (const [name, rows, want] of [['no timing gets through', LANE, 'unsure'], ['there is a way', CORNER, 'yes']]) {
+    const one = await run(Design.compile(fill(rows, []))), few = await run(Design.compile(fill(rows, WALLS.slice(0, 1)))), many = await run(Design.compile(fill(rows, WALLS)));
+    ok(`${name}: 4 or 16 more blinking lasers, shining on walls, change neither the answer nor how much is tried (${one.steps} steps)`, one.v[0] === want && one.steps > 0 && same2(one, few) && same2(one, many), [one, few, many]);
+  }
+  // the designer's lasers all take 14 beats, so these are given to the rules directly: 4, 6 and 8 beats, all back together after 24
+  const def = { ...Design.compile(cube(OPEN)), map: ['#EE####', '#..####', '##.####', '#..####', '#.#####', '#..####', '##12###'], lasers: [[0, 1, 1, 1, 3, 0], [3, 2, 3, 1, 5, 0], [0, 3, 1, 1, 5, 0], [2, 4, 3, 4, 4, 6], [0, 5, 1, 1, 3, 0]].map(([x, y, dir, on, off, at]) => ({ x, y, dir, on, off, at })) };
+  const v = await run(def); ok('lasers of 4, 6 and 8 beats: the way out is found, which it isn\'t if their cycle is taken to be shorter than it is', v.v[0] === 'yes', v);
+}
+
 // ---- verdicts
 async function runVerdicts(ok) {
   const Rules = loadRules(), clean = cleaner(Rules), rest = () => new Promise(setImmediate);
@@ -231,6 +246,7 @@ async function runVerdicts(ok) {
   { const v = await Design.check(Rules, Solver, 3, { limit: 2.5e6, pause: () => false }); ok('out of time on built-in level 4: nothing it hadn\'t finished is called a no', v.can !== 'no' && v.stuck === null && !v.solo.includes(false), v); }
   { const Q = loadRules(); Q.setDesign(Design.compile(cube(KNOWN['walled off'][0]))); const v = await Design.check(Q, Solver, Q.DESIGN, { limit: 300 }); ok('a walled-off cube it had no room to finish: couldn\'t tell, not no', v.can === 'unsure', v); }
   for (const n of [0, 1, 2]) { const v = await Design.check(Rules, Solver, n, { limit: 2.5e6, pause: rest }); ok(`built-in level ${n + 1}: can be finished, needs both, nobody gets stuck`, v.can === 'yes' && same2(v.solo, [false, false]) && v.stuck === false, v); }
+  await runCycle(ok);
   await runTimed(ok);
   await runBlinking(ok, Rules, rest);
   const r = seeded(77), ri = (n) => Math.floor(r() * n), bad = [], tally = {}; let rests = 0;
@@ -368,8 +384,8 @@ async function runCheck(ok, A, B, R) {
   await A.tap('#tools [data-a=check]'); await A.until('window.__cc.make.busy'); await A.tap('#popIn [data-a=stop]'); await A.tap('#popIn [data-a=close]'); await hold(A, 1); await drag(A, 11 > 0 ? L4.map.length : 0, [L4.map.join('').indexOf('.')]); ok('  after a change there is no old answer left', (await make(A)).verdict === null, await make(A));
   await A.ev('window.__cc.checkLimits(500, 90000), true'); ok('too many positions: couldn\'t tell', /Couldn't tell/.test(await ask()) && (await make(A)).verdict.can === 'unsure', await make(A)); await A.tap('#popIn [data-a=close]');
   await A.ev('window.__cc.checkLimits(2.5e6, 0), true'); ok('out of time: couldn\'t tell', /Couldn't tell/.test(await ask()) && (await make(A)).verdict.can === 'unsure', await make(A)); await A.tap('#popIn [data-a=close]');
-  await A.tap('#tools [data-a=home]'); await openCode(A, codeOf(SNAKE)); const lasts = async (ms) => { await A.ev(`window.__cc.checkLimits(2.5e6, ${ms}), true`); const t = Date.now(), text = await ask(), took = Date.now() - t, { can } = (await make(A)).verdict; await A.tap('#popIn [data-a=close]'); return { took, can, text }; };
-  { const whole = await lasts(170000), short = await lasts(500); ok('out of time in the middle of trying every timing: it stops there, in well under half the time that trying them all takes (#436)', /Couldn't tell/.test(short.text) && short.can === 'unsure' && short.took < whole.took / 2, [whole, short]); say(`${whole.took} ms for all of it, ${short.took} ms with a limit of 500`); }
+  await A.tap('#tools [data-a=home]'); await openCode(A, codeOf(ROOMY)); const lasts = async (ms) => { await A.ev(`window.__cc.checkLimits(2.5e6, ${ms}), true`); const t = Date.now(), text = await ask(), took = Date.now() - t, { stuck } = (await make(A)).verdict; await A.tap('#popIn [data-a=close]'); return { took, stuck, text }; };
+  { const whole = await lasts(170000), short = await lasts(500); ok('out of time in the middle of looking: it stops there, in well under half the time that looking at everything takes (#436)', /Couldn't tell if you might get stuck/.test(short.text) && short.stuck === null && whole.stuck === false && short.took < whole.took / 2, [whole, short]); say(`${whole.took} ms for all of it, ${short.took} ms with a limit of 500`); }
   await A.ev(`window.Worker = function () { const w = { postMessage() {}, terminate() {} }; setTimeout(() => w.onerror?.({ preventDefault() {} }), 300); return w; }, true`); ok('a Worker that dies half-way, out of memory say: couldn\'t tell, and it stops looking', /Couldn't tell/.test(await ask()) && !(await make(A)).busy, await A.text('#popIn')); await A.tap('#popIn [data-a=close]');
   await A.ev('window.Worker = function () { throw new Error("no"); }, true'); ok('a browser that won\'t start a Worker: couldn\'t tell', /Couldn't tell/.test(await ask()), await A.text('#popIn'));
 }
