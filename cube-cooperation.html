@@ -1863,8 +1863,8 @@ const Two = {
     }
     if (!int(m.id, 1, 2 ** 41) || !int(m.ep, 1, 1e6) || !int(m.me, 0, 1) || !Array.isArray(m.col) || m.col.length !== 2 || !m.col.every((c) => int(c, 0, COLOURS.length - 1)) || m.col[0] === m.col[1]
       || m.run < F.run || !['pick', 'play'].includes(m.at) || !(int(m.lv, 0, Rules.LEVELS.length - 1) || m.lv === Rules.DESIGN)) return;
-    // a cube somebody made comes as its code with every message, and is only read when it is another one than before
-    const other = m.lv === Rules.DESIGN && m.dz !== this.dz, d = other ? Design.decode(m.dz).d : null, def = d && Design.compile(d); if (other && !def) return;
+    // a cube somebody made comes as its code with every message, and is only read when it is another one than before, or the first (#435)
+    const other = m.lv === Rules.DESIGN && (this.dz === null || m.dz !== this.dz), d = other ? Design.decode(m.dz).d : null, def = d && Design.compile(d); if (other && !def) return;
     const had = other && Rules.setDesign(def), s = m.at === 'play' ? clean(m.s, m.lv) : null; if (m.at === 'play' && !s) { if (other) Rules.setDesign(had); return; }
     if (other) this.dz = m.dz;
     const fresh = other || m.id !== this.sid || m.run !== this.run || m.at !== this.at || m.lv !== this.lv || 1 - m.me !== this.me, last = this.queue[this.queue.length - 1];

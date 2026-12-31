@@ -14,7 +14,7 @@
 //   check    - the answers on the screen, the page alive meanwhile, stopping, giving up, and a browser without Workers.
 //   play     - a cube laid out by touch, then played to the end by touch; another by code, played by keys. Menus on the way.
 //   two      - on two devices through the home server: played to the end, kept by the friend, the friend dropping out and coming back, the leader
-//              dropping out, hostile codes from a made-up friend, and the longest message.
+//              dropping out, hostile codes from a made-up friend (after a proper one, and as the first there is), and the longest message.
 //   layout   - 8 phone and tablet sizes and a laptop: every button on screen, at least 44 px, none over another, and the squares clear of them.
 //   paper    - the sheet: one US Letter page, no colour, a picture of every piece, letters and numbers.
 //
@@ -396,9 +396,28 @@ async function runTwo(ok, A, B, R) {
   h.put(st()); ok('a made-up friend with a proper cube is believed', await B.until(`window.__cc.state.level === ${DESIGN} && window.__cc.screen === "play"`), await B.two()); const show = await B.ev(`JSON.stringify([window.__cc.Rules.def(${DESIGN}), { ...window.__cc.state, events: 0 }, window.__cc.two.run])`);
   const half = Design.encode(cube(['..EE...', '.......', '...t...', '.......', '.......', '.......', '..1.2..'])), other = codeOf(OPEN), bad = [null, undefined, 7, {}, [], [code], EVIL, '', code + EVIL, code.slice(0, -1), 'constructor', '9'.repeat(2500), half], cannot = { ...T, level: undefined, events: undefined, players: T.players.map((q, i) => (i ? q : { ...q, x: 9, y: 9 })) };
   // each is waited for until it is in the page and the page has gone on from it: too short a wait would find nothing wrong
-  let late = 0; const put = async (...all) => { const got = B.got + all.length; for (const m of all) h.put(m); for (let i = 0; i < 1500 && B.got < got; i++) await sleep(10); if (B.got < got) late++; await B.ev('new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)))'); };
+  let late = 0; const putTo = async (w, ...all) => { const got = B.got + all.length; for (const m of all) w.put(m); for (let i = 0; i < 1500 && B.got < got; i++) await sleep(10); if (B.got < got) late++; await B.ev('new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)))'); }, put = (...all) => putTo(h, ...all);
   for (const dz of bad) { run++; await put(st({ dz })); await put(st({ dz, at: 'pick', s: null })); } run++; await put(st({ dz: other, s: cannot })); const after = await B.ev(`JSON.stringify([window.__cc.Rules.def(${DESIGN}), { ...window.__cc.state, events: 0 }, window.__cc.two.run])`);
   ok(`${bad.length} codes that aren't cubes, sent in play and on the page for choosing, and a cube with players outside it, change nothing`, !late && after === show && !(await B.ev(`!!window.pwned || !!document.querySelector('img')`)), [late, show, after]); run++; h.put(st({ dz: other, at: 'pick', s: null })); ok('  and the next proper one is shown', await B.until(`window.__cc.two.screen === 'pick' && window.__cc.Rules.def(${DESIGN}).map[3] === '.......'`), await B.two()); h.close();
+
+  // the same as the FIRST word of a cube (#435), when the friend has no code yet to tell it from. Each time a new made-up friend; again: on the page as it is, not a fresh one
+  const slip = code.slice(0, -1) + (code.at(-1) === '0' ? '1' : '0'), show1 = async () => { const t = await B.two(); return JSON.stringify([t.sid, t.at, t.lv, t.run, t.friend?.n, t.screen, await B.ev('window.__cc.screen')]); };
+  const meet = async (again) => { if (!again) await B.open(R.url); const w = await stand(R); w.put({ t: 'host' }); await join(B, (await w.next('room')).code); await w.next('hi'); w.put({ t: 'hi', g: 'cc', v: V1, id: 78, own: true, ep: 1, on: true }); await must('they did not meet', B.until('window.__cc.two.friend?.hi === true'), B); return w; };
+  const quit = async (w) => { w.close(); await must('the friend did not notice', B.on('wait'), B); await B.tap('#twoIn [data-a=leave]'); await must('no title', B.until('window.__cc.screen === "title"'), B); };
+  // sends each and says which were not refused: something moved, or the page threw
+  const refused = async (w, all) => { const out = []; for (const [what, m] of all) { const was = await show1(), errs = B.errs.length; late = 0; run++; await putTo(w, st({ id: 78, ...m })); const is = await show1(); if (late || is !== was || B.errs.length > errs) out.push([what, late ? 'never came' : is, ...B.errs.slice(errs)]); } return out; };
+  const taken = async (w) => { run++; w.put(st({ id: 78 })); return await B.until(`window.__cc.two.screen === 'play' && window.__cc.screen === 'play' && window.__cc.two.run === ${run}`) && same2(await B.ev(`window.__cc.Rules.def(${DESIGN}).map`), Design.compile(d).map); };
+  const PICK = { at: 'pick', s: null }; let w, no;
+  for (const [what, dz] of [['null for a code', null], ['no code at all', undefined]]) for (const [where, m] of [['on the page for choosing', PICK], ['in play', {}]]) {
+    w = await meet(); no = await refused(w, [[what, { dz, ...m }]]); ok(`the first word of a cube has ${what}, ${where}: refused`, !no.length, no); ok('  and the proper one after it is taken', await taken(w), await B.two()); w.close();
+  }
+  w = await meet(); no = await refused(w, [...[...bad, slip].flatMap((dz) => [[String(dz).slice(0, 40), { dz }], [String(dz).slice(0, 40) + ' (choosing)', { dz, ...PICK }]]), ['players outside it', { s: cannot }]]);
+  ok(`${bad.length + 1} codes that aren't cubes, before any that is, and a cube with players outside it: all refused`, !no.length && !(await B.ev(`!!window.pwned || !!document.querySelector('img')`)), no); ok('  and the proper one after them is taken', await taken(w), await B.two());
+  // that friend goes, and on the same page another comes: the last cube is still in the rules, but it is not what this one means
+  await quit(w); w = await meet(true); no = await refused(w, [['in play', { dz: null }], ['choosing', { dz: null, ...PICK }]]); ok('a new friend\'s first word has null for a code, after a cube with the last friend: refused, and the old cube isn\'t played instead', !no.length, no); ok('  and the proper one after it is taken', await taken(w), await B.two()); w.close();
+  // a code with a built-in cube means nothing, and doesn't count as the first
+  w = await meet(); run++; w.put(st({ id: 78, lv: 1, ...PICK })); ok('a proper code with a built-in cube: the built-in cube is shown, the code is not', await B.until(`window.__cc.two.screen === 'pick' && window.__cc.two.lv === 1 && window.__cc.state.level === 1`) && !(await B.ev(`window.__cc.Rules.has(${DESIGN})`)), await B.two());
+  no = await refused(w, [['choosing', { dz: null, ...PICK }], ['in play', { dz: null }]]); ok('  null for a code after that: refused, and the built-in cube stays', !no.length && await B.ev('window.__cc.state.level') === 1, no); ok('  and the proper one after it is taken', await taken(w), await B.two()); w.close();
 }
 
 // ---- layout
