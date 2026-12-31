@@ -37,7 +37,7 @@ Robot Battle has its own checks (`scripts/rb-*.mjs`). To run the ones a change n
 
 ```sh
 node scripts/rb-changed.mjs --dry-run  # what it would run for what differs from origin/main, and why
-node scripts/rb-changed.mjs            # run them, two at a time, each with its own headless Chrome
+node scripts/rb-changed.mjs            # run them, up to two at a time, each with its own headless Chrome
 ```
 
 It runs everything when the page itself, the shared core or a file it doesn't know changed. `--help` has the other options.

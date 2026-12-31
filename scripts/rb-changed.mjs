@@ -13,7 +13,9 @@
 // The long suites are split by their own --run / --size / --logic into one job a section, so the jobs share the time out. The
 // sections are read from the suite's own source: if its list can't be read, the suite runs whole. Each job has the
 // suite's own time limit, unchanged, for its section. rb-world-city has no way to run its touch part by itself, so it runs
-// whole. The two sections that compare frame times (centipede and razor, perf) run by themselves, after the rest.
+// whole. The second and later jobs start only while the 1-minute load is under BUSY (twice this machine's cores): on a
+// machine that is busy already, two suites at once make each other reach their time limits, so there it runs one at a time.
+// The two sections that compare frame times (centipede and razor, perf) run by themselves, after the rest.
 //
 // Results: pass (exit 0 and a result line that says PASS, with at least one check counted), FAIL, TIMED OUT, CRASHED
 // (anything else: killed, could not finish, no result line) and not run. Exit 0 only if every job picked passed; 1 if not;
@@ -21,9 +23,9 @@
 // own temporary folder. On every way out this stops the jobs it started, by process id, and any process they left behind.
 //
 // Usage:
-//   node scripts/rb-changed.mjs                      # what differs from origin/main, 2 jobs at a time
+//   node scripts/rb-changed.mjs                      # what differs from origin/main, up to 2 jobs at a time
 //   node scripts/rb-changed.mjs --dry-run            # only print what it would run, and why
-//   node scripts/rb-changed.mjs --base REF --jobs 1  # against another base; one at a time (--jobs 3 on a quiet machine)
+//   node scripts/rb-changed.mjs --base REF --jobs 1  # against another base; always one at a time
 //   node scripts/rb-changed.mjs --dry-run --base REF --head REF   # what a past change would have run (dry run only)
 //   node scripts/rb-changed.mjs --checks wave-picker,world-kits   # these checks, whatever changed (--checks all: everything)
 //   node scripts/rb-changed.mjs --logs DIR           # keep every job's output there (else only when something didn't pass)
@@ -39,6 +41,7 @@ const self = fileURLToPath(import.meta.url), repo = path.resolve(path.dirname(se
 const PAGE = 'robot-battle.html', MANIFEST = 'scripts/rb-split.json', ME = 'rb-changed';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const load = () => Math.round(os.loadavg()[0] * 10) / 10;
+const BUSY = 2 * os.cpus().length;   // see above: at this load or over, no second job is started
 
 // ---------------------------------------------------------------------------------------------------------------- the map
 const ALL = 'everything';
@@ -248,8 +251,8 @@ const killIf = (seen) => { if (!seen.size) return; const { at } = processes(); f
 // runs jobs, n at a time (the ones marked alone last, one by one); resolves to a result a job, in the jobs' order
 // every suite stops itself at its own limit; LAST_RESORT is past the longest of those, for one too stuck to do that
 const LAST_RESORT_MS = 75 * 60 * 1000;
-async function runJobs(jobs, { n = 2, logs, say = console.log, lastResort = LAST_RESORT_MS, grace = 10000 }) {
-  const live = new Map(), results = new Map(); let stopping = null, peak = load();
+async function runJobs(jobs, { n = 2, busy = Infinity, logs, say = console.log, lastResort = LAST_RESORT_MS, grace = 10000 }) {
+  const live = new Map(), results = new Map(); let stopping = null, peak = load(), most = 0;
   const look = () => { const { tree } = processes(); for (const [pid, L] of live) for (const [p, when] of tree(pid)) L.seen.set(p, when); };   // what each job has started so far
   const watch = setInterval(() => { peak = Math.max(peak, load()); if (live.size) look(); }, 3000);
   const stopAll = async (why) => {
@@ -270,7 +273,7 @@ async function runJobs(jobs, { n = 2, logs, say = console.log, lastResort = LAST
     const log = path.join(logs, job.name.replace(/[^\w.-]+/g, '_') + '.log'), fd = fs.openSync(log, 'w'), t0 = Date.now(), l0 = load();
     // straight to a file: a suite that calls process.exit loses nothing it printed
     const p = spawn(job.cmd, job.args, { cwd: repo, stdio: ['ignore', fd, fd] }); fs.closeSync(fd);
-    const L = { seen: new Map(), stopped: false, overdue: null }; if (p.pid) live.set(p.pid, L);
+    const L = { seen: new Map(), stopped: false, overdue: null }; if (p.pid) live.set(p.pid, L); most = Math.max(most, live.size);
     const timer = setTimeout(async () => { L.overdue = `over ${Math.round(lastResort / 6000) / 10} min, past its own limit: killed`; look(); try { p.kill('SIGTERM'); } catch {} await sleep(grace); if (live.has(p.pid)) killIf(L.seen); }, lastResort);
     let done = false;
     const end = async (code, signal, err) => {
@@ -284,20 +287,22 @@ async function runJobs(jobs, { n = 2, logs, say = console.log, lastResort = LAST
     p.on('error', (e) => end(null, null, e.message)); p.on('exit', (code, signal) => end(code, signal));
   });
   try {
-    const pool = async (list, k) => { const q = [...list]; await Promise.all(Array.from({ length: Math.min(k, q.length) }, async () => { while (q.length && !stopping) await one(q.shift()); })); };
+    const pool = async (list, k) => { const q = [...list]; await Promise.all(Array.from({ length: Math.min(k, q.length) }, async () => {
+      while (q.length && !stopping) { if (live.size && load() >= busy) await sleep(1000); else await one(q.shift()); }
+    })); };
     await pool(jobs.filter((j) => !j.alone), n); await pool(jobs.filter((j) => j.alone), 1);
     while (stopping && live.size) await sleep(50);
   } finally { clearInterval(watch); process.off('exit', onExit); for (const s of Object.keys(codes)) process.off(s, handlers[s]); }
-  return { results: jobs.map((j) => results.get(j) || { name: j.name, result: 'not run', detail: `stopped (${stopping}) before it started` }), peak, stopped: stopping };
+  return { results: jobs.map((j) => results.get(j) || { name: j.name, result: 'not run', detail: `stopped (${stopping}) before it started` }), peak, most, stopped: stopping };
 }
 const mins = (s) => (s < 90 ? `${s.toFixed(1)} s` : `${(s / 60).toFixed(1)} min`);
 const line = (r) => `${r.result.padEnd(9)} ${r.name.padEnd(28)} ${(r.n || '').padStart(9)} ${r.s == null ? '' : mins(r.s).padStart(9)}${r.load ? `   load ${r.load[0]} -> ${r.load[1]}` : ''}`;
 // 0 only if there are results and every one is a pass
 const exitCode = (results) => (results.length > 0 && results.every((r) => r.result === 'pass') ? 0 : 1);
 
-function summary({ results, peak }, skipped, wall, n) {
+function summary({ results, peak, most }, skipped, wall, n) {
   const count = (k) => results.filter((r) => r.result === k).length, kinds = ['pass', 'FAIL', 'TIMED OUT', 'CRASHED', 'STOPPED', 'not run'];
-  console.log(`\nSummary (${n} at a time, ${mins(wall)}, highest load ${peak})`);
+  console.log(`\nSummary (${n === 1 ? 'one at a time' : `up to ${n} at a time, most at once ${most}`}, ${mins(wall)}, highest load ${peak})`);
   for (const r of results) console.log('  ' + line(r));
   for (const r of results.filter((x) => x.result !== 'pass')) {
     console.log(`\n${r.result}  ${r.name}: ${r.detail || ''}${r.log ? `\n  its output: ${r.log}` : ''}`);
@@ -357,6 +362,9 @@ async function selfCheck() {
     ];
     const R = await runJobs(T.map((t) => t[0]), { n: 3, logs: tmp, say() {} });
     T.forEach(([job, want], i) => { const r = R.results[i], c = exitCode([R.results[0], r]); ok(`a job that is "${job.name}" is ${want}, exit ${want === 'pass' ? 0 : 1}`, r.result === want && c === (want === 'pass' ? 0 : 1), [r.result, r.detail, c]); });
+    const three = () => [1, 2, 3].map((i) => fake('busy' + i, "setTimeout(() => console.log('1/1 checks pass: PASS'), 400)"));
+    const B = await runJobs(three(), { n: 3, busy: 0, logs: tmp, say() {} }), F = await runJobs(three(), { n: 3, logs: tmp, say() {} });
+    ok('on a busy machine jobs run one at a time, all of them; on a quiet one, 3 at once', B.most === 1 && exitCode(B.results) === 0 && F.most === 3 && exitCode(F.results) === 0, [B.most, F.most]);
     ok('no jobs at all is not a pass', exitCode([]) !== 0);
     const stuck = await runJobs([fake('stuck', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)")], { n: 1, logs: tmp, say() {}, lastResort: 600, grace: 500 });
     ok('a job stuck past its own limit is killed, and TIMED OUT', stuck.results[0].result === 'TIMED OUT', stuck.results[0]);
@@ -421,13 +429,13 @@ async function main() {
   }
   const { jobs, notes } = jobsFor(list, o.base); for (const x of notes) console.log(`note: ${x}`);
   const bySuite = new Map(); for (const j of jobs) { const [s, ...r] = j.name.split(':'); if (!bySuite.has(s)) bySuite.set(s, []); if (r.length) bySuite.get(s).push(r.join(':')); }
-  console.log(`\n${everything ? 'Everything' : 'Picked'}: ${bySuite.size} checks in ${jobs.length} jobs, ${o.jobs} at a time`);
+  console.log(`\n${everything ? 'Everything' : 'Picked'}: ${bySuite.size} checks in ${jobs.length} jobs, ${o.jobs === 1 ? 'one at a time' : `up to ${o.jobs} at a time (one at a time while the load is ${BUSY} or more; it is ${load()})`}`);
   for (const [s, r] of bySuite) console.log(`  ${s}${r.length ? `: ${r.join(' ')}` : ''}`);
   if (o.dry) { console.log('\nChecks not run:'); for (const s of skipped) console.log(`  ${s.check}: ${s.why}`); console.log('\nDry run: nothing was run.'); return 0; }
   if (load() > 40) console.log(`note: the load is ${load()} already: the suites may be slow enough to reach their time limits`);
   const logs = o.logs || fs.mkdtempSync(path.join(os.tmpdir(), 'rb-changed-')); fs.mkdirSync(logs, { recursive: true });
   console.log('');
-  const t0 = Date.now(), R = await runJobs(jobs, { n: o.jobs, logs });
+  const t0 = Date.now(), R = await runJobs(jobs, { n: o.jobs, busy: BUSY, logs });
   summary(R, skipped, (Date.now() - t0) / 1000, o.jobs);
   const code = exitCode(R.results); if (!code && !o.logs) fs.rmSync(logs, { recursive: true, force: true }); else console.log(`every job's output: ${logs}`);
   return process.exitCode || code;
