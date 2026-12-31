@@ -8,7 +8,7 @@
 //              tell" when there is too much to try, and made-up cubes (the same ones every time) played at random by two players through the
 //              game's own step: never won after a no, never out alone after "needs help", never at rest where the search says nobody can be.
 //              Then small cubes with blinking lasers, where everything two players can do, pressing on the beat, is played out through that same step, with
-//              none of the page's search in it, and every definite answer has to agree.
+//              none of the page's search in it, and every definite answer has to agree. And the time limit, reached inside each part of the search in turn.
 //   edit     - a cube with every piece, by mouse and again by touch; dragging, changing your mind, undo and redo, the players and the way out.
 //   saves    - reload, change, delete; progress on the built-in cubes is byte for byte the same throughout; a damaged, newer, full or blocked storage.
 //   check    - the answers on the screen, the page alive meanwhile, stopping, giving up, and a browser without Workers.
@@ -19,7 +19,7 @@
 //   paper    - the sheet: one US Letter page, no colour, a picture of every piece, letters and numbers.
 //
 // Usage:
-//   node scripts/cc-design.mjs                    # everything (about 12 minutes; longer on a busy laptop)
+//   node scripts/cc-design.mjs                    # everything (about 13 minutes; longer on a busy laptop)
 //   node scripts/cc-design.mjs --run edit         # one run (repeatable)
 //   node scripts/cc-design.mjs path/cube-cooperation.html --shots dir
 // Chrome: CHROME=/path, else Playwright's chrome-headless-shell, else Google Chrome / Chromium. Node 22+.
@@ -184,6 +184,41 @@ async function runBlinking(ok, Rules, rest) {
   ok(`${compared} different small cubes with blinking lasers (${JSON.stringify(tally)}): every definite answer is what comes of playing them out`, !wrong.length && compared >= 100 && tally['stuck: true'] >= 5 && tally['stuck: false'] >= 15 && tally.quick >= 5 && tally.no >= 5, [tally, tried, wrong.length, wrong.slice(0, 5)]);
 }
 
+// ---- the time limit (#436), with a clock of its own: `looks` is how often Check has asked for the time, and the time is up at whichever look is
+// wanted. So this doesn't depend on how fast or how busy the computer is. Work is counted too, in the game's own steps between two looks
+const SNAKE = ['####EE#####', '}.........[', '..........#', '.}#########', '...........', '#########{.', '...........', '.]#########', '...........', '#########[.', '....1.2....'];      // a long walk to a row that is always lit: no timing gets through, and trying them all takes many seconds (57 in Node on a busy laptop)
+const TIMED = { 'a door each way': cube(BOTH), 'walled off': cube(KNOWN['walled off'][0]), 'a spring into a pit': cube(KNOWN['a spring into a pit'][0]), 'thrown over a wall': Design.decode('100E4T083RC7171R13RR7KG0K1V1').d, 'a door open for only a moment': cube(KNOWN['a door open for only a moment'][0]),
+  'a short walk to a row that is always lit': cube(['..EE...', '}.....[', '......#', '.######', '.......', '######.', '..1.2..']), 'a very small one': cube(['EE12###', ...Array(6).fill('#######')]), 'one loose block': cube(['..EE...', '.......', '.......', '...o...', '.......', '.......', '..1.2..']) };
+async function timed(def, upAt = Infinity) {                 // Check, with the time up at look number `upAt`
+  const Q = loadRules(); Q.setDesign(def); const looks = [], parts = [], said = [JSON.stringify([ 'unsure', [null, null], null ])]; let part = null, work = 0, since = 0, late = 0;
+  const begin = (name) => { part = { name, looks: 0, first: null, most: 0, size: 0, after: looks.length >= upAt }; parts.push(part); since = work; }, done = () => { if (part) part.most = Math.max(part.most, work - since); since = work; };
+  const count = (f) => (...a) => { work++; if (looks.length >= upAt) late++; return f(...a); }, R = { ...Q, step: count(Q.step), move: count(Q.move), beam: count(Q.beam), start: count(Q.start) };
+  const S = { ...Solver,
+    explore: async (Ru, n, who, lasers, avoid, more) => { begin(`${avoid ? 'a way out' : more.dead ? 'every position, for getting stuck' : 'every position'}${who.length < 2 ? ', alone' : ''}`); const mine = part, x = await Solver.explore(Ru, n, who, lasers, avoid, more); done(); mine.size = x.size; return { ...x, ends: async () => { begin('dead ends'); part.size = x.size; const e = await x.ends(); done(); return e; } }; },
+    schedule: (...a) => { begin('the timing'); const then = (x) => { done(); if (x) begin('playing it through'); return x; }, x = Solver.schedule(...a); return x?.then ? x.then(then) : then(x); } };      // (it answered at once before #436)
+  const v = await Design.check(R, S, Q.DESIGN, { limit: 2.5e6, say: (o) => said.push(JSON.stringify([o.can, o.solo, o.stuck])), pause: () => { done(); part.first ??= work; part.looks++; looks.push({ part, known: said.at(-1) }); return looks.length < upAt; } });
+  done(); return { v: JSON.stringify([v.can, v.solo, v.stuck]), looks, parts, late };
+}
+async function runTimed(ok) {
+  const wrong = [], seen = {}, names = new Set(); let tried = 0, most = 0;
+  for (const [cubeName, d] of Object.entries(TIMED)) {
+    const def = Design.compile(d), full = await timed(def); let i = 0;
+    for (const P of full.parts) {                            // the time is up at this part's first look, its last, and some between
+      names.add(P.name); most = Math.max(most, P.most); if (!P.looks) { wrong.push([cubeName, P.name, 'never looks at the time']); continue; }
+      if (P.most > 20000) wrong.push([cubeName, P.name, 'goes on for ' + P.most + ' steps without a look']);
+      if (P.name === 'dead ends' && P.looks < P.size / 1000) wrong.push([cubeName, P.name, P.looks + ' looks for ' + P.size + ' positions']);
+      for (const k of new Set([0, 1, 2, P.looks >> 2, P.looks >> 1, P.looks - 2, P.looks - 1].filter((k) => k >= 0 && k < P.looks))) {
+        const t = await timed(def, i + k + 1), no = (why) => wrong.push([cubeName, `${P.name}, look ${k + 1} of ${P.looks}`, why, t.v]); tried++; seen[P.name] = (seen[P.name] || 0) + 1;
+        if (t.v !== full.looks[i + k].known) no('should be what was already proved: ' + full.looks[i + k].known);
+        if (t.looks.length !== i + k + 1) no('asked for the time again'); if (t.parts.some((q) => q.after)) no('began another part'); if (t.late > 50) no('did ' + t.late + ' more steps');
+      }
+      i += P.looks;
+    }
+  }
+  const all = ['a way out', 'the timing', 'playing it through', 'every position', 'a way out, alone', 'every position, alone', 'every position, for getting stuck', 'dead ends'];
+  ok(`the time is up inside each part of Check in turn (${tried} times: ${JSON.stringify(seen)}): it stops there and then, keeps what was proved, and says no more (at most ${most} steps between two looks)`, !wrong.length && same2([...names].sort(), all.sort()), [wrong.length, wrong.slice(0, 12), [...names]]);
+}
+
 // ---- verdicts
 async function runVerdicts(ok) {
   const Rules = loadRules(), clean = cleaner(Rules), rest = () => new Promise(setImmediate);
@@ -196,6 +231,7 @@ async function runVerdicts(ok) {
   { const v = await Design.check(Rules, Solver, 3, { limit: 2.5e6, pause: () => false }); ok('out of time on built-in level 4: nothing it hadn\'t finished is called a no', v.can !== 'no' && v.stuck === null && !v.solo.includes(false), v); }
   { const Q = loadRules(); Q.setDesign(Design.compile(cube(KNOWN['walled off'][0]))); const v = await Design.check(Q, Solver, Q.DESIGN, { limit: 300 }); ok('a walled-off cube it had no room to finish: couldn\'t tell, not no', v.can === 'unsure', v); }
   for (const n of [0, 1, 2]) { const v = await Design.check(Rules, Solver, n, { limit: 2.5e6, pause: rest }); ok(`built-in level ${n + 1}: can be finished, needs both, nobody gets stuck`, v.can === 'yes' && same2(v.solo, [false, false]) && v.stuck === false, v); }
+  await runTimed(ok);
   await runBlinking(ok, Rules, rest);
   const r = seeded(77), ri = (n) => Math.floor(r() * n), bad = [], tally = {}; let rests = 0;
   for (let g = 0; g < 90 && bad.length < 4; g++) {
@@ -332,6 +368,8 @@ async function runCheck(ok, A, B, R) {
   await A.tap('#tools [data-a=check]'); await A.until('window.__cc.make.busy'); await A.tap('#popIn [data-a=stop]'); await A.tap('#popIn [data-a=close]'); await hold(A, 1); await drag(A, 11 > 0 ? L4.map.length : 0, [L4.map.join('').indexOf('.')]); ok('  after a change there is no old answer left', (await make(A)).verdict === null, await make(A));
   await A.ev('window.__cc.checkLimits(500, 90000), true'); ok('too many positions: couldn\'t tell', /Couldn't tell/.test(await ask()) && (await make(A)).verdict.can === 'unsure', await make(A)); await A.tap('#popIn [data-a=close]');
   await A.ev('window.__cc.checkLimits(2.5e6, 0), true'); ok('out of time: couldn\'t tell', /Couldn't tell/.test(await ask()) && (await make(A)).verdict.can === 'unsure', await make(A)); await A.tap('#popIn [data-a=close]');
+  await A.tap('#tools [data-a=home]'); await openCode(A, codeOf(SNAKE)); const lasts = async (ms) => { await A.ev(`window.__cc.checkLimits(2.5e6, ${ms}), true`); const t = Date.now(), text = await ask(), took = Date.now() - t, { can } = (await make(A)).verdict; await A.tap('#popIn [data-a=close]'); return { took, can, text }; };
+  { const whole = await lasts(170000), short = await lasts(500); ok('out of time in the middle of trying every timing: it stops there, in well under half the time that trying them all takes (#436)', /Couldn't tell/.test(short.text) && short.can === 'unsure' && short.took < whole.took / 2, [whole, short]); say(`${whole.took} ms for all of it, ${short.took} ms with a limit of 500`); }
   await A.ev(`window.Worker = function () { const w = { postMessage() {}, terminate() {} }; setTimeout(() => w.onerror?.({ preventDefault() {} }), 300); return w; }, true`); ok('a Worker that dies half-way, out of memory say: couldn\'t tell, and it stops looking', /Couldn't tell/.test(await ask()) && !(await make(A)).busy, await A.text('#popIn')); await A.tap('#popIn [data-a=close]');
   await A.ev('window.Worker = function () { throw new Error("no"); }, true'); ok('a browser that won\'t start a Worker: couldn\'t tell', /Couldn't tell/.test(await ask()), await A.text('#popIn'));
 }
