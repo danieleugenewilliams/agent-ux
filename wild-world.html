@@ -101,7 +101,8 @@
   #parentB circle { fill: none; stroke: var(--sun); stroke-width: 6; stroke-dasharray: 220; stroke-dashoffset: 220; stroke-linecap: round; }
   #parentB.holding circle { stroke-dashoffset: 0; transition: stroke-dashoffset 2s linear; }
   @media (max-height: 430px) { #title { gap: 8px; } #title h1 br { display: none; } #title h1 { font-size: 40px; } #title p { font-size: 15px; } .ptile .face { width: 50px; height: 50px; } }
-  @media (max-height: 430px) { #pause .menu { display: grid; grid-template-columns: 1fr 1fr; min-width: 0; width: min(560px, calc(100vw - 24px)); } #pause h2, #pause .keys { grid-column: 1 / -1; } }
+  #pGfxBtn { font-size: 18px; padding: 6px 10px; white-space: nowrap; }
+  @media (max-height: 430px), (max-height: 600px) and (min-width: 480px) { #pause .menu { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); min-width: 0; width: min(560px, calc(100vw - 24px)); } #pause h2, #pause .keys { grid-column: 1 / -1; } }
 
   .sp-panel, .mk-panel, .pv-panel { position: relative; width: min(760px, calc(100vw - 16px)); max-height: calc(100% - 12px); background: #fffdf5; color: var(--ink); border-radius: 22px; padding: 10px;
     display: flex; flex-direction: column; gap: 8px; box-shadow: 0 6px 0 rgba(0,0,0,.25); }
@@ -217,6 +218,7 @@
   <button class="big" id="pBookBtn"></button>
   <button class="big" id="pHumanBtn"></button>
   <button class="big" id="pSoundBtn"></button>
+  <button class="big" id="pGfxBtn"></button>
   <button class="big" id="pWhoBtn"></button>
   <button class="big" id="pTwoBtn"></button>
   <button class="big" id="pRaceBtn"></button>
@@ -795,7 +797,7 @@ const biomeAt = (x, z) => (caveInside(x, z) ? 'cave' : BIOMES[biomeRaw(x, z).b])
 // ===========================================================================
 const canvas = $('c');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));   // (Medium's; Quality sets it for each level)
 renderer.setSize(innerWidth, innerHeight, false);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 const scene = new THREE.Scene();
@@ -805,34 +807,363 @@ scene.fog = new THREE.Fog(SKY_DAY.clone(), FOG.near, FOG.far);
 const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, FOG.far + 30);
 const hemi = new THREE.HemisphereLight(0xffffff, 0x6a8f4a, 1.1); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff2d6, 1.5); sun.position.set(40, 80, 25); scene.add(sun);
-addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
+addEventListener('resize', () => { Quality.apply(); renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
 
-// one material for the terrain, the props and every animal: flat-shaded vertex colours (the low-poly look)
+// ---------- #400: the colour grade: each place's own sky, sun, fill (light from above) and bounce (from the ground), by day and by
+// night. It costs no extra pass: it only sets the colours of the two lights, the sky and the fog, once a frame. A light's colour
+// is [colour, strength], over the intensities updateView() sets. The sky and the fog aren't tone mapped, so these are the colours seen.
+const gradeRow = (sky, sun, fill, bounce) => { const o = []; for (const [hex, k] of [[sky, 1], sun, fill, bounce]) { const c = new THREE.Color(hex); o.push(c.r * k, c.g * k, c.b * k); } return o; };
+const GRADE = {
+  //                   sky       sun               fill              bounce
+  open:    { day: gradeRow(0x8fd6ff, [0xffeccb, 1.4], [0xe9f2ff, 1.12], [0x8a9a66, 1.3]), night: gradeRow(0x25396f, [0xd4e0ff, 2.6], [0xb8caf6, 1.5], [0x7c8ca4, 1.5]) },   // the borders between places
+  farm:    { day: gradeRow(0x86d2ff, [0xffecc4, 1.45], [0xe8f2ff, 1.12], [0x96a060, 1.3]), night: gradeRow(0x263a72, [0xd6e0ff, 2.6], [0xbacaf4, 1.5], [0x7e8ca0, 1.5]) },
+  forest:  { day: gradeRow(0xa0dcee, [0xffedc0, 1.55], [0xe2f2f0, 1.15], [0x7c9c6c, 1.35]), night: gradeRow(0x223f7c, [0xd0e4ff, 2.8], [0xb2d0f2, 1.6], [0x74949c, 1.55]) },
+  savanna: { day: gradeRow(0xf8e2b0, [0xffe4b0, 1.4], [0xfcf2e4, 1.12], [0xa88e64, 1.35]), night: gradeRow(0x353a72, [0xdcdeff, 2.6], [0xc2c6f4, 1.5], [0x8a869e, 1.5]) },
+  water:   { day: gradeRow(0x7cd0fa, [0xfff0d0, 1.45], [0xe0f4ff, 1.15], [0x7aa0a4, 1.3]), night: gradeRow(0x1f4280, [0xd2e4ff, 2.6], [0xb4d0f8, 1.55], [0x7496b0, 1.5]) },
+  snow:    { day: gradeRow(0xa6d6f6, [0xfff0dc, 1.35], [0xe2eeff, 1.14], [0x8c8c74, 0.95]), night: gradeRow(0x2a4482, [0xd4e2ff, 2.1], [0xb8ccf8, 1.4], [0x8698bc, 1.4]) },
+  jungle:  { day: gradeRow(0xaae6d2, [0xfff0ba, 1.6], [0xe2f4e4, 1.2], [0x7ca068, 1.4]), night: gradeRow(0x1f4684, [0xd0ecf4, 2.9], [0xb0d6e2, 1.65], [0x72989a, 1.6]) },
+  desert:  { day: gradeRow(0xffdfba, [0xffe8c2, 1.35], [0xfdf2ea, 1.12], [0xb09070, 1.35]), night: gradeRow(0x3b3a76, [0xe0e0ff, 2.5], [0xc6c6f6, 1.45], [0x908aa4, 1.5]) },
+  cave:    { day: gradeRow(0x1c1a2c, [0xffe2c0, 2.4], [0xccd8f6, 2.6], [0xa49cb4, 2.4]), night: gradeRow(0x171629, [0xe0e0f4, 4.4], [0xccd2f0, 4.4], [0xa49cb0, 3.8]) },
+  sea:     { day: gradeRow(0x1f88bc, [0xe8faff, 1.45], [0xccecfa, 1.2], [0x6aa2b8, 1.5]), night: gradeRow(0x1c74a8, [0xdcf0ff, 1.7], [0xc4e2f8, 1.1], [0x6494ac, 1.0]) },
+};
+const DUSK = gradeRow(0xff9c78, [0xff9a5c, 1.6], [0xd8a8d8, 1.2], [0x94686c, 1.2]), DUSK_MAX = 0.55;   // passes by as day turns to night (and back)
+const _gr = new Float32Array(12);
+// the grade where the player is: open country at a place's border, the place's own colours further in (smooth, so nothing jumps on
+// a walk across), day to night through a little dusk, then the cave's by how dark it is in there
+function gradeNow() {
+  const under = camera.position.y < SEA, { b, e } = biomeRaw(P.x, P.z), k = smooth(e), A = under ? GRADE.sea : GRADE.open, B = under ? GRADE.sea : GRADE[BIOMES[b]], C = GRADE.cave, dusk = under ? 0 : DUSK_MAX * 4 * day * (1 - day);
+  for (let i = 0; i < 12; i++) {
+    const place = lerp(lerp(lerp(A.night[i], B.night[i], k), lerp(A.day[i], B.day[i], k), day), DUSK[i], dusk);
+    _gr[i] = under ? place : lerp(place, lerp(C.night[i], C.day[i], day), P.dark);
+  }
+  scene.background.setRGB(_gr[0], _gr[1], _gr[2]); sun.color.setRGB(_gr[3], _gr[4], _gr[5]); hemi.color.setRGB(_gr[6], _gr[7], _gr[8]); hemi.groundColor.setRGB(_gr[9], _gr[10], _gr[11]);
+}
+
+// ---------- #400: tone mapping, in every material's own shader (three.js puts it there), so no extra pass. Below the knee a colour is
+// left as it is, so the night and the dark animals keep all they had; above it, sunlit colours roll off smoothly instead of clipping,
+// the very brightest leaning a little to white, as on film. (three's own Neutral and ACES darken the shadows: too much at night.)
+THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace('vec3 CustomToneMapping( vec3 color ) { return color; }', `
+vec3 CustomToneMapping( vec3 color ) {
+	color *= toneMappingExposure;
+	float peak = max( color.r, max( color.g, color.b ) );
+	if ( peak < 0.6 ) return color;
+	float to = 1.0 - 0.16 / ( peak - 0.2 );
+	return mix( color * ( to / peak ), vec3( to ), 0.12 * ( peak - 0.6 ) );
+}`);
+
+// ---------- #400: the quality levels. One table says what each level turns on; a new effect is a new row: a value for each level and
+// how to set it (called only when its value changes; it may be called mid-play, so it must not make the shaders compile again).
+// scripts/ww-quality.mjs pins the table and what is really on at each level. The level is this device's own: it is never sent to a friend.
+const LEVELS = ['low', 'medium', 'high'];
+const EFFECTS = [
+  // tone mapping: in every material's own shader, no extra pass. The same at every level, as a change would compile the shaders again
+  { id: 'toneMapping', low: 'film', medium: 'film', high: 'film', set(v) { renderer.toneMapping = v === 'film' ? THREE.CustomToneMapping : THREE.NoToneMapping; } },
+  // the surfaces (Surf, below). They are parts of the materials' own shaders, so no extra pass
+  { id: 'noise', low: true, medium: true, high: true, set(v) { Surf.set('uNoise', v); } },
+  { id: 'normals', low: false, medium: true, high: true, set(v) { Surf.set('uNormal', v); } },
+  { id: 'roughness', low: false, medium: true, high: true, set(v) { Surf.set('uRough', v); } },
+  { id: 'grade', low: true, medium: true, high: true, set(v) { Quality.graded = v; if (!v) { sun.color.set(0xfff2d6); hemi.color.set(0xffffff); hemi.groundColor.set(0x6a8f4a); } } },
+  // sharpness: the 3D picture's pixels for each screen pixel: the screen's own up to cap, times scale (the buttons and words stay sharp).
+  // Medium is what every device had before the levels; Low has 28% fewer pixels than that on any screen
+  { id: 'sharpness', low: { cap: 1.5, scale: 0.85 }, medium: { cap: 1.5, scale: 1 }, high: { cap: 2, scale: 1 }, always: true,
+    set(v) { const r = Math.min(devicePixelRatio, v.cap) * v.scale; if (renderer.getPixelRatio() !== r) renderer.setPixelRatio(r); } },
+];
+const PICKS = ['auto', 'high', 'medium', 'low'];   // the pause menu's button goes round these
+// Auto measures the gaps between frames in 3 s windows. Two windows in a row with a median over 22 ms (under about 45 frames a second):
+// down a level, at once. Two in a row with a median up to 17.6 ms and nine in ten up to 21 ms: up a level, but only on the title or in
+// a menu, never in play. A level that was too slow isn't tried again for a day. The first 3 s after loading, the second after any
+// change (level, screen, coming back to the tab) and any gap over 1 s don't count.
+const AUTO = { window: 3000, least: 8, need: 2, slow: 22, fast: 17.6, fast90: 21, load: 3000, wait: 1000, stall: 1000, retry: 24 * 3600 * 1000 };
+const Quality = {
+  pick: 'auto', level: 'medium', graded: false, on: {}, tooSlow: null, tooSlowAt: 0, auto: 'medium',   // auto: Auto's own level; tooSlow: the lowest level Auto found too slow
+  gaps: [], sum: 0, last: 0, from: null, slowN: 0, fastN: 0, seen: '', changes: 0,
+  load() {   // its own key; anything odd in it (or no storage at all) is just Auto from Medium
+    const s = store.get('graphics', null), ok = s && typeof s === 'object';
+    if (ok && PICKS.includes(s.pick)) this.pick = s.pick;
+    if (ok && LEVELS.includes(s.auto)) this.level = s.auto;
+    const age = ok && Number.isFinite(s.tooSlowAt) ? Date.now() - s.tooSlowAt : -1;
+    if (ok && ['medium', 'high'].includes(s.tooSlow) && age >= 0 && age < AUTO.retry) { this.tooSlow = s.tooSlow; this.tooSlowAt = s.tooSlowAt; }
+    if (this.tooSlow && LEVELS.indexOf(this.level) >= LEVELS.indexOf(this.tooSlow)) this.level = LEVELS[LEVELS.indexOf(this.tooSlow) - 1];
+    this.auto = this.level; if (this.pick !== 'auto') this.level = this.pick;
+    this.apply();
+  },
+  save() { store.set('graphics', { pick: this.pick, auto: this.auto, tooSlow: this.tooSlow, tooSlowAt: this.tooSlowAt }); },
+  apply() { for (const f of EFFECTS) { const v = f[this.level]; if (f.always || this.on[f.id] !== v) { this.on[f.id] = v; f.set(v); } } },
+  go(level) { if (level !== this.level) { this.level = level; this.changes++; this.apply(); } this.slowN = this.fastN = 0; this.restart(AUTO.wait); },
+  choose(pick) { if (!PICKS.includes(pick)) return; this.pick = pick; this.go(pick === 'auto' ? this.auto : pick); this.save(); },
+  step(by) { this.auto = LEVELS[LEVELS.indexOf(this.level) + by]; this.go(this.auto); this.save(); },
+  restart(wait) { this.gaps.length = 0; this.sum = 0; this.from = this.last + wait; },
+  frame(now) {   // once a frame
+    const gap = now - this.last, first = !this.last; this.last = now;
+    if (first) { this.restart(AUTO.load); return; }
+    if (this.pick !== 'auto') return;
+    const seen = screen + '|' + overlay; if (seen !== this.seen) { this.seen = seen; this.restart(Math.max(AUTO.wait, this.from - now)); return; }
+    if (gap > AUTO.stall) { this.restart(AUTO.wait); return; }
+    const calm = screen !== 'play' || !!overlay, i = LEVELS.indexOf(this.level), up = LEVELS[i + 1];
+    if (calm && this.fastN >= AUTO.need && up && !(this.tooSlow && LEVELS.indexOf(this.tooSlow) <= i + 1)) { this.step(1); return; }
+    if (now < this.from) return;
+    this.gaps.push(gap); this.sum += gap;
+    if (this.sum < AUTO.window || this.gaps.length < AUTO.least) return;
+    const s = this.gaps.sort((a, b) => a - b), med = s[s.length >> 1], p90 = s[Math.floor(s.length * 0.9)];
+    this.slowN = med > AUTO.slow ? this.slowN + 1 : 0; this.fastN = med <= AUTO.fast && p90 <= AUTO.fast90 ? this.fastN + 1 : 0;
+    this.restart(0);
+    if (this.slowN >= AUTO.need && i > 0) { this.tooSlow = this.level; this.tooSlowAt = Date.now(); this.step(-1); }
+  },
+};
+document.addEventListener('visibilitychange', () => { Quality.restart(AUTO.wait); Quality.slowN = Quality.fastN = 0; Perf.last = 0; });
+
+// ---------- #400: the frame-time readout, as Robot Battle's: off unless ?perf is in the address. It never takes a touch.
+const Perf = {
+  on: /[?&]perf(=|&|$)/.test(location.search), gaps: [], sum: 0, last: 0, drawn: 0, box: null,
+  frame(now) {   // the last 10 s of gaps between frames
+    if (this.last) { this.gaps.push(now - this.last); this.sum += now - this.last; while (this.sum > 10000 && this.gaps.length > 1) this.sum -= this.gaps.shift(); }
+    this.last = now; if (this.on && now - this.drawn > 500) { this.drawn = now; this.draw(); }
+  },
+  read() { const s = [...this.gaps].sort((a, b) => a - b), n = s.length, at = (p) => (n ? +s[Math.min(n - 1, Math.floor(p * n))].toFixed(1) : 0); return { frames: n, fps: n ? +(n / this.sum * 1000).toFixed(1) : 0, median: at(0.5), p95: at(0.95), worst: at(1), over20: s.filter((g) => g > 20).length, over50: s.filter((g) => g > 50).length, level: Quality.level, pick: Quality.pick }; },
+  draw() {
+    if (!this.box) { const b = this.box = document.createElement('div'); b.id = 'perfBox'; b.setAttribute('aria-hidden', 'true');
+      b.style.cssText = 'position:fixed;left:6px;top:64px;z-index:2000;pointer-events:none;font:600 12px/1.35 ui-monospace,Menlo,monospace;color:#e8ffe8;background:rgba(0,0,0,.72);padding:4px 8px;border-radius:6px;white-space:pre'; document.body.appendChild(b); }
+    const r = this.read();
+    this.box.textContent = `perf ${r.fps} fps  median ${r.median}  p95 ${r.p95}  worst ${r.worst} ms\nover 20 ms: ${r.over20}  over 50 ms: ${r.over50}  (${r.frames} frames)\n${r.level}${r.pick === 'auto' ? ' (auto)' : ''}  ${renderer.domElement.width}x${renderer.domElement.height}`;
+  },
+};
+
+// one material for every animal (and the arrow and the flag): flat-shaded vertex colours (the low-poly look)
 const MAT = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
 // fog by distance from the camera, not by depth along the view: three.js fogs by depth, so at the sides of a wide screen
 // ground 128 m away (the nearest unloaded chunk) sat at only ~78 m depth and showed through the fog. Radial fog keeps the
-// whole loaded edge past fog far in every direction (the water uses it too, so it fogs the same as the ground beside it).
+// whole loaded edge past fog far in every direction (waterFog does the same for the water).
 const radialFog = (sh) => { sh.vertexShader = sh.vertexShader.replace('#include <fog_vertex>', '#ifdef USE_FOG\n\tvFogDepth = length( mvPosition.xyz );\n#endif'); };
+// The water is one flat piece 340 m wide, so its distance is worked out at every pixel. Worked out at the four corners (as it was
+// before #400's surfaces) all of it counted as 240 m away, and it was drawn as plain fog, close up too.
+const waterFog = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <fog_fragment>', THREE.ShaderChunk.fog_fragment.replace(/vFogDepth/g, 'length( vViewPosition )')); };
 MAT.onBeforeCompile = radialFog;
 // W4 (#166): the octopus in its ink, see-through (its shader is warmed up with the thumbnails, so the first ink doesn't stall)
 const INK_MAT = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, transparent: true, opacity: 0.35, depthWrite: false });
 INK_MAT.onBeforeCompile = radialFog;
 function inked(g, on) { const m = on ? INK_MAT : MAT; for (const c of g.children) if (c.material !== m) c.material = m; }
 
+// ---------- #400: the surfaces: noise, normal and roughness maps on the ground, the props (rock, bark, leaves, snow) and the water.
+// The animals keep MAT, plain and smooth, so they stand out from what is behind them.
+// Everything is drawn in code when the page opens: six 256 x 256 maps, no files (and two of them again with a cheaper filter, for Low). Each channel holds one kind of surface, so a spot
+// where two meet (a biome's border, the shore) is a blend by weight, with the same few reads of the maps and no seam:
+//   SURF_G, the ground's kinds: grass, sand, snow, rock      SURF_P, the props': leaf, bark, snow, rock
+// Low has the noise alone, on the material it always had (one read of a map); Medium and High have a material that catches the light.
+const SURF_G = ['grass', 'sand', 'snow', 'rock'], SURF_P = ['leaf', 'bark', 'snow', 'rock'];
+const MAP_N = 256, GROUND_M = 5, PROP_M = 3.2;   // a map's side in pixels, and how many metres one covers on the ground and on a prop
+function makeMaps() {
+  const N = MAP_N, M = N - 1, R = rng(4001);     // its own numbers: the world's and Math.random's are left alone
+  // smooth noise that wraps: a grid of px x py random numbers
+  const noise = (px, py) => {
+    const g = new Float32Array(px * py); for (let i = 0; i < g.length; i++) g[i] = R();
+    return (x, y) => { x = x / N * px; y = y / N * py; let i = Math.floor(x), j = Math.floor(y); const u = smooth(x - i), v = smooth(y - j); i = ((i % px) + px) % px; j = ((j % py) + py) % py;
+      const i1 = (i + 1) % px, j1 = (j + 1) % py; return lerp(lerp(g[j * px + i], g[j * px + i1], u), lerp(g[j1 * px + i], g[j1 * px + i1], u), v); };
+  };
+  const make = (f) => { const o = new Float32Array(N * N); for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) o[y * N + x] = f(x, y); return o; };
+  // little leaves (or blades of grass) laid one over the next, each a small dome, lighter toward its tip
+  const strew = (n, len, wid, up) => {
+    const o = new Float32Array(N * N);
+    for (let k = 0; k < n; k++) {
+      const cx = R() * N, cy = R() * N, a = up ? (R() - 0.5) * 1.5 + Math.PI / 2 : R() * Math.PI * 2, L = len * (0.65 + 0.7 * R()), W = wid * (0.7 + 0.6 * R()), ca = Math.cos(a), sa = Math.sin(a), top = 0.35 + 0.65 * R(), q = Math.ceil(L);
+      for (let y = -q; y <= q; y++) for (let x = -q; x <= q; x++) {
+        const u = (x * ca + y * sa) / L, v = (-x * sa + y * ca) / (W * (1 - 0.55 * Math.max(0, u))), d = u * u + v * v; if (d >= 1) continue;
+        const i = (((cy | 0) + y) & M) * N + (((cx | 0) + x) & M), h = top * (0.55 + 0.45 * Math.sqrt(1 - d)) + 0.18 * u; if (h > o[i] || k > n * 0.5) o[i] = lerp(o[i], h, Math.min(1, (1 - d) * 3));
+      }
+    }
+    return o;
+  };
+  const n6 = noise(6, 6), n9 = noise(9, 9), n17 = noise(17, 17), n34 = noise(34, 34), n70 = noise(70, 70), nb = noise(14, 5), nb2 = noise(48, 10);
+  // the cells of cracked rock: how far a spot is from the crack between its two nearest points
+  const C = 7, pts = []; for (let i = 0; i < C * C; i++) pts.push(R(), R(), R());
+  const crack = (x, y) => { x = x / N * C; y = y / N * C; const ci = Math.floor(x), cj = Math.floor(y); let a = 9, b = 9, id = 0;
+    for (let j = cj - 1; j <= cj + 1; j++) for (let i = ci - 1; i <= ci + 1; i++) { const k = ((((j % C) + C) % C) * C + ((i % C) + C) % C) * 3, d = Math.hypot(i + pts[k] - x, j + pts[k + 1] - y); if (d < a) { b = a; a = d; id = pts[k + 2]; } else if (d < b) b = d; }
+    return [b - a, id]; };
+  const H = {
+    grass: strew(2300, 13, 3.2, false), leaf: strew(1100, 17, 9, false),
+    sand: make((x, y) => { const w = (n6(x, y) - 0.5) * 34 + (n17(x, y) - 0.5) * 7, r = 0.5 + 0.5 * Math.sin((y * 11 + x * 3) / N * Math.PI * 2 + w * 0.22); return 0.62 * r * (0.45 + 0.8 * n9(x, y)) + 0.22 * n70(x, y) + 0.16 * n34(y, x); }),
+    snow: make((x, y) => 0.55 * n6(x, y) + 0.3 * n17(x, y) + 0.09 * n34(x, y) + 0.1 * n70(x, y) ** 3),
+    rock: make((x, y) => { const [e, id] = crack(x + (n17(x, y) - 0.5) * 26, y + (n17(y, x) - 0.5) * 26); return 0.5 * smooth(clamp(e * 4.5, 0, 1)) + 0.2 * id + 0.32 * n17(x, y) + 0.2 * n34(x, y) + 0.1 * n70(x, y); }),
+    bark: make((x, y) => { const w = (nb(x, y) - 0.5) * 3.4, r = Math.abs(Math.sin(x / N * Math.PI * 13 + w)); return 0.62 * Math.pow(r, 0.7) * (0.55 + 0.6 * nb2(x, y)) + 0.3 * nb2(x, y) + 0.08 * n70(x, y); }),
+    wave: make((x, y) => { const a = 1 - Math.abs(2 * n9(x, y) - 1), b = 1 - Math.abs(2 * n17(y, x) - 1); return 0.62 * a * a + 0.3 * b * b + 0.08 * n34(x, y); }),
+  };
+  // every map averages a half, so on average a surface is exactly as bright as it was, and has its own strength
+  const STRONG = { grass: 0.17, leaf: 0.19, sand: 0.12, snow: 0.07, rock: 0.19, bark: 0.23, wave: 0.2 };
+  for (const k in H) { const h = H[k]; let m = 0, s = 0; for (const v of h) m += v; m /= h.length; for (const v of h) s += (v - m) ** 2; s = STRONG[k] / Math.sqrt(s / h.length); for (let i = 0; i < h.length; i++) h[i] = clamp(0.5 + (h[i] - m) * s, 0, 1); }
+  const bytes = (chans) => { const d = new Uint8Array(N * N * 4); chans.forEach((f, c) => { for (let i = 0; i < N * N; i++) d[i * 4 + c] = Math.round(f(i) * 255); }); return d; };
+  // Low reads the smaller copy nearest in size and no more: smoothing between two of them, or along a slope, costs a weak device too much
+  const tex = (d, low) => { const T = new THREE.DataTexture(d, N, N); T.wrapS = T.wrapT = THREE.RepeatWrapping; T.magFilter = THREE.LinearFilter; T.minFilter = low ? THREE.LinearMipmapNearestFilter : THREE.LinearMipmapLinearFilter; T.anisotropy = low ? 1 : 4; T.generateMipmaps = true; T.needsUpdate = true; return T; };
+  // a normal map's two channels: how much the surface leans along x and along y
+  const BUMP = { grass: 3.2, leaf: 3.4, sand: 6, snow: 9, rock: 5, bark: 3.4, wave: 4 };
+  const lean = (k) => { const h = H[k], b = BUMP[k]; return [(i) => clamp(0.5 - b * (h[(i & ~M) | ((i + 1) & M)] - h[(i & ~M) | ((i - 1) & M)]) * 0.5, 0, 1), (i) => clamp(0.5 - b * (h[(i + N) & (N * N - 1)] - h[(i - N) & (N * N - 1)]) * 0.5, 0, 1)]; };
+  const high = (k) => (i) => H[k][i];
+  const g = bytes(SURF_G.map(high)), p = bytes(SURF_P.map(high));
+  return { ground: tex(g), prop: tex(p), groundLow: tex(g, true), propLow: tex(p, true), nGS: tex(bytes([...lean('grass'), ...lean('sand')])), nLB: tex(bytes([...lean('leaf'), ...lean('bark')])), nSR: tex(bytes([...lean('snow'), ...lean('rock')])), nW: tex(bytes([...lean('wave'), high('wave'), () => 1])) };
+}
+const MAPS = makeMaps();
+// how much of each effect is on, shared by every surface's shader; EFFECTS (above) sets them
+const SURF_U = { uNoise: { value: 0 }, uNormal: { value: 0 }, uRough: { value: 0 }, uTime: { value: 0 }, mWave: { value: MAPS.nW } };
+const SURF_VERT = `
+#ifdef WW_WATER
+	varying highp vec2 vAt;
+#else
+	attribute vec4 surf; varying vec4 vSurf; varying highp vec3 vAt; varying float vPatch;
+	#ifdef WW_GROUND
+		attribute vec3 at;
+	#endif
+#endif
+#include <common>
+#ifndef WW_RICH
+	#include <lights_pars_begin>
+	varying vec3 vLit;
+#endif`;
+const SURF_VERT_AT = `#include <begin_vertex>
+#ifdef WW_GROUND
+	vSurf = surf; vAt = vec3( at.xy, position.y ); vPatch = at.z;
+#elif defined( WW_PROP )
+	#ifdef USE_INSTANCING
+		vec2 stands = instanceMatrix[ 3 ].xz; float big = length( instanceMatrix[ 0 ].xyz );
+	#else
+		vec2 stands = vec2( 0.0 ); float big = 1.0;
+	#endif
+	// each one has its own part of the map and is a little lighter or darker than the next
+	float own = fract( sin( dot( floor( stands * 8.0 + 0.5 ), vec2( 12.9898, 78.233 ) ) * 0.013 ) * 4375.85 );
+	vSurf = surf; vAt = vec3( uv * big / ${PROP_M.toFixed(1)} + vec2( own * 7.0, own * 3.0 ), position.y ); vPatch = ( own * 2.0 - 1.0 ) * min( 1.0, dot( surf, vec4( 1.0 ) ) );
+#elif defined( WW_WATER )
+	vAt = ( modelMatrix * vec4( position, 1.0 ) ).xz;
+#endif
+#ifndef WW_RICH
+	// Low works its light out at the corners, not at every pixel: the same sum as MeshLambertMaterial's, for the two lights there are
+	vLit = RECIPROCAL_PI * ( getHemisphereLightIrradiance( hemisphereLights[ 0 ], transformedNormal ) + directionalLights[ 0 ].color * max( 0.0, dot( transformedNormal, directionalLights[ 0 ].direction ) ) );
+#endif`;
+const LOW_LIGHT = ['normal_fragment_begin', 'normal_fragment_maps', 'lights_lambert_fragment', 'lights_fragment_begin', 'lights_fragment_maps', 'lights_fragment_end'];
+const SURF_FRAG = `
+uniform float uNoise, uNormal, uRough, uTime;
+#ifndef WW_RICH
+	varying vec3 vLit;
+#endif
+#ifdef WW_WATER
+	varying highp vec2 vAt; uniform sampler2D mWave;
+#else
+	varying vec4 vSurf; varying highp vec3 vAt; varying float vPatch; uniform sampler2D mHigh, mLeanA, mLeanB;
+#endif
+#include <common>`;
+const ABOVE = `step( ${SEA.toFixed(1)}, cameraPosition.y )`;   // 1 with the camera above the water, however low (the default view is 1.7 m up), 0 in it
+const SURF_FRAG_COLOR = `#include <color_fragment>
+#ifdef WW_WATER
+	// two sets of ripples, crossing
+	vec4 wave1 = texture2D( mWave, vAt / 13.0 + uTime * vec2( 0.021, 0.013 ) ), wave2 = texture2D( mWave, mat2( 0.6, 0.8, -0.8, 0.6 ) * vAt / 6.0 + uTime * vec2( -0.027, 0.034 ) );
+	float calm = mix( 1.0, 0.3, smoothstep( 10.0, 38.0, length( vViewPosition ) ) );
+	// You look through the water for swimmers, and they only show as something a little darker (#421). So from above, near or far, the
+	// water is clearer, and its ripples change its colour more than its brightness, which would break them up. From below it is a ceiling
+	float see = ${ABOVE}; diffuseColor.a = mix( diffuseColor.a, 0.56, see );
+	vec2 lean = ( ( wave1.xy + wave2.xy * 0.8 ) * 2.0 - 1.8 ) * 0.6 * calm * uNormal;
+	diffuseColor.rgb *= 1.0 + calm * uNoise * ( ( wave1.z + wave2.z - 1.0 ) * mix( vec3( 0.9, 0.6, 0.35 ), vec3( 0.85, 0.01, -0.2 ), see ) + smoothstep( 1.15, 1.5, wave1.z + wave2.z ) * mix( vec3( 1.7, 0.7, 0.3 ), vec3( 0.3, 0.02, 0.0 ), see ) );
+#else
+	float high = dot( texture2D( mHigh, vAt.xy ) - 0.5, vSurf );
+	#ifdef WW_RICH
+		// a second read, larger and turned, so the same clump never sits in the same company
+		highp vec2 at2 = mat2( 0.8, 0.6, -0.6, 0.8 ) * vAt.xy * 0.37; float high2 = dot( texture2D( mHigh, at2 ) - 0.5, vSurf );
+		high = high * 0.95 + high2 * 0.45;
+		// the sea's floor is softer seen from above, so a swimmer over it shows (in the water, it is all there)
+		#ifdef WW_GROUND
+			float soft = 1.0 - 0.6 * smoothstep( -0.3, -1.3, vAt.z ) * ${ABOVE}; high *= soft;
+		#endif
+	#endif
+	// hollows a little cooler, tops a little warmer
+	diffuseColor.rgb *= 1.0 + uNoise * ( high * vec3( 1.25, 1.12, 0.85 ) + vPatch * vec3( 0.1, 0.075, 0.05 ) );
+#endif`;
+const SURF_FRAG_ROUGH = `#include <roughnessmap_fragment>
+#ifdef WW_WATER
+	float shine = uRough * mix( 1.0, -0.05, see );   // (from above, the sun's glints would cover them, so only a few small sparkles are left)
+	roughnessFactor = mix( 0.9, 0.26, uRough );
+#else
+	// dry, dusty and leafy: rough. Snow: smoother, with patches of ice. Sand and ground by the water: wet
+	#ifdef WW_GROUND
+		float wet = smoothstep( 1.15, 0.45, vAt.z + high * 0.5 ) * ( vSurf.y + 0.4 * vSurf.x ), shore = wet * smoothstep( -0.5, 0.1, vAt.z ), ice = vSurf.z * smoothstep( 0.05, 0.35, vPatch + high * 0.6 );
+	#else
+		float shore = 0.0, ice = vSurf.z * 0.5;
+	#endif
+	float shine = uRough * max( shore, ice );   // (the sea's floor doesn't shine)
+	roughnessFactor = mix( 0.9, clamp( mix( 0.55 + dot( vSurf, vec4( 0.2, 0.3, 0.1, 0.1 ) ) - high * 0.7, 0.24 - high * 0.25, max( shore, ice ) ), 0.12, 1.0 ), uRough );
+	// (nor is it darker: the grey and pink swimmers would sink into it)
+	diffuseColor.rgb *= 1.0 - uRough * ( shore * 0.26 + ice * vec3( 0.16, 0.07, 0.0 ) );
+#endif`;
+const SURF_FRAG_NORMAL = `#include <normal_fragment_maps>
+#ifdef WW_RICH
+	#ifndef WW_WATER
+		vec4 la = texture2D( mLeanA, vAt.xy ) * 2.0 - 1.0, lb = texture2D( mLeanB, vAt.xy ) * 2.0 - 1.0;
+		vec2 lean = ( la.xy * vSurf.x + la.zw * vSurf.y + lb.xy * vSurf.z + lb.zw * vSurf.w ) * uNormal;
+	#endif
+	#ifdef WW_GROUND
+		lean *= soft;
+	#endif
+	#ifdef WW_PROP
+		// which way the map lies on this face: from how it changes across the screen
+		vec3 px = dFdx( vViewPosition ), py = dFdy( vViewPosition ); vec2 ux = dFdx( vAt.xy ), uy = dFdy( vAt.xy );
+		vec3 a1 = cross( py, normal ), a2 = cross( normal, px ), tu = a1 * ux.x + a2 * uy.x, tv = a1 * ux.y + a2 * uy.y; float len = max( dot( tu, tu ), dot( tv, tv ) );
+		if ( len > 0.0 ) normal = normalize( normal - ( tu * lean.x + tv * lean.y ) * inversesqrt( len ) * faceDirection );
+	#else
+		normal = normalize( normal + ( viewMatrix * vec4( lean.x, 0.0, lean.y, 0.0 ) ).xyz );
+	#endif
+#endif`;
+const surfShader = (maps, low) => (sh) => {
+  ('WW_WATER' in sh.defines ? waterFog : radialFog)(sh); Object.assign(sh.uniforms, SURF_U, maps);
+  sh.vertexShader = sh.vertexShader.replace('#include <common>', SURF_VERT).replace('#include <begin_vertex>', SURF_VERT_AT);
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', SURF_FRAG).replace('#include <color_fragment>', SURF_FRAG_COLOR).replace('#include <roughnessmap_fragment>', SURF_FRAG_ROUGH).replace('#include <normal_fragment_maps>', SURF_FRAG_NORMAL)
+    // wet sand, ice and water give back more of the sun than dry things do
+    .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n\tmaterial.specularColor *= 0.3 + shine * 4.0;');
+  if (low) for (const c of LOW_LIGHT) sh.fragmentShader = sh.fragmentShader.replace(`#include <${c}>`, c === 'lights_fragment_begin' ? 'reflectedLight.directDiffuse = diffuseColor.rgb * vLit;' : '');
+};
+const Surf = {
+  rich: false, mats: {}, meshes: { ground: new Set(), prop: new Set(), water: new Set() },
+  init() {
+    const G = { mHigh: { value: MAPS.ground }, mLeanA: { value: MAPS.nGS }, mLeanB: { value: MAPS.nSR } }, Q = { mHigh: { value: MAPS.prop }, mLeanA: { value: MAPS.nLB }, mLeanB: { value: MAPS.nSR } };
+    // (the water is turquoise, not sky blue, so the blue and grey swimmers stand out against it)
+    const look = { ground: [{ vertexColors: true }, G, 'WW_GROUND', { mHigh: { value: MAPS.groundLow } }], prop: [{ vertexColors: true }, Q, 'WW_PROP', { mHigh: { value: MAPS.propLow } }], water: [{ color: 0x4fd0e0, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false, forceSinglePass: true }, {}, 'WW_WATER'] };
+    for (const k in look) {
+      const [o, maps, name, lowMaps] = look[k], low = new THREE.MeshLambertMaterial(o), rich = new THREE.MeshStandardMaterial({ ...o, metalness: 0, roughness: 0.9 });
+      if (k === 'water') low.onBeforeCompile = waterFog; else { low.defines = { [name]: '' }; low.onBeforeCompile = surfShader(lowMaps, true); }
+      Object.assign(rich.defines, { [name]: '', WW_RICH: '' }); rich.onBeforeCompile = surfShader(maps);   // (the defines tell three.js these shaders apart)
+      this.mats[k] = { low, rich };
+    }
+  },
+  wear(kind, mesh, rich) { mesh.material = this.mats[kind][rich ? 'rich' : 'low']; if (mesh.userData.shapes) mesh.geometry = mesh.userData.shapes[rich ? 1 : 0]; },
+  add(kind, mesh) { this.meshes[kind].add(mesh); this.wear(kind, mesh, this.rich); return mesh; },
+  drop(kind, mesh) { this.meshes[kind].delete(mesh); },
+  // an effect's row sets its own amount; the material that catches the light is only there for the levels that use it
+  set(u, v) { SURF_U[u].value = v ? 1 : 0; const rich = SURF_U.uNormal.value + SURF_U.uRough.value > 0; if (rich !== this.rich) { this.rich = rich; for (const k in this.meshes) for (const m of this.meshes[k]) this.wear(k, m, rich); } },
+  // both sets of shaders are made while the page opens, so a change of level in play never waits for one
+  warm() { const was = this.rich; for (const r of [!was, was]) { for (const k in this.meshes) for (const m of this.meshes[k]) this.wear(k, m, r); renderer.compile(scene, camera); } },
+};
+Surf.init();
+
 // ---------- Parts: build a vertex-coloured, merged geometry from boxes, cones and balls ----------
 const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _c = new THREE.Color();
 class Parts {
   // Parts can carry a role (body, head, neck, tail, tip) so the tests can check the anatomy: a neck meets its head,
   // a tail starts at the body and ends behind it, a tip sits on the end of its tail.
-  constructor() { this.items = []; this.cur = null; }
+  constructor() { this.items = []; this.cur = null; this.kind = null; this.fine = 1; }
+  as(kind, fine = 1) { this.kind = kind; this.fine = fine; return this; }   // #400: what the props' parts added next are made of: a SURF_P name, or null for plain; fine under 1 makes the map larger
   tag(role) { this.cur = role; return this; }
   add(geo, color, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
-    this.items.push({ geo, color, role: this.cur, m: new THREE.Matrix4().compose(new V3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new V3(sx, sy, sz)) }); return this;
+    this.items.push({ geo, color, kind: this.kind, fine: this.fine, role: this.cur, m: new THREE.Matrix4().compose(new V3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new V3(sx, sy, sz)) }); return this;
   }
   box(w, h, d, c, x, y, z, rx, ry, rz) { this.add(new THREE.BoxGeometry(w, h, d), c, x, y, z, rx, ry, rz); this.items[this.items.length - 1].dims = [w, h, d]; return this; }
   cyl(rt, rb, h, c, x, y, z, rx, ry, rz, seg = 7) { return this.add(new THREE.CylinderGeometry(rt, rb, h, seg), c, x, y, z, rx, ry, rz); }
   cone(r, h, c, x, y, z, rx, ry, rz, seg = 7) { return this.add(new THREE.ConeGeometry(r, h, seg), c, x, y, z, rx, ry, rz); }
   ball(r, c, x, y, z, sx = 1, sy = 1, sz = 1) { this.add(new THREE.IcosahedronGeometry(r, 0), c, x, y, z, 0, 0, 0, sx, sy, sz); this.items[this.items.length - 1].r = r; return this; }
+  // #400: a boulder, a drift or a tree's crown: a ball pushed in and out a little (by where each point is, so it stays closed), its
+  // faces left flat (rock) or its corners rounded off (the rest)
+  lump(r, c, x, y, z, sx = 1, sy = 1, sz = 1, amt = 0.08, flat = false) {
+    const g = new THREE.IcosahedronGeometry(1, Parts.round), p = g.attributes.position.array, n = g.attributes.normal.array, sum = new Map(), f = 2.1 / Math.max(0.6, r) + 1.4, s = x * 3.1 + z * 5.3 + r;
+    for (let i = 0; i < p.length; i += 3) { const [a, b, d] = [p[i], p[i + 1], p[i + 2]], k = r * (1 + amt * (Math.sin(a * f + s) + Math.sin(b * f * 1.3 + s * 2) + Math.sin(d * f * 1.1 + s * 3)) * (b > 0.8 ? 0.35 : 1)); p[i] = a * k; p[i + 1] = b * k; p[i + 2] = d * k; }
+    g.computeVertexNormals();
+    if (!flat) { const key = (i) => p[i].toFixed(3) + ',' + p[i + 1].toFixed(3) + ',' + p[i + 2].toFixed(3);
+      for (let i = 0; i < p.length; i += 3) { const k = key(i), v = sum.get(k) || sum.set(k, [0, 0, 0]).get(k); v[0] += n[i]; v[1] += n[i + 1]; v[2] += n[i + 2]; }
+      for (let i = 0; i < p.length; i += 3) { const v = sum.get(key(i)), l = Math.hypot(...v) || 1; n[i] = v[0] / l; n[i + 1] = v[1] / l; n[i + 2] = v[2] / l; } }
+    return this.add(g, c, x, y, z, 0, 0, 0, sx, sy, sz);
+  }
+  static round = 0;   // how finely a lump is made: 0 on Low (as few faces as before #400), 1 above it
   // A neck or a tail: boxes laid along a line that starts at the body joint (bx, by, bz). Each item is
   // [w, h, d, colour, lx, ly, lz, role?] in the line's own frame, where +ly runs out along the line. The line is the local
   // +y turned by rx about x (a positive rx tips it forward, toward +z), so a neck leaning forward by a uses rx = a, and a tail
@@ -842,20 +1173,27 @@ class Parts {
     for (const [w, h, d, c, lx, ly, lz, sub] of items) { this.cur = sub === undefined ? role : sub; this.box(w, h, d, c, bx + lx, by + ly * cr - lz * sr, bz + ly * sr + lz * cr, rx); }
     this.cur = prev; return this;
   }
-  build() {
-    const pos = [], nor = [], col = [], anat = [];
+  build(surfaces = false) {
+    const pos = [], nor = [], col = [], anat = [], surf = [], uv = [];
     for (const it of this.items) {
       const g = it.geo.index ? it.geo.toNonIndexed() : it.geo; g.applyMatrix4(it.m);
       if (it.role) { g.computeBoundingBox(); anat.push({ role: it.role, m: it.m.elements.slice(), dims: it.dims || null, r: it.r || null, min: g.boundingBox.min.toArray(), max: g.boundingBox.max.toArray() }); }
       const p = g.attributes.position.array, n = g.attributes.normal.array; _c.set(it.color);
       for (let i = 0; i < p.length; i++) { pos.push(p[i]); nor.push(n[i]); }
       for (let i = 0; i < p.length / 3; i++) col.push(_c.r, _c.g, _c.b);
+      // #400: the props' map lies on each face from the side the face looks to, in metres; up the trunk is up the bark
+      if (surfaces) for (let i = 0, w = SURF_P.map((k) => (k === it.kind ? 255 : 0)); i < p.length; i += 9) {
+        const a = [p[i + 3] - p[i], p[i + 4] - p[i + 1], p[i + 5] - p[i + 2]], b = [p[i + 6] - p[i], p[i + 7] - p[i + 1], p[i + 8] - p[i + 2]];
+        const nx = Math.abs(a[1] * b[2] - a[2] * b[1]), ny = Math.abs(a[2] * b[0] - a[0] * b[2]), nz = Math.abs(a[0] * b[1] - a[1] * b[0]);
+        for (let j = i; j < i + 9; j += 3) { if (ny > nx && ny > nz) uv.push(p[j] * it.fine, p[j + 2] * it.fine); else if (nx > nz) uv.push(p[j + 2] * it.fine, p[j + 1] * it.fine); else uv.push(p[j] * it.fine, p[j + 1] * it.fine); surf.push(...w); }
+      }
       if (g !== it.geo) g.dispose(); it.geo.dispose();
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    if (surfaces) { geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setAttribute('surf', new THREE.Uint8BufferAttribute(surf, 4, true)); }
     geo.computeBoundingSphere(); geo.userData.anat = anat;
     return geo;
   }
@@ -1287,30 +1625,30 @@ const CAVE_ROCKS = [
 ];
 // high (#322): a tree, the barn or a cactus (#346): its top is ground only to a form that can perch; to the rest it's solid all the way up
 const PROP_DEFS = {
-  pine: { high: true, cap: 34, col: 0.45, h: 6, knock: true, build: () => new Parts().cyl(0.22, 0.3, 1.4, 0x7a4a26, 0, 0.7, 0).cone(1.7, 2.6, 0x2e8b57, 0, 2.3, 0).cone(1.3, 2.1, 0x37a160, 0, 3.4, 0).cone(0.85, 1.7, 0x46b56c, 0, 4.4, 0) },
-  oak: { high: true, cap: 14, col: 0.5, h: 5, knock: true, build: () => new Parts().cyl(0.26, 0.34, 2.2, 0x7a4a26, 0, 1.1, 0).ball(1.8, 0x5cc24a, 0, 3.2, 0).ball(1.2, 0x7ad957, 0.9, 3.9, 0.3).ball(1.1, 0x4fb540, -0.8, 3.6, -0.4) },
-  acacia: { high: true, cap: 8, col: 0.35, h: 4, knock: true, build: () => new Parts().cyl(0.16, 0.24, 3.2, 0x8a5a2b, 0.2, 1.6, 0, 0, 0, -0.12).cyl(2.8, 2.4, 0.6, 0x8fb23a, 0.45, 3.45, 0, 0, 0, 0, 8).cyl(1.8, 1.9, 0.4, 0xa3c84a, 0.6, 3.9, 0.2, 0, 0, 0, 7) },
-  rock: { cap: 14, col: 0.95, h: 1.6, knock: true, build: () => new Parts().ball(1, 0x9aa3ad, 0, 0.45, 0, 1.1, 0.75, 1).ball(0.55, 0xb4bcc5, 0.5, 0.75, 0.2) },
-  bush: { cap: 12, col: 0, h: 1.2, knock: true, build: () => new Parts().ball(0.8, 0x4caf50, 0, 0.5, 0).ball(0.6, 0x66c95a, 0.55, 0.45, 0.2).ball(0.18, 0xff4f6d, 0.3, 0.95, 0.5).ball(0.18, 0xff4f6d, -0.4, 0.8, 0.45) },
+  pine: { high: true, cap: 34, col: 0.45, h: 6, knock: true, build: () => new Parts().as('bark').cyl(0.22, 0.3, 1.4, 0x7a4a26, 0, 0.7, 0).as('leaf').cone(1.7, 2.6, 0x2e8b57, 0, 2.3, 0).cone(1.3, 2.1, 0x37a160, 0, 3.4, 0).cone(0.85, 1.7, 0x46b56c, 0, 4.4, 0) },
+  oak: { high: true, cap: 14, col: 0.5, h: 5, knock: true, build: () => new Parts().as('bark').cyl(0.26, 0.34, 2.2, 0x7a4a26, 0, 1.1, 0).as('leaf').lump(1.8, 0x5cc24a, 0, 3.2, 0).lump(1.2, 0x7ad957, 0.9, 3.9, 0.3).lump(1.1, 0x4fb540, -0.8, 3.6, -0.4) },
+  acacia: { high: true, cap: 8, col: 0.35, h: 4, knock: true, build: () => new Parts().as('bark').cyl(0.16, 0.24, 3.2, 0x8a5a2b, 0.2, 1.6, 0, 0, 0, -0.12).as('leaf').cyl(2.8, 2.4, 0.6, 0x8fb23a, 0.45, 3.45, 0, 0, 0, 0, 8).cyl(1.8, 1.9, 0.4, 0xa3c84a, 0.6, 3.9, 0.2, 0, 0, 0, 7) },
+  rock: { cap: 14, col: 0.95, h: 1.6, knock: true, build: () => new Parts().as('rock').lump(1, 0x9aa3ad, 0, 0.45, 0, 1.1, 0.75, 1, 0.07, true).lump(0.55, 0xb4bcc5, 0.5, 0.75, 0.2, 1, 1, 1, 0.07, true) },
+  bush: { cap: 12, col: 0, h: 1.2, knock: true, build: () => new Parts().as('leaf').lump(0.8, 0x4caf50, 0, 0.5, 0).lump(0.6, 0x66c95a, 0.55, 0.45, 0.2).as(null).ball(0.18, 0xff4f6d, 0.3, 0.95, 0.5).ball(0.18, 0xff4f6d, -0.4, 0.8, 0.45) },
   grass: { cap: 70, col: 0, h: 0, build: () => new Parts().cone(0.08, 0.6, 0x58c04a, 0, 0.3, 0, 0, 0, 0.2, 3).cone(0.08, 0.5, 0x6fd35a, 0.12, 0.25, 0.05, 0, 0, -0.3, 3).cone(0.08, 0.45, 0x4cae3e, -0.1, 0.22, -0.06, 0.25, 0, 0, 3) },
   tall: { cap: 50, col: 0, h: 0, build: () => new Parts().cone(0.09, 1.1, 0xd8c058, 0, 0.55, 0, 0, 0, 0.15, 3).cone(0.09, 0.9, 0xe6cf6a, 0.15, 0.45, 0.05, 0, 0, -0.25, 3).cone(0.09, 1.0, 0xc8b04a, -0.12, 0.5, -0.08, 0.2, 0, 0, 3) },
   flowers: { cap: 12, col: 0, h: 0, build: () => { const P = new Parts(); [[0, 0, 0xff5d8f], [0.5, 0.3, 0xffd23f], [-0.4, 0.4, 0xffffff], [0.2, -0.5, 0xb26bff], [-0.5, -0.3, 0xff8a3d]].forEach(([x, z, c]) => P.box(0.04, 0.4, 0.04, 0x3e9e3e, x, 0.2, z).box(0.18, 0.12, 0.18, c, x, 0.42, z)); return P; } },
-  hay: { cap: 4, col: 0.8, h: 1.4, build: () => new Parts().cyl(0.7, 0.7, 1.2, 0xe8c35a, 0, 0.7, 0, 0, 0, Math.PI / 2, 9).cyl(0.72, 0.72, 0.1, 0xc9a23e, 0, 0.7, 0, 0, 0, Math.PI / 2, 9) },
-  fence: { cap: 16, col: 0, h: 0, build: () => new Parts().box(0.15, 1.1, 0.15, 0x9b6b43, 2, 0.55, 0).box(0.15, 1.1, 0.15, 0x9b6b43, -2, 0.55, 0).box(4.1, 0.12, 0.08, 0xf5f0e6, 0, 0.55, 0).box(4.1, 0.12, 0.08, 0xf5f0e6, 0, 0.92, 0) },
+  hay: { cap: 4, col: 0.8, h: 1.4, build: () => new Parts().as('leaf').cyl(0.7, 0.7, 1.2, 0xe8c35a, 0, 0.7, 0, 0, 0, Math.PI / 2, 9).cyl(0.72, 0.72, 0.1, 0xc9a23e, 0, 0.7, 0, 0, 0, Math.PI / 2, 9) },
+  fence: { cap: 16, col: 0, h: 0, build: () => new Parts().as('bark').box(0.15, 1.1, 0.15, 0x9b6b43, 2, 0.55, 0).box(0.15, 1.1, 0.15, 0x9b6b43, -2, 0.55, 0).as(null).box(4.1, 0.12, 0.08, 0xf5f0e6, 0, 0.55, 0).box(4.1, 0.12, 0.08, 0xf5f0e6, 0, 0.92, 0) },
   barn: { high: true, cap: 1, col: 6.2, h: 10, build: () => new Parts().box(8, 5, 10, 0xd9443a, 0, 2.5, 0).add(new THREE.CylinderGeometry(4.9, 4.9, 10.6, 3), 0x8e2b2b, 0, 6.44, 0, -Math.PI / 2, 0, 0, 1, 1, 0.6)
       .box(3, 3.6, 0.1, 0xf6efe0, 0, 1.8, 5.02).box(2.6, 3.2, 0.12, 0x8a3a2a, 0, 1.7, 5.04).box(0.2, 4, 0.14, 0xf6efe0, 0, 1.7, 5.06, 0, 0, 0.68).box(0.2, 4, 0.14, 0xf6efe0, 0, 1.7, 5.06, 0, 0, -0.68)
       .box(1.2, 1.2, 0.1, 0xf6efe0, 0, 6.2, 5.02).cyl(1.8, 1.8, 9, 0xc9ced6, 6.4, 4.5, 2.5, 0, 0, 0, 10).ball(1.85, 0x8e9aa8, 6.4, 9, 2.5) },
   // W4 (#166): the snowy peaks, the jungle, the desert and the caves
-  snowpine: { high: true, cap: 30, col: 0.45, h: 6, knock: true, build: () => new Parts().cyl(0.22, 0.3, 1.4, 0x6e4526, 0, 0.7, 0).cone(1.7, 2.6, 0x2a7350, 0, 2.3, 0).cone(1.3, 2.1, 0x2f8158, 0, 3.4, 0).cone(0.85, 1.7, 0x3a9264, 0, 4.4, 0)
-      .cone(1.2, 0.9, 0xf4f8ff, 0, 3.15, 0).cone(0.9, 0.8, 0xf4f8ff, 0, 4.15, 0).cone(0.55, 0.8, 0xffffff, 0, 5.0, 0) },
-  drift: { cap: 10, col: 1.1, h: 1.3, knock: true, ice: true, build: () => new Parts().ball(1.3, 0xf4f8ff, 0, 0.25, 0, 1.4, 0.6, 1.0).ball(0.8, 0xe2ecf8, 0.75, 0.45, 0.25).ball(0.6, 0xffffff, -0.6, 0.55, -0.2) },
-  jtree: { high: true, cap: 22, col: 0.55, h: 8, knock: true, build: () => new Parts().cyl(0.3, 0.45, 6.2, 0x6b4a2b, 0, 3.1, 0).add(new THREE.IcosahedronGeometry(2.6, 0), 0x2f8f3a, 0, 6.6, 0, 0, 0, 0, 1.35, 0.5, 1.35)
-      .add(new THREE.IcosahedronGeometry(1.8, 0), 0x45b04c, 0.4, 7.6, -0.3, 0, 0, 0, 1.2, 0.55, 1.2).box(0.08, 2.4, 0.08, 0x3c8a2a, 1.6, 5.2, 0.6).box(0.08, 1.8, 0.08, 0x3c8a2a, -1.4, 5.5, -0.9).box(0.08, 2.0, 0.08, 0x3c8a2a, 0.3, 5.4, -1.8) },
+  snowpine: { high: true, cap: 30, col: 0.45, h: 6, knock: true, build: () => new Parts().as('bark').cyl(0.22, 0.3, 1.4, 0x6e4526, 0, 0.7, 0).as('leaf').cone(1.7, 2.6, 0x2a7350, 0, 2.3, 0).cone(1.3, 2.1, 0x2f8158, 0, 3.4, 0).cone(0.85, 1.7, 0x3a9264, 0, 4.4, 0)
+      .as('snow').cone(1.2, 0.9, 0xf4f8ff, 0, 3.15, 0).cone(0.9, 0.8, 0xf4f8ff, 0, 4.15, 0).cone(0.55, 0.8, 0xffffff, 0, 5.0, 0) },
+  drift: { cap: 10, col: 1.1, h: 1.3, knock: true, ice: true, build: () => new Parts().as('snow').lump(1.3, 0xf4f8ff, 0, 0.25, 0, 1.4, 0.6, 1.0).lump(0.8, 0xe2ecf8, 0.75, 0.45, 0.25).lump(0.6, 0xffffff, -0.6, 0.55, -0.2) },
+  jtree: { high: true, cap: 22, col: 0.55, h: 8, knock: true, build: () => new Parts().as('bark').cyl(0.3, 0.45, 6.2, 0x6b4a2b, 0, 3.1, 0).as('leaf').lump(2.6, 0x2f8f3a, 0, 6.6, 0, 1.35, 0.5, 1.35)
+      .lump(1.8, 0x45b04c, 0.4, 7.6, -0.3, 1.2, 0.55, 1.2).box(0.08, 2.4, 0.08, 0x3c8a2a, 1.6, 5.2, 0.6).box(0.08, 1.8, 0.08, 0x3c8a2a, -1.4, 5.5, -0.9).box(0.08, 2.0, 0.08, 0x3c8a2a, 0.3, 5.4, -1.8) },
   fern: { cap: 36, col: 0, h: 0, build: () => { const P = new Parts(); for (let k = 0; k < 5; k++) { const a = k / 5 * Math.PI * 2; P.box(0.22, 0.04, 0.9, k % 2 ? 0x3aa648 : 0x2c8c3a, Math.sin(a) * 0.4, 0.28, Math.cos(a) * 0.4, -0.5, a, 0); } return P; } },
   cactus: { high: true, cap: 10, col: 0.45, h: 3.4, knock: true, build: () => new Parts().cyl(0.3, 0.34, 3.2, 0x4f9a45, 0, 1.6, 0, 0, 0, 0, 8).cyl(0.3, 0.3, 0.12, 0x6bb85e, 0, 3.22, 0, 0, 0, 0, 8)
       .cyl(0.17, 0.17, 0.8, 0x4f9a45, 0.55, 1.5, 0, 0, 0, Math.PI / 2, 7).cyl(0.17, 0.17, 1.1, 0x4f9a45, 0.9, 1.95, 0, 0, 0, 0, 7).cyl(0.15, 0.15, 0.6, 0x4f9a45, -0.45, 2.1, 0, 0, 0, Math.PI / 2, 7).cyl(0.15, 0.15, 0.8, 0x4f9a45, -0.72, 2.45, 0, 0, 0, 0, 7) },
   cave: { cap: 1, col: 0, h: 0, build: () => {
-    const P = new Parts(), w = 0x5e564e, r1 = 0x8c8378, hw = CAVE.hw, rf = CAVE.roof, bk = CAVE.back;
+    const P = new Parts().as('rock', 0.55), w = 0x5e564e, r1 = 0x8c8378, hw = CAVE.hw, rf = CAVE.roof, bk = CAVE.back;
     // the hall: two side walls, the back and the roof (their inner faces are the hall); then the cliff face with the doorway
     P.box(1.6, rf + 2, bk + 1.6, w, -(hw + 0.8), rf / 2 - 1, -(bk + 1.6) / 2).box(1.6, rf + 2, bk + 1.6, w, hw + 0.8, rf / 2 - 1, -(bk + 1.6) / 2)
       .box(2 * hw + 3.2, rf + 2, 1.6, w, 0, rf / 2 - 1, -bk - 0.8).box(2 * hw + 3.2, 1.6, bk + 1.6, w, 0, rf + 0.8, -(bk + 1.6) / 2);
@@ -1328,7 +1666,8 @@ const PROP_KINDS = Object.keys(PROP_DEFS);
 const PROPS = {};
 const _pm = new THREE.Matrix4(), _pq = new THREE.Quaternion(), _pv = new V3(), _ps = new V3(), ZERO_M = new THREE.Matrix4().makeScale(0, 0, 0);
 for (const k of PROP_KINDS) {
-  const d = PROP_DEFS[k], im = new THREE.InstancedMesh(d.build().build(), MAT, d.cap * SLOTS);
+  const d = PROP_DEFS[k], shapes = [0, 1].map((r) => { Parts.round = r; return d.build().build(true); }), im = new THREE.InstancedMesh(shapes[0], undefined, d.cap * SLOTS);
+  im.userData.shapes = shapes; Surf.add('prop', im);
   im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   for (let i = 0; i < im.count; i++) im.setMatrixAt(i, ZERO_M);
   im.userData.capacity = im.count; im.count = 0;
@@ -1369,35 +1708,48 @@ const COL = {
   jungle: new THREE.Color(0x2e8f3c), jungle2: new THREE.Color(0x1f6e2e), dune: new THREE.Color(0xf0cf78), dune2: new THREE.Color(0xdcae58),
   caveFloor: new THREE.Color(0x4a423b),
 };
-const _tc = new THREE.Color();
+// #400: with a spot's colour goes what it is made of: how much grass, sand, snow and rock (SURF_G), in _ts, blended just as the colour is
+// ... and where in the map a spot is, with a slow bend, and how light or dark it is, in broad patches. They break up the map's repeat
+const mapAt = (x, z, o, k) => {
+  o[k] = x / GROUND_M + 0.7 * (Math.sin(z * 0.061) + Math.sin(x * 0.037 + 1)); o[k + 1] = z / GROUND_M + 0.7 * (Math.sin(x * 0.053 + 2) + Math.sin(z * 0.041));
+  o[k + 2] = 0.5 * (Math.sin(x * 0.137 + 2 * Math.sin(z * 0.071)) * Math.sin(z * 0.119 + 1.7 * Math.sin(x * 0.083)) + Math.sin(x * 0.31 - z * 0.23) * 0.5);
+};
+const _tc = new THREE.Color(), _ts = [1, 0, 0, 0];
+const made = (g, s, n, r) => { _ts[0] = g; _ts[1] = s; _ts[2] = n; _ts[3] = r; }, madeMore = (i, k) => { for (let j = 0; j < 4; j++) _ts[j] *= 1 - k; _ts[i] += k; };
 function groundColor(x, z, h) {
   const { b, e } = biomeRaw(x, z), n = vnoise(x / 9, z / 9, 51);
-  if (h < SEA + 0.7) { const t = clamp((SEA + 0.7 - h) / 7, 0, 1); return _tc.copy(COL.sand).lerp(COL.seabed, Math.min(1, t * 2)).lerp(COL.deep, Math.max(0, t * 1.4 - 0.4)); }
-  if (caveInside(x, z, -1.5)) return _tc.copy(COL.caveFloor);   // W4: the floor of a cave's hall
-  if (b === BI.farm) { const f = COL.fields[Math.floor(hash3(Math.floor(x / 28), Math.floor(z / 28), 41) * COL.fields.length)]; _tc.copy(f).lerp(COL.meadow, n * 0.25); }
+  if (h < SEA + 0.7) { made(0, 1, 0, 0); const t = clamp((SEA + 0.7 - h) / 7, 0, 1); return _tc.copy(COL.sand).lerp(COL.seabed, Math.min(1, t * 2)).lerp(COL.deep, Math.max(0, t * 1.4 - 0.4)); }
+  if (caveInside(x, z, -1.5)) { made(0, 0, 0, 1); return _tc.copy(COL.caveFloor); }   // W4: the floor of a cave's hall
+  made(1, 0, 0, 0);
+  if (b === BI.farm) { const f = COL.fields[Math.floor(hash3(Math.floor(x / 28), Math.floor(z / 28), 41) * COL.fields.length)]; _tc.copy(f).lerp(COL.meadow, n * 0.25); if (f === COL.fields[3]) made(0.1, 0.9, 0, 0); }   // the brown fields are bare, furrowed soil
   else if (b === BI.forest) _tc.copy(COL.forest).lerp(COL.forest2, n).lerp(COL.hill, clamp((h - 7) / 8, 0, 0.7));
-  else if (b === BI.savanna) _tc.copy(COL.sav).lerp(n > 0.5 ? COL.sav3 : COL.sav2, Math.abs(n - 0.5) * 1.6);
-  else if (b === BI.snow) _tc.copy(COL.snow).lerp(COL.snow2, n).lerp(COL.crag, clamp((0.62 - n) * 1.6, 0, 0.85) * clamp((h - 6) / 6, 0, 1));
+  else if (b === BI.savanna) { made(0.55, 0.45, 0, 0); _tc.copy(COL.sav).lerp(n > 0.5 ? COL.sav3 : COL.sav2, Math.abs(n - 0.5) * 1.6); }
+  else if (b === BI.snow) { const crag = clamp((0.62 - n) * 1.6, 0, 0.85) * clamp((h - 6) / 6, 0, 1); made(0, 0, 1 - crag, crag); _tc.copy(COL.snow).lerp(COL.snow2, n).lerp(COL.crag, crag); }
   else if (b === BI.jungle) _tc.copy(COL.jungle).lerp(COL.jungle2, n);
-  else if (b === BI.desert) _tc.copy(COL.dune).lerp(COL.dune2, clamp((n - 0.35) * 1.8, 0, 1));
+  else if (b === BI.desert) { made(0, 1, 0, 0); _tc.copy(COL.dune).lerp(COL.dune2, clamp((n - 0.35) * 1.8, 0, 1)); }
   else _tc.copy(COL.meadow);
   const blend = 1 - smooth(clamp(e * 2.2, 0, 1));
-  if (b !== BI.water) _tc.lerp(COL.meadow, blend * 0.8);
-  if (h < SEA + 1.3) _tc.lerp(COL.sand, (SEA + 1.3 - h) / 0.6);
+  if (b !== BI.water) { _tc.lerp(COL.meadow, blend * 0.8); madeMore(0, blend * 0.8); }
+  if (h < SEA + 1.3) { _tc.lerp(COL.sand, (SEA + 1.3 - h) / 0.6); madeMore(1, clamp((SEA + 1.3 - h) / 0.6, 0, 1)); }
   return _tc;
 }
 const TERRAIN_INDEX = (() => { const idx = [], V = SEG + 1; for (let j = 0; j < SEG; j++) for (let i = 0; i < SEG; i++) { const a = j * V + i, b = a + 1, c = a + V, d = c + 1; idx.push(a, c, b, b, c, d); } return idx; })();
 function buildTerrain(cx, cz) {
-  const V = SEG + 1, pos = new Float32Array(V * V * 3), col = new Float32Array(V * V * 3);
+  const V = SEG + 1, pos = new Float32Array(V * V * 3), col = new Float32Array(V * V * 3), nor = new Float32Array(V * V * 3), surf = new Uint8Array(V * V * 4), at = new Float32Array(V * V * 3);
   for (let j = 0; j < V; j++) for (let i = 0; i < V; i++) {
     const gi = cx * SEG + i, gj = cz * SEG + j, x = gi * CS, z = gj * CS, h = vh(gi, gj), k = (j * V + i) * 3;
     pos[k] = x; pos[k + 1] = h; pos[k + 2] = z;
     const c = groundColor(x, z, h); col[k] = c.r; col[k + 1] = c.g; col[k + 2] = c.b;
+    for (let q = 0; q < 4; q++) surf[(j * V + i) * 4 + q] = Math.round(_ts[q] * 255);
+    mapAt(x, z, at, k);
+    // #400: rounded hills: the light falls by the slope across a point's neighbours, the next chunk's too, so no seam shows between two
+    // chunks. Only the light: the ground's shape is as it was, the one everybody walks on
+    const nx = vh(gi - 1, gj) - vh(gi + 1, gj), nz = vh(gi, gj - 1) - vh(gi, gj + 1), l = Math.hypot(nx, 2 * CS, nz); nor[k] = nx / l; nor[k + 1] = 2 * CS / l; nor[k + 2] = nz / l;
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setIndex(TERRAIN_INDEX);
-  g.computeVertexNormals(); g.computeBoundingSphere();
-  const m = new THREE.Mesh(g, MAT); m.matrixAutoUpdate = false; return m;
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setAttribute('surf', new THREE.BufferAttribute(surf, 4, true)); g.setAttribute('at', new THREE.BufferAttribute(at, 3)); g.computeBoundingSphere();
+  const m = Surf.add('ground', new THREE.Mesh(g)); m.matrixAutoUpdate = false; return m;
 }
 // the props of a chunk: a pure function of (seed, cx, cz)
 const PLACE = [  // kind, tries, chance per biome [farm, forest, savanna, water-shore, snow, jungle, desert], scale range
@@ -1471,7 +1823,7 @@ function loadChunk(cx, cz) {
   chunks.set(key, { cx, cz, key, mesh, props, slot, gen: ++chunkGen, spawns: chunkSpawns(cx, cz) });
 }
 function unloadChunk(c) {
-  scene.remove(c.mesh); c.mesh.geometry.dispose();   // the material is the shared one
+  scene.remove(c.mesh); Surf.drop('ground', c.mesh); c.mesh.geometry.dispose();   // the material is the shared one
   propsDirty = true;
   freeSlots.push(c.slot); chunks.delete(c.key);
 }
@@ -1504,14 +1856,12 @@ function* propsNear(x, z, r) {
 // Water, the puff, the sniff arrow, the shadow blob
 // ===========================================================================
 const WATER_SIZE = (FOG_FAR.far + 60) * 2;
-const water = new THREE.Mesh(new THREE.PlaneGeometry(WATER_SIZE, WATER_SIZE, 1, 1).rotateX(-Math.PI / 2),
-  new THREE.MeshLambertMaterial({ color: 0x3fb3f0, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false }));
-water.material.onBeforeCompile = radialFog;
+const water = Surf.add('water', new THREE.Mesh(new THREE.PlaneGeometry(WATER_SIZE, WATER_SIZE, 1, 1).rotateX(-Math.PI / 2)));
 water.position.y = SEA; water.renderOrder = 2; scene.add(water);
 
 const PUFF_N = 48, puffPos = new Float32Array(PUFF_N * 3), puffVel = new Float32Array(PUFF_N * 3);
 const puffGeo = new THREE.BufferGeometry(); puffGeo.setAttribute('position', new THREE.BufferAttribute(puffPos, 3));
-const puffMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.3, transparent: true, opacity: 0, depthWrite: false });
+const puffMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.3, transparent: true, opacity: 0, depthWrite: false, toneMapped: false });
 const puff = new THREE.Points(puffGeo, puffMat); puff.frustumCulled = false; scene.add(puff);
 let puffLife = 0;
 function doPuff(x, y, z, color = 0xffffff, spread = 1) {
@@ -1523,7 +1873,7 @@ function doPuff(x, y, z, color = 0xffffff, spread = 1) {
   }
   puffGeo.attributes.position.needsUpdate = true;
 }
-const arrow = new THREE.Mesh(new Parts().cone(0.5, 0.9, 0xffd23f, 0, 0, 0.75, Math.PI / 2, 0, 0, 6).box(0.3, 0.16, 0.9, 0xffb000, 0, 0, 0).build(), MAT);
+const arrow = new THREE.Mesh(new Parts().cone(0.5, 0.9, 0xffa21f, 0, 0, 0.75, Math.PI / 2, 0, 0, 6).box(0.3, 0.16, 0.9, 0xff7a00, 0, 0, 0).build(), MAT);
 arrow.scale.setScalar(0); scene.add(arrow);
 const blob = new THREE.Mesh(new THREE.CircleGeometry(1, 12).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.22, depthWrite: false }));
 scene.add(blob);
@@ -2308,6 +2658,7 @@ const ICON = {
   family: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="7.5" cy="5.5" r="2.8"/><circle cx="16.5" cy="5.5" r="2.8"/><circle cx="12" cy="12.5" r="2.2"/><path d="M3 21v-7c0-2.2 2-4.5 4.5-4.5S12 11.8 12 14v7zM12 21v-7c0-2.2 2-4.5 4.5-4.5S21 11.8 21 14v7z"/></svg>',
   tiles: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="2" y="7" width="6" height="10" rx="1.5"/><rect x="9" y="5" width="6" height="10" rx="1.5"/><rect x="16" y="8" width="6" height="10" rx="1.5"/></svg>',
   ear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M7 10a5.5 5.5 0 0 1 11 0c0 3-2.5 4-3.5 6s-1 4-3.5 4-3-2-3-2"/><path d="M10 10a2.5 2.5 0 0 1 5 0c0 1.5-1.5 2-1.5 3"/></svg>',
+  picture: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 4h18a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm1.5 13.5h15l-4.8-6.5-3.4 4.4-2.3-2.7z" fill-rule="evenodd"/><circle cx="8" cy="8.5" r="1.7" fill="#fff"/></svg>',   // #400
   // W3 (#160)
   two: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="8" cy="7" r="3.2"/><circle cx="16.5" cy="8" r="2.8"/><path d="M1.5 20c0-4.4 2.9-7.5 6.5-7.5s6.5 3.1 6.5 7.5z"/><path d="M15.5 20c0-2.6-.8-4.8-2.2-6.3.9-.6 2-.9 3.2-.9 3.1 0 5.5 2.8 5.5 7.2z"/></svg>',
   host: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l9.5 8.5H19v10H5V11H2.5z"/><circle cx="12" cy="17.5" r="1.7" fill="#fff"/><path d="M8.6 14.3a4.8 4.8 0 0 1 6.8 0M6.7 12.2a7.5 7.5 0 0 1 10.6 0" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round"/></svg>',
@@ -2559,11 +2910,13 @@ function updateView() {
     if (!(isSwimmer(P.form) && P.under) && camera.position.y < SEA + 0.35) camera.position.y = SEA + 0.35;
     camera.lookAt(_cl);
   }
-  water.position.set(Math.round(P.x), SEA, Math.round(P.z));
+  water.position.set(Math.round(P.x), SEA, Math.round(P.z)); SURF_U.uTime.value = time % 1000;   // (every drift is a whole number of maps in 1000 s, so the ripples never jump)
   // sky and fog: day/night, far-look, under water
   const fogD = P.far ? FOG_FAR : FOG;
-  if (camera.position.y < SEA) { scene.fog.color.copy(WATER_FOG); scene.background.copy(WATER_FOG); scene.fog.near = 0.5; scene.fog.far = 32; }
-  else { scene.background.copy(SKY_NIGHT).lerp(SKY_DAY, day).lerp(CAVE_DARK, P.dark); scene.fog.color.copy(scene.background); scene.fog.near = lerp(fogD.near, 2, P.dark); scene.fog.far = lerp(fogD.far, 30, P.dark); }
+  if (camera.position.y < SEA) { scene.background.copy(WATER_FOG); scene.fog.near = 0.5; scene.fog.far = 32; }
+  else { scene.background.copy(SKY_NIGHT).lerp(SKY_DAY, day).lerp(CAVE_DARK, P.dark); scene.fog.near = lerp(fogD.near, 2, P.dark); scene.fog.far = lerp(fogD.far, 30, P.dark); }
+  if (Quality.graded) gradeNow();   // #400: the place's own colours
+  scene.fog.color.copy(scene.background);   // always the sky's colour: it hides where the loaded world ends
   const cf = fogD.far + 30; if (camera.far !== cf) { camera.far = cf; camera.updateProjectionMatrix(); }
   // W4: a cave dims the day (or the night) it's in; outside again, the light is what it was
   hemi.intensity = (0.4 + 0.7 * day) * (1 - 0.75 * P.dark); sun.intensity = (0.25 + 1.25 * day) * (1 - 0.9 * P.dark);
@@ -2592,6 +2945,7 @@ function pauseLabels() {
   $('pBookBtn').innerHTML = ICON.book + '<span>ANIMAL BOOK</span>';
   $('pHumanBtn').innerHTML = ICON.person + '<span>BE HUMAN</span>'; $('pHumanBtn').style.display = P.form === 'human' ? 'none' : '';
   $('pSoundBtn').innerHTML = (Sfx.on ? ICON.soundOn : ICON.soundOff) + `<span>SOUND ${Sfx.on ? 'ON' : 'OFF'}</span>`;
+  $('pGfxBtn').innerHTML = ICON.picture + `<span>GRAPHICS: ${Quality.pick.toUpperCase()}</span>`;   // #400
   $('pWhoBtn').innerHTML = (ICON[who.icon] || ICON.person) + '<span>PLAYER</span>';
   // #160: 2 PLAYERS always; RACE and TAG only while together (and then PLAYER waits: leave first to switch who's playing)
   const tg = Net.state === 'together';
@@ -3125,7 +3479,7 @@ function placeAt(x, z, y) {
 // ---------- the race flag: a tall light you can see from far off, and an arrow over your head pointing at it
 const goal = new THREE.Group();
 {
-  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 46, 10, 1, true), new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, opacity: 0.5, depthWrite: false, fog: false, side: THREE.DoubleSide }));
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 46, 10, 1, true), new THREE.MeshBasicMaterial({ color: 0xff7a12, transparent: true, opacity: 0.75, depthWrite: false, fog: false, toneMapped: false, side: THREE.DoubleSide }));
   beam.position.y = 23;
   goal.add(beam, new THREE.Mesh(new Parts().cyl(0.09, 0.09, 4, 0xffffff, 0, 2, 0).box(1.6, 1.0, 0.06, 0xff5d8f, 0.82, 3.4, 0).build(), MAT));
   goal.visible = false; scene.add(goal);
@@ -3585,6 +3939,7 @@ $('pvFile').addEventListener('change', (e) => {
 // Start up
 // ===========================================================================
 Sfx.on = save0.sound !== false;
+Quality.load();   // #400
 renderThumbs();   // also uploads every model's geometry once, so nothing new appears on the GPU later
 $('playBtn').innerHTML = ICON.play + '<span>PLAY</span>';
 $('wheelX').innerHTML = ICON.close; $('bookX').innerHTML = ICON.close;
@@ -3593,6 +3948,7 @@ onTap($('resumeBtn'), closeOverlay);
 onTap($('pBookBtn'), () => { showOv('book'); books++; buildBook(); focusBook(); });
 onTap($('pHumanBtn'), () => { closeOverlay(); requestChange('human'); });
 onTap($('pSoundBtn'), () => { Sfx.on = !Sfx.on; save(); pauseLabels(); });
+onTap($('pGfxBtn'), () => { Quality.choose(PICKS[(PICKS.indexOf(Quality.pick) + 1) % PICKS.length]); pauseLabels(); });
 onTap($('wheelX'), closeOverlay);
 onTap($('bookX'), closeOverlay);
 onTap($('pWhoBtn'), openTitle);
@@ -3606,12 +3962,14 @@ drawWho();
 P.form = FORMS[save0.form] && (save0.form === 'human' || P.met.has(save0.form)) ? save0.form : 'human';
 setModel(P.form); P.pop = 1;
 wantChunks(); do updateChunks(99); while (pending.length); refreshLive();
+Surf.warm();   // #400
 hud(); padLabels();
 
 let last = performance.now(), acc = 0, frames = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  if (!manual) Quality.frame(now); Perf.frame(now);   // #400
   readPad(dt);
   document.documentElement.classList.toggle('touchy', touch.state.touchMode);
   if (!manual && screen === 'play' && !overlay) {
@@ -3639,7 +3997,7 @@ requestAnimationFrame(frame);
 function sceneMeshes() { let n = 0; scene.traverse((o) => { if (o.isMesh || o.isPoints) n++; }); return n; }
 window.__ww = {
   seed: SEED, SPAWN, ANIMALS, POWERS, FORMS, CHUNK, SEA, LIVE_CAP, LOAD_R, FAR_R, Change, requestChange, doChange,
-  THREE, renderer, scene, camera, P, cam,
+  THREE, renderer, scene, camera, P, cam, MAT, PROPS,
   state() {
     const F = FORMS[P.form];
     return {
@@ -3803,6 +4161,14 @@ window.__ww = {
       toast: $('toast').classList.contains('on') ? $('toastText').textContent : null };
   },
   startGame(kind, secs) { return Two.startGame(kind, secs); },
+  // ---- #400: the quality levels. status: what is picked and what the renderer and lights really have now (not what the table says)
+  quality: {
+    LEVELS, EFFECTS, PICKS, AUTO, GRADE, Surf, SURF_U, KEY: 'wildworld.graphics',
+    pick(p) { Quality.choose(p); return this.status(); },
+    status() { const c = (x) => x.toArray().map((v) => +v.toFixed(4)); return { pick: Quality.pick, level: Quality.level, auto: Quality.auto, tooSlow: Quality.tooSlow, changes: Quality.changes, toneMapping: renderer.toneMapping === THREE.CustomToneMapping ? 'film' : renderer.toneMapping === THREE.NoToneMapping ? 'none' : renderer.toneMapping, exposure: renderer.toneMappingExposure,
+      pixelRatio: renderer.getPixelRatio(), width: renderer.domElement.width, height: renderer.domElement.height, sky: c(scene.background), fog: c(scene.fog.color), sun: c(sun.color), fill: c(hemi.color), bounce: c(hemi.groundColor) }; },
+    frames() { return Perf.read(); },   // the real gaps between the last 10 s of frames
+  },
   backup() { return Backup.make(); }, restore(data) { return Backup.restore(data); },
 };
 </script>

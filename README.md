@@ -11,6 +11,7 @@ Single-file browser games and scenes. Each one is a self-contained HTML page: op
 | `neon-dash.html` | **Neon Dash**, a 2.5D rhythm runner built from the boys' own runner game. 1 player, or a 2-player split-screen race. |
 | `robot-battle.html` | **Robot Battle**, a mech fight-and-fix game. Beat glitched robots and bosses, fix them into your squad with multiplication and division facts and wiring puzzles, and build your mech in the garage and body shop. Each player has their own profile, and a parent view shows their progress. |
 | `wild-world.html` | **Wild World**, an endless 3D world full of animals. Meet an animal, then spell its name to change into it and use its power. 29 animals across 8 places (farm, forest, savanna, water, snowy peaks, jungle, desert and cave), and two players can explore together on two iPads over the home Wi-Fi (`node scripts/ww-relay.mjs`). |
+| `cube-cooperation.html` | **Cube Cooperation**, a puzzle game for two players together, on one screen or on two devices over the home Wi-Fi (`node scripts/ww-relay.mjs`). You're both inside a big 3D cube, and you can only get out by helping each other. 15 levels with buttons, blocks, lasers, ice, springs, teleporters, moving platforms and gravity that flips, two kinds of enemy and three items that beat them, and no timer. You can also make your own cubes, on screen or on paper first. |
 
 ## Running
 
@@ -152,3 +153,66 @@ The same game server does Robot Battle's endless world. Open `http://<mac-name>.
 **Bookmark `http://<mac-name>.local:8160/wild-world.html` on each iPad as the home copy.** The game server's copy keeps its own saves, separate from the Pages copy, and the `.local` name stays the same even when the Mac's IP address changes, so the saves stay put. For a rare move between copies, open the parent view (hold the lock on the title screen), tap the save arrow, then load that file on the other copy.
 
 For tests, `window.__ww` exposes the game, and `node scripts/ww-world.mjs`, `node scripts/ww-spelling.mjs` and `node scripts/ww-two.mjs` check it.
+
+## Cube Cooperation (cube-cooperation.html)
+
+Two players, fifteen cubes to get out of, each trickier than the one before, on one screen or on two devices. Neither player can get out alone: a cube is done when both of you stand on the yellow way out.
+
+- **Buttons** open the door with the same colour and shape, but only while someone (or a block) is on them.
+- **Blocks** can be pushed by walking into them, and pulled by grabbing them.
+- **Lasers** send you back to the last safe square. Some blink off, and a block stops any of them.
+- **Keys** open the lock of the same colour, for both players.
+- **Ice** (from level 6): once you step on it you slide until you're off it or something is in the way. Your friend can stand there to stop you. Blocks slide too.
+- **Springs** (from level 6) throw you on the way you were going, over whatever is in the next square, even a wall. If there's no room to land, you just stay on the spring.
+- **Teleporters** (from level 7): step on a ring and you come out of the other ring with the same colour and shape. If someone is standing on that one, you wait until they step off.
+- **Platforms** (from level 8) carry one player or one block across a gap while someone holds the button of the same colour and shape, and come back when it's let go.
+- **Gravity** (from level 9) turns over when someone steps on the arrow switch. The room rolls over, some pillars go down and others come up. Everybody keeps their square, and up on the keys or the stick is still up on the screen.
+- **Enemies** (from level 11) catch whoever they touch. A purple **beetle** walks up and down its dotted line. A red **chaser** (from level 13) sleeps until someone steps on its paw-print floor, then goes for the nearest player there. It never leaves that floor.
+- **Items** (from level 11): step on a stand to pick one up. You hold one at a time, using it takes it out of your hand, and the stand always has another. The **bubble blaster** traps an enemy in a straight line from you, however far away, and the **freeze ball** (from level 12) turns one to ice up to 3 squares away, even round a wall. A ring shows which enemy you'd hit; if there's none, you keep the item. Both wear off after a few seconds. The **shield** (from level 14) works by itself: the first enemy that touches you is knocked dizzy, and the shield is gone.
+- **Caught?** You're stuck until your friend stands beside you, or stands still on a gold **rescue bell** anywhere in the cube, for a moment. If you're both caught, you both go back to your last safe squares.
+
+There's no timer, nothing needs quick fingers, and there's nothing to lose. No position in any level is a dead end, and **Restart level** is in the pause menu. Finishing a level opens the next one, and progress is saved in your browser.
+
+**Make a cube**
+
+Tap **Make a cube** on the title page, then **New cube** and a size: 7, 9 or 11 squares.
+
+- Pick a piece, then tap a square. Walls, ice, holes and empty floor can be drawn by dragging. Every piece from levels 1 to 10 is there; enemies, items and bells are not. Undo and redo are at the top, and every change is saved as you make it.
+- **Linking** goes by shape: a button works every door and platform with its shape (circle, triangle, square or star), and a key opens the locks with the same number of dots. Teleporters go in pairs. After a platform, tap where it stops; the holes between are made for you. While you hold a linked piece, lines join up the ones that belong together.
+- **Play** starts it straight away. **Check** says whether it can be finished, whether it needs both of you, and whether you can get stuck. It works out when each blinking laser is on and off, so a stretch too long to cross in time counts as being stuck. A very big or tricky cube, or one where it comes down to very quick timing, can end in "Couldn't tell". That's never a yes. Any cube can be kept and played, whatever Check says.
+- The **...** button gives the cube a picture and a colour (that's its name; nothing is typed), and has **Send it**, **Print it** and **Delete**.
+
+**On paper:** **Paper sheet** prints an empty grid with a key to the symbols, on one black and white US Letter page. Draw the cube, then copy it into **New cube** square by square. The letters and numbers round the edge are the same on both.
+
+**To another device:** **Send it** shows a code to copy or type, and **Open a code** on the other device opens it. This works on the Pages copy too, with no game server. When you play on two devices, whoever picks the cube can pick one of their own, and the friend can tap **Keep this cube**.
+
+Up to 40 cubes are kept in the browser, apart from the progress on the levels (`cube-cooperation-designs:v1`). The Pages copy, the game server's copy and a file opened from disk each have their own, so use a code to move a cube between them.
+
+**Controls**
+
+| | Move | Grab a block | Use an item |
+| --- | --- | --- | --- |
+| Player 1 | WASD | hold Space or E | Q or F |
+| Player 2 | Arrows | hold Enter, `/` or right Shift | `.` or `\` |
+| Touch, each player | your own stick | tap GRAB to hold on, tap again to let go (it only shows beside a block) | tap BUBBLE or FREEZE (it only shows while you hold one) |
+
+Esc pauses. On a phone or tablet Player 1 has the left side and Player 2 the right. On two devices each one has a single stick, or either set of keys, for its own player.
+
+**On two devices**
+
+It uses the same game server on the Mac as Wild World, and the devices must be on the same Wi-Fi.
+
+1. On the Mac, in this folder, run `node scripts/ww-relay.mjs`. If it's already running for another game, leave it as it is.
+2. On both devices open `http://<mac-name>.local:8160/cube-cooperation.html`: the address the server prints for Wild World, with this page's name at the end.
+3. On one, tap **On two devices**, then **Host**. It shows 4 pictures.
+4. On the other, tap **On two devices**, then **Join**, then the same 4 pictures.
+
+The one who hosts is Player 1, and picks the cube, restarts it and goes on to the next. A YOU sign floats over your own player. Pausing on either device pauses both.
+
+If a device drops out, its page is closed or its player leaves, the other keeps the cube and shows the pictures. Join with them again and you carry on from the same place. If the host left or their page was closed, the other player picks the cubes from then on.
+
+If both devices are gone for more than about half a minute (tablets that lock themselves, say), or the game server is restarted, the old pictures stop working. A device with the cube then shows new ones, or asks for the ones on your friend's screen. If you both see pictures, one of you taps **Join**. If you're asked for pictures and your friend has none, tap **Show my pictures**. A friend who comes back by hosting a new game is fine too: tap their pictures and your cube goes on, unless they're already in the middle of another one. Closing or reloading the page, or tapping **Leave**, gives up that device's own copy of the cube.
+
+Both devices save the cubes you finish together, each in its own browser. The game server's copy keeps its own saves, separate from the Pages copy. The Pages copy (`https`) can't reach the game server, so there **On two devices** just explains that; one screen works everywhere. Only moves and the state of the cube pass between the devices, never names or typed words. A cube you made goes across as its code, and the other device checks it before showing it.
+
+For tests, `window.__cc` exposes the game. `node scripts/cc-design.mjs` checks the cube maker: every piece by mouse and touch, the answers Check gives, saving, codes, the paper sheet, phone and tablet sizes, and playing made cubes on one screen and two devices (about 12 minutes, longer on a busy laptop). `node scripts/cc-levels.mjs` plays every level to the end with real key presses and touches, and searches every position to check that neither player can get out while the other stands still, that no position is a dead end, and that every new thing in levels 6 to 10 is needed. For the levels with enemies it works through everything each enemy can do, beat by beat, and checks that from every position the two of you can still get out, and that a caught player can always be freed. Each kind of item is needed in at least one level. It also opens saves made by the five-level and ten-level pages. It takes one to two hours, longer the busier the laptop is. `node scripts/cc-two.mjs` joins two browsers through a game server of its own and checks two-device play: every level, stopping, dropping out and coming back in the middle of a slide, a throw, a teleport, a ride and a flip, and while somebody holds an item, is caught or has trapped an enemy, one device much slower than the other, every way of being left alone with a cube, leaving, junk messages, and the controls at 8 screen sizes. Allow two to three hours for that one; `--run foes` and the like run one part.

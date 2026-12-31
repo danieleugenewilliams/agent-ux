@@ -7,7 +7,7 @@ is a question, not a hand-back.*
 
 These lenses apply to every game. Evidence comes from that game's own test hooks
 (`__fg` in Family Knockout, `__ow` in Open Water, `__nd` in Neon Dash, `__rb` in Robot
-Battle, `__ww` in Wild World) and its `scripts/*.mjs` checks. A game with its own lenses
+Battle, `__ww` in Wild World, `__cc` in Cube Cooperation) and its `scripts/*.mjs` checks. A game with its own lenses
 file under `docs/<game>/` is read through those lenses too.
 
 - Robot Battle: [`docs/robot-battle/review-lenses.md`](robot-battle/review-lenses.md)
@@ -47,8 +47,8 @@ read through the game's test hooks before and after.
 ## 4. Family privacy (a careful parent)
 
 Checks that nothing about the children leaves the browser:
-- Progress lives in browser storage only. The two-player server for Wild World and Robot
-  Battle's endless world runs on the home Mac and nowhere else.
+- Progress lives in browser storage only. The two-player server for Wild World, Robot
+  Battle's endless world and Cube Cooperation runs on the home Mac and nowhere else.
 - No names, ages or progress sent to any outside server, log or analytics.
 - No child's name, grade or reading level in the game, its tests, scripts, commits, PR body
   or comments (#161).
