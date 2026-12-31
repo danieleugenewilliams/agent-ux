@@ -261,6 +261,7 @@ async function scene(side, name) {
 // #406: software WebGL takes far longer to draw a frame than the page takes to ask for it, so after a run of renders the page
 // stands still until its drawing is done (40 frames: 6 s on a quiet machine, 35 s on a busy one). A render sent to it meanwhile
 // ran before the friend's waiting messages were let in, so the game saw a line quiet for over 8 s (TWO.silent) and dropped it.
+// Joining drew too, and one stand-still could use up the wait: page B then joined with no code, or was never seen together.
 // So nothing is drawn while a page still has drawing to do (DRAWN) or hasn't heard its friend since (heard). Neither is timed.
 const DRAWN = `R.renderer.setRenderTarget(null); { const gl = R.renderer.getContext(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); }`;
 // how long a page may hear nothing before it draws anyway, so that the game's own 8 s rule judges the line: a line really lost is
