@@ -19,7 +19,7 @@
 //   paper    - the sheet: one US Letter page, no colour, a picture of every piece, letters and numbers.
 //
 // Usage:
-//   node scripts/cc-design.mjs                    # everything (about 12 minutes; longer on a busy laptop)
+//   node scripts/cc-design.mjs                    # everything (about 13 minutes; longer on a busy laptop)
 //   node scripts/cc-design.mjs --run edit         # one run (repeatable)
 //   node scripts/cc-design.mjs path/cube-cooperation.html --shots dir
 // Chrome: CHROME=/path, else Playwright's chrome-headless-shell, else Google Chrome / Chromium. Node 22+.
@@ -188,7 +188,7 @@ async function runBlinking(ok, Rules, rest) {
 // wanted. So this doesn't depend on how fast or how busy the computer is. Work is counted too, in the game's own steps between two looks
 const SNAKE = ['####EE#####', '}.........[', '..........#', '.}#########', '...........', '#########{.', '...........', '.]#########', '...........', '#########[.', '....1.2....'];      // a long walk to a row that is always lit: no timing gets through, and trying them all took a minute
 const TIMED = { 'a door each way': cube(BOTH), 'walled off': cube(KNOWN['walled off'][0]), 'a spring into a pit': cube(KNOWN['a spring into a pit'][0]), 'thrown over a wall': Design.decode('100E4T083RC7171R13RR7KG0K1V1').d, 'a door open for only a moment': cube(KNOWN['a door open for only a moment'][0]),
-  'a short walk to a row that is always lit': cube(['..EE...', '}.....[', '......#', '.######', '.......', '######.', '..1.2..']), 'one loose block': cube(['..EE...', '.......', '.......', '...o...', '.......', '.......', '..1.2..']) };
+  'a short walk to a row that is always lit': cube(['..EE...', '}.....[', '......#', '.######', '.......', '######.', '..1.2..']), 'a very small one': cube(['EE12###', ...Array(6).fill('#######')]), 'one loose block': cube(['..EE...', '.......', '.......', '...o...', '.......', '.......', '..1.2..']) };
 async function timed(def, upAt = Infinity) {                 // Check, with the time up at look number `upAt`
   const Q = loadRules(); Q.setDesign(def); const looks = [], parts = [], said = [JSON.stringify([ 'unsure', [null, null], null ])]; let part = null, work = 0, since = 0, late = 0;
   const begin = (name) => { part = { name, looks: 0, first: null, most: 0, size: 0, after: looks.length >= upAt }; parts.push(part); since = work; }, done = () => { if (part) part.most = Math.max(part.most, work - since); since = work; };
