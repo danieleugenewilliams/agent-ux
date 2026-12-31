@@ -28,7 +28,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
-import { useRulesOf, loadRules, planFor, clash, waiting } from './cc-solver.mjs';
+import { useRulesOf, loadRules, planFor, clash, waiting, strayTips } from './cc-solver.mjs';
 import { useDevices, sleep, checker, startRelay, lineTo, killAll, device, must, host, join, together, stand, begin, pick, play, byKeys } from './cc-device.mjs';
 
 const RUN_TIMEOUT_MS = 40 * 60000, SAVE = 'cube-cooperation:v1', KEY = 'cube-cooperation-designs:v1';
@@ -357,6 +357,7 @@ async function runPlay(ok, A, B, R) {
   }
   await A.open(R.url); await A.tap('#makeBtn'); await openCode(A, codeOf(KNOWN['a platform each way'][0]).toLowerCase(), true); await A.ev('window.__cc.manual(true), true'); await A.tap('#tools [data-a=play]'); await A.until('window.__cc.screen === "play"');
   await A.press('Escape'); ok('paused: go on, start again, sound, or change it', await A.ev(`[...document.querySelectorAll('#pause button')].filter((b) => b.getClientRects().length).map((b) => b.id).join()`) === 'resumeBtn,againBtn,soundBtn,homeBtn' && await A.text('#homeBtn') === 'Change it', await A.text('#pause')); await A.tap('#resumeBtn');
+  const stray = await strayTips(A); ok('  a made cube has no items: tick by tick, playing and paused, no item key is ever shown', !(await A.state()).foes && !stray, stray); await A.press('Escape'); await A.tap('#againBtn');
   const K = [['KeyW', 'KeyD', 'KeyS', 'KeyA'], ['ArrowUp', 'ArrowRight', 'ArrowDown', 'ArrowLeft']]; for (const s of await planOf(cube(KNOWN['a platform each way'][0]))) { if (s) await A.key('down', K[s.p][s.dir]); await A.step(12); if (s) await A.key('up', K[s.p][s.dir]); } await A.step(2);
   ok('a cube from a typed code, with a platform, by keys: both get out', (await A.state()).won && await A.until('window.__cc.screen === "done"'), await A.state()); await A.tap('#replayBtn'); ok('  Play it again starts it again', await A.until('window.__cc.screen === "play" && !window.__cc.state.won'), null);
   await A.press('Escape'); await A.tap('#homeBtn'); await A.press('Escape'); await A.press('Escape'); ok('  Escape goes back a page at a time, to the title', await A.ev('window.__cc.screen') === 'title', await A.ev('window.__cc.screen')); await A.ev('window.__cc.manual(false), true'); await A.press('Enter'); ok('  where Enter still starts level 1', await A.until('window.__cc.screen === "play" && window.__cc.state.level === 0'), null);

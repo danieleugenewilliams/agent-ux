@@ -65,7 +65,7 @@ process.on('exit', () => { for (const R of relays) stopRelay(R); [...chromes].fo
 for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(sig, () => { killAll().finally(() => process.exit(code)); });
 
 // ---- one device
-const VK = { Space: 32, Enter: 13, Escape: 27, Backspace: 8, Tab: 9, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, ShiftRight: 16, Slash: 191 };
+const VK = { Space: 32, Enter: 13, Escape: 27, Backspace: 8, Tab: 9, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, ShiftRight: 16, Slash: 191, Period: 190, Backslash: 220 };
 export async function device(name) {
   const prof = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-two-')), S = { prof, exited: false, cleaned: false, ws: null };
   S.chrome = spawn(chromeBin, ['--headless=new', '--mute-audio', '--remote-debugging-port=0', '--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--no-first-run', '--no-default-browser-check',
@@ -107,7 +107,7 @@ export async function device(name) {
     await send('Page.navigate', { url: 'about:blank' }); await send('Page.navigate', { url });
     if (!(await C.until('document.readyState === "complete" && window.__cc?.screen === "title"', 60000))) throw new Error(name + ': the page did not come up');
   };
-  C.key = (type, code) => { const key = { Space: ' ', Slash: '/', ShiftRight: 'Shift' }[code] ?? code.replace(/^(Key|Digit)/, '');
+  C.key = (type, code) => { const key = { Space: ' ', Slash: '/', Period: '.', Backslash: '\\', ShiftRight: 'Shift' }[code] ?? code.replace(/^(Key|Digit)/, '');
     return send('Input.dispatchKeyEvent', { type: type === 'up' ? 'keyUp' : 'keyDown', code, key, windowsVirtualKeyCode: VK[code] ?? key.charCodeAt(0), ...(type === 'down' && code === 'Enter' ? { text: '\r' } : type === 'down' && code === 'Space' ? { text: ' ' } : {}) }); };
   C.press = async (code) => { await C.key('down', code); await C.key('up', code); };
   C.touch = (type, points) => send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([i, x, y]) => ({ id: i, x, y })) });
@@ -134,20 +134,21 @@ export async function begin(A, B, n, manual = true) { await A.ev(`window.__cc.ma
 export const pick = (S) => JSON.stringify({ ...S, events: 0 }), cells = (S) => S.players.map((P) => [P.x, P.y]).join(' | ');
 export async function same(L, F) { const a = await L.state(); if (!(await F.until(`window.__cc.state.tick === ${a.tick} && window.__cc.state.won === ${a.won}`))) return { leader: a, follower: await F.state() }; const b = await F.state(); return pick(a) === pick(b) ? null : { leader: a, follower: b }; }
 export const ARROW = ['ArrowUp', 'ArrowRight', 'ArrowDown', 'ArrowLeft'], WASD = ['KeyW', 'KeyD', 'KeyS', 'KeyA'];
-export const byKeys = (C, i) => ({ down: async (s) => { if (s.grab) await C.key('down', i % 2 ? 'Space' : 'Enter'); await C.key('down', (i % 3 ? ARROW : WASD)[s.dir]); }, up: async (s) => { await C.key('up', (i % 3 ? ARROW : WASD)[s.dir]); if (s.grab) await C.key('up', i % 2 ? 'Space' : 'Enter'); } });
+const USE = ['KeyQ', 'Period', 'KeyF', 'Backslash'];           // on two devices all four are this device's own player's
+export const byKeys = (C, i) => ({ down: async (s) => { if (s.use) return C.key('down', USE[i % 4]); if (s.grab) await C.key('down', i % 2 ? 'Space' : 'Enter'); await C.key('down', (i % 3 ? ARROW : WASD)[s.dir]); }, up: async (s) => { if (s.use) return C.key('up', USE[i % 4]); await C.key('up', (i % 3 ? ARROW : WASD)[s.dir]); if (s.grab) await C.key('up', i % 2 ? 'Space' : 'Enter'); } });
 // devs: [player 1's device, player 2's]; L: whichever leads
 export async function beat(L, F, C, hands, s) {
   await hands.down(s);
-  if (C === F && !(await L.until(`(() => { const f = window.__cc.two.friend; return f && f.tap === ${s.dir} && f.g === ${!!s.grab}; })()`))) return { lost: s, friend: (await L.two()).friend };
+  if (C === F && !(await L.until(`(() => { const f = window.__cc.two.friend; return f && ${s.use ? 'f.use' : `f.tap === ${s.dir} && f.g === ${!!s.grab}`}; })()`))) return { lost: s, friend: (await L.two()).friend };
   await L.step(6); await hands.up(s);
   if (C === F && !(await L.until('(() => { const f = window.__cc.two.friend; return f && f.d === null; })()'))) return { stuck: s };
   await L.step(6); return null;
 }
-export async function play(L, F, devs, n, { from = 0, to = Infinity, hands = byKeys, look, beats = null } = {}) {
+export async function play(L, F, devs, n, { from = 0, to = Infinity, hands = byKeys, look, beats = null, mishaps = false } = {}) {
   beats ??= await planFor(n); if (!beats) return 'no way out was found';
   for (let i = from; i < Math.min(to, beats.length); i++) {
     const s = beats[i]; if (s) { const bad = await beat(L, F, devs[s.p], hands(devs[s.p], i), s); if (bad) return { beat: i, ...bad }; } else await L.step(12);
-    const S = await L.state(); if (S.players.some((P) => P.zap)) return { beat: i, zapped: S };
+    const S = await L.state(); if (!mishaps && S.players.some((P) => P.zap || P.caught)) return { beat: i, zapped: S };
     const differ = await same(L, F); if (differ) return { beat: i, differ };
     if (look && i === Math.floor(beats.length / 2)) await look();
   }

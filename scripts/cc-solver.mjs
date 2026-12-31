@@ -24,14 +24,19 @@ export const { atRest, schedule, carried } = Solver;
 export const ARROWS = '^>v<';
 export const best = [], plans = [];
 export const shortest = async (n) => (best[n] ??= await explore(loadRules(), n, [0, 1], 'real', true));
-export async function planFor(n) { if (!(n in plans)) { const { plan } = await shortest(n); plans[n] = plan && schedule(loadRules(), n, plan); } return plans[n]; }
+// a level with enemies (#432) needs more than the shortest way: see cc-foes.mjs
+const proofs = [];
+export const proofFor = async (n) => (proofs[n] ??= await (await import('./cc-foes.mjs')).prove(loadRules(), n));
+export async function planFor(n) { if (!(n in plans) && loadRules().LEVELS[n].foes) { const F = await import('./cc-foes.mjs'), R = loadRules(), w = F.winFrom(R, n, await proofFor(n)); plans[n] = w.stuck ? null : w.beats; }
+  if (!(n in plans)) { const { plan } = await shortest(n); plans[n] = plan && schedule(loadRules(), n, plan); } return plans[n]; }
 // the page's text with more levels, the last ones over again, so that nothing about it can count on how many there are
 export function withLevels(text, k) {
   const at = text.indexOf('  // ---- the parts of a level that never change'); if (at < 0) throw new Error('no place for more levels');
   return text.slice(0, at) + `  for (let i = 0; LEVELS.length < ${k}; i++) LEVELS.push(LEVELS[i]);\n` + text.slice(at);
 }
-// the page as it was with its first five levels (#423): for saves and devices that still have it
-export const oldPage = () => execFileSync('git', ['-C', path.dirname(fileURLToPath(import.meta.url)), 'show', 'dcdb9f6:../cube-cooperation.html'], { maxBuffer: 1 << 26 });
+// the page as it was with its first five levels (#423), or its first ten (TEN, #434): for saves and devices that still have it
+export const TEN = '22d5478';
+export const oldPage = (at = 'dcdb9f6') => execFileSync('git', ['-C', path.dirname(fileURLToPath(import.meta.url)), 'show', `${at}:../cube-cooperation.html`], { maxBuffer: 1 << 26 });
 
 export const bodiesOf = (S) => [...S.players, ...S.blocks];
 // is anybody where they can't be? Players may share ordinary floor, as they always could; everything else has a square to itself
@@ -45,3 +50,13 @@ export function clash(Rules, S) {
   return null;
 }
 export const waiting = (Rules, S) => { const T = JSON.parse(JSON.stringify(S)); Rules.carry(T); return bodiesOf(T).some((o) => o.m) || T.lifts.some((l) => l.m); };   // a teleporter that's just about to go
+
+// The tips for the item keys (Q and .), read by the page itself after every single tick for n ticks: '00' neither shows, '10' player 1's does.
+// One tick at a time on purpose: a tip that goes on and off every tick looks right to anything that steps an even number (#432)
+export const tipsFor = (n) => `(() => { const now = () => [0, 1].map((p) => +document.getElementById('tipu' + p).classList.contains('on')).join(''), seen = [now()]; for (let i = 0; i < ${n}; i++) { window.__cc.step(1); seen.push(now()); } return seen; })()`;
+// where nobody can hold anything: playing, then paused twice, an odd number of ticks apart. Returns every reading that wasn't '00', by where it was
+export async function strayTips(C) {
+  const seen = { play: await C.ev(tipsFor(30)) };
+  for (const at of ['paused', 'paused again']) { await C.press('Escape'); if (await C.ev('window.__cc.screen') !== 'pause') return 'it did not pause'; seen[at] = await C.ev(tipsFor(3)); await C.ev(`document.getElementById('resumeBtn').click(), true`); seen['after ' + at] = await C.ev(tipsFor(1)); }
+  const stray = Object.entries(seen).filter(([, a]) => a.some((t) => t !== '00')).map(([k, a]) => k + ': ' + a.join(' ')); return stray.length ? stray : null;
+}
