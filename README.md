@@ -171,7 +171,7 @@ Two players, fifteen cubes to get out of, each trickier than the one before, on 
 - **Items** (from level 11): step on a stand to pick one up. You hold one at a time, using it takes it out of your hand, and the stand always has another. The **bubble blaster** traps an enemy in a straight line from you, however far away, and the **freeze ball** (from level 12) turns one to ice up to 3 squares away, even round a wall. A ring shows which enemy you'd hit; if there's none, you keep the item. Both wear off after a few seconds. The **shield** (from level 14) works by itself: the first enemy that touches you is knocked dizzy, and the shield is gone.
 - **Caught?** You're stuck until your friend stands beside you, or stands still on a gold **rescue bell** anywhere in the cube, for a moment. If you're both caught, you both go back to your last safe squares.
 
-There's no timer, nothing needs quick fingers, and there's nothing to lose. No position in any level is a dead end, and **Restart level** is in the pause menu. Finishing a level opens the next one, and progress is saved in your browser.
+There's no timer and there's nothing to lose, but some levels need good timing. Lasers blink in levels 3, 5 and 7, and from level 11 a trapped or dizzy enemy gets loose again after a few seconds. Wait on a safe square until you're ready to start, and have as many tries as you like. No position in any level is a dead end, and **Restart level** is in the pause menu. Finishing a level opens the next one, and progress is saved in your browser.
 
 **Make a cube**
 
