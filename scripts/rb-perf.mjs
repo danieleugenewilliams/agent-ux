@@ -13,7 +13,8 @@
 //   two      - two players in the world, together: two pages, each its own headless Chrome, their WebSockets a stand-in whose
 //              frames this process passes between them by the relay's rules (class Rooms, as scripts/rb-world-battle.mjs);
 //              timed on the first page, with the friend's mech in view, while the second page runs too.
-//              Tried up to 3 times if the two pages lose their line (headless timer stalls); the attempt is printed.
+//              Between the runs of timed frames, untimed, each page finishes its drawing and hears the other again (#406: see
+//              twoScene). Tried up to 3 times if the two pages lose their line; every attempt is printed, and three lost is a failure.
 // The render time is the main thread's side of a frame (three.js walking the scene and handing WebGL its calls), not the
 // GPU's drawing, which the browser does after. The numbers are this machine's (software GL, headless): read them against each other (head against base, scene against
 // scene), never against the iPad. The iPad's own reading is the page's ?perf overlay (#342 G). This prints numbers and
@@ -256,7 +257,16 @@ async function scene(side, name) {
   } finally { await kill(S); }
 }
 // two players: both pages in the world near each other, together through the stand-in relay; timed on A in runs of 10
-// frames, B stepping and the wire carrying frames between runs
+// frames, B stepping and the wire carrying frames between runs.
+// #406: software WebGL takes far longer to draw a frame than the page takes to ask for it, so after a run of renders the page
+// stands still until its drawing is done (40 frames: 6 s on a quiet machine, 35 s on a busy one). A render sent to it meanwhile
+// ran before the friend's waiting messages were let in, so the game saw a line quiet for over 8 s (TWO.silent) and dropped it.
+// Joining drew too, and one stand-still could use up the wait: page B then joined with no code, or was never seen together.
+// So nothing is drawn while a page still has drawing to do (DRAWN) or hasn't heard its friend since (heard). Neither is timed.
+const DRAWN = `R.renderer.setRenderTarget(null); { const gl = R.renderer.getContext(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); }`;
+// how long a page may hear nothing before it draws anyway, so that the game's own 8 s rule judges the line: a line really lost is
+// still lost here. The looks are counted too, so that time a page stood still isn't taken for silence
+const QUIET_MS = 12000, LOOKS = 100;
 async function twoScene(side) {
   const SA = launch(), SB = launch(); armHard();
   try {
@@ -264,33 +274,40 @@ async function twoScene(side) {
     for (const C of [A, B]) { await C.open(side); await C.js(FRESH).catch(() => {}); }
     await sleep(300);
     const first = await A.open(side); await B.open(side);
-    const both = (b) => Promise.all([A.js(b), B.js(b)]);
-    const go = async (ms, f) => { const t0 = Date.now(); for (;;) { await both(`G.paused || R.step(4); R.render(); return 1;`); if (f && (await f())) return true; if (Date.now() - t0 > ms) return false; await sleep(25); } };
+    const both = (b) => Promise.all([A.js(b), B.js(b)]), errs = () => [...A.errs, ...B.errs];
+    // game steps on both pages, nothing drawn, till f (at least ms, and at least LOOKS looks)
+    const wait = async (ms, f) => { const t0 = Date.now(); for (let n = 1; ; n++) { await both(`G.paused || R.step(4); return 1;`); if (await f()) return true; if (Date.now() - t0 > ms && n >= LOOKS) return false; await sleep(25); } };
+    const net = () => both('const s = R.twoStatus(); return { net: s.net, friend: !!s.peer?.m, got: s.got };');
+    const tied = (l) => l.every((s) => s.net === 'together' && s.friend);
+    const heard = async () => { const was = await net(), t0 = Date.now(); for (let n = 1; ; n++) { const l = await net(); if (!tied(l) || l.every((s, i) => s.got > was[i].got) || (Date.now() - t0 > QUIET_MS && n >= LOOKS)) return; await sleep(20); } };
+    const draw = () => both(`G.paused || R.step(4); R.render(); ${DRAWN} return 1;`);
     await A.js(`R.player('tester'); R.world(true); R.start(0); R.manual(true); ${tough} R.worldGo(60, 60); return 1;`);
     await B.js(`R.player('robo'); R.world(true); R.start(0); R.manual(true); ${tough} R.worldGo(66, 60); return 1;`);
-    await A.js(`R.two.host(); return 1;`); await go(5000, async () => (await A.js('return R.twoStatus().code;')));
+    for (let i = 0; i < 3; i++) await draw();   // (the world's first frames are the slowest: before there's a line to lose)
+    await A.js(`R.two.host(); return 1;`);
+    if (!(await wait(5000, () => A.js('return !!R.twoStatus().code;')))) return { error: 'the two pages did not get together: no code for the host', errs: errs() };
     const code = await A.js('return R.twoStatus().code;'); await B.js(`R.two.join(${JSON.stringify(code)}); return 1;`);
-    const together = async () => { const [a, b] = await Promise.all([A.js('return R.twoStatus();'), B.js('return R.twoStatus();')]); return a.net === 'together' && b.net === 'together' && a.peer?.m && b.peer?.m; };
-    if (!(await go(8000, together))) return { error: 'the two pages did not get together', errs: [...A.errs, ...B.errs] };
-    await go(600);
+    if (!(await wait(8000, async () => tied(await net())))) return { error: 'the two pages did not get together: ' + JSON.stringify(await net()), errs: errs() };
+    for (let i = 0; i < 3; i++) { await heard(); await draw(); }
     const runs = [], k = 10;
     for (let done = 0; done < frames; done += k) {
-      runs.push(await A.js(MEASURE(k, done ? 0 : 30, true)));
-      await B.js(`R.step(${k}); R.render(); return 1;`); await sleep(20);
+      await heard();
+      runs.push(await A.js(`const out = (() => { ${MEASURE(k, done ? 0 : 30, true)} })(); ${DRAWN} return out;`));
+      await heard();
+      await B.js(`R.step(${k}); R.render(); ${DRAWN} return 1;`); await sleep(20);
+      const l = await net(); if (!tied(l)) return { error: `the two pages fell apart while timed (${done + k} of ${frames} frames): ` + JSON.stringify(l), errs: errs() };
     }
     // (every run's samples pooled)
     const all = (f) => runs.flatMap((r) => r.raw[f]), two = (f) => [q(all(f), 0.5), q(all(f), 0.95)];
-    const last = runs.at(-1), st = await A.js('const s = R.twoStatus(); return { net: s.net, friend: !!s.peer?.m };');
-    if (st.net !== 'together' || !st.friend) return { error: 'the two pages fell apart while timed: ' + JSON.stringify(st), errs: [...A.errs, ...B.errs] };
-    return { step: two('st'), render: two('rd'), frame: two('fr'), calls: last.calls, tris: last.tris, robots: last.robots, n: runs.length * k, firstFrame: +first.toFixed(0), setup: st, errs: [...A.errs, ...B.errs] };
+    const last = runs.at(-1), [st] = await net();
+    return { step: two('st'), render: two('rd'), frame: two('fr'), calls: last.calls, tris: last.tris, robots: last.robots, n: runs.length * k, firstFrame: +first.toFixed(0), setup: { net: st.net, friend: st.friend }, errs: errs() };
   } finally { await Promise.all([kill(SA), kill(SB)]); }
 }
 
 const results = {}; let code = 0;
 try {
   for (const name of scenes) for (const side of baseRef ? ['base', 'head'] : ['head']) {
-    // (the two-player scene can lose its line while timed: in headless Chrome the timed page's timers can stall for seconds,
-    // past the game's 8 s silent drop (TWO.silent). That scene is tried up to TWO_TRIES times; the attempts are printed)
+    // (the two-player scene is tried up to TWO_TRIES times if its line is lost; the attempts are printed, and it fails if all are)
     let r, tries = 0;
     for (;;) {
       tries++; try { r = await scene(side, name); } catch (e) { r = { error: e.message, errs: [] }; }
