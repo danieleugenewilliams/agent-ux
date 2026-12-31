@@ -18,7 +18,8 @@
 //              landing square or a twin that's taken, letting go of a platform half-way, gravity turning over while somebody holds a block...
 //              And enemies (#432): each item on each enemy, what stops a bubble, being caught, freed, both caught, and never slipping past.
 //   keys     - each level is played from start to finish in Chrome with real key presses for both players, no laser hits, on a clock the
-//              script winds by hand; then levels 1 and 2 again in real time. Also a laser hit, menus by keyboard, restart, saved progress.
+//              script winds by hand; then levels 1 and 2 again in real time. Also a laser hit, menus by keyboard, restart, saved progress,
+//              and the tips for the item keys, tick by tick.
 //   touch    - at 8 phone and tablet sizes: two fingers steer both players at once, lifting one leaves the other going, and no control
 //              covers the floor, another control or the edge of the screen; every menu button is on screen and at least 44 px.
 //   touch-play - each level is played to the end by touch alone, on phone and tablet sizes, both ways up. Prints each level as it finishes.
@@ -38,7 +39,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { useRulesOf, loadRules, explore, ARROWS, shortest, planFor, plans, atRest, carried, withLevels, oldPage, TEN, bodiesOf, clash, waiting, proofFor } from './cc-solver.mjs';
+import { useRulesOf, loadRules, explore, ARROWS, shortest, planFor, plans, atRest, carried, withLevels, oldPage, TEN, bodiesOf, clash, waiting, proofFor, tipsFor, strayTips } from './cc-solver.mjs';
 import { prove, gameWith, winFrom, playBeat } from './cc-foes.mjs';
 
 // touch-play goes through every level at the pace of real touches, so it gets longer; it prints as it goes, so a slow one can be seen moving
@@ -471,6 +472,22 @@ async function runKeys(C) {
     await C.ev(`window.__cc.start(${n}), true`); wrong ??= await play(C, n, hit(C), lift(C), null, things, game.beats);
     ok(`level ${n + 1} with real keys: ${what}, and both get out`, !wrong && want(S0) && await C.until('window.__cc.screen === "done"'), wrong ?? { stuck });
     if (name !== 'caught-both') ok(`  while they are stuck, the hint says how to free them`, says, await C.ev(`document.getElementById('hint').textContent`));
+  }
+
+  // the tips for the item keys: never where there are no items, and where there are, just while somebody holds one they can use
+  for (const n of [0, 4, 9]) { await C.ev(`window.__cc.manual(true), window.__cc.start(${n}), true`); const stray = await strayTips(C); ok(`level ${n + 1} has no items: tick by tick, playing and paused, no item key is ever shown`, !loadRules().LEVELS[n].foes && !stray, stray); }
+  for (const p of [0, 1]) {
+    let n = -1, beats = null; const { BUBBLE, ICE } = loadRules(), holds = (P) => !P.caught && (P.item === BUBBLE || P.item === ICE);
+    for (n of foeLevels) {
+      const plan = await planFor(n), R = loadRules(), M = R.start(n); let i = 0;
+      for (; i < plan.length && !holds(M.players[p]); i++) for (let t = 0; t < 12; t++) R.step(M, [0, 1].map((q) => (plan[i]?.p === q ? (plan[i].use ? { use: !t } : { dir: t ? null : plan[i].dir, grab: plan[i].grab }) : {})));
+      if (holds(M.players[p]) && !M.won) { beats = plan.slice(0, i); break; }
+    }
+    if (!ok(`there is a level where player ${p + 1} picks up an item to use`, beats, null)) continue;
+    await C.ev(`window.__cc.manual(true), window.__cc.start(${n}), true`); const before = await C.ev(tipsFor(9)); await C.ev(`window.__cc.start(${n}), true`); const wrong = await play(C, n, hit(C), lift(C), null, things, beats);
+    const held = (await C.state()).players.map((P) => +holds(P)).join(''), seen = await C.ev(tipsFor(9)), after = (await C.state()).players.map((P) => +holds(P)).join('');
+    await C.press('Escape'); const paused = await C.ev(tipsFor(3)); await C.ev(`document.getElementById('resumeBtn').click(), true`); const back = await C.ev(tipsFor(3)), end = (await C.state()).players.map((P) => +holds(P)).join('');
+    ok(`level ${n + 1}: once player ${p + 1} holds an item its key is shown on every tick, but not before, nor while paused`, !wrong && before.every((t) => t === '00') && held[p] === '1' && held === after && held === end && [...seen, ...back].every((t) => t === held) && paused.every((t) => t === '00'), wrong ?? { before, held, seen, after, paused, back, end });
   }
 
   // in real time: no winding the clock by hand

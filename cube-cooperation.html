@@ -1973,7 +1973,7 @@ const choose = (n) => { if (n < Rules.LEVELS.length) picked = n; };      // a cu
 const offer = (p) => { const on = view.state === 'play' && !S.won && (Two.at !== 'play' || p === Two.me) && Rules.blockBeside(S, p) >= 0; pads.offerGrab(p, on); $('tip' + p).classList.toggle('on', on); offerUse(p); };
 // what a player can do with what they hold: a button on a touch screen, the key on a keyboard. A shield works by itself
 function offerUse(p) {
-  const P = S.players[p], on = S.foes && view.state === 'play' && !S.won && !P.caught && (Two.at !== 'play' || p === Two.me) && (P.item === Rules.BUBBLE || P.item === Rules.ICE), k = on ? P.item : 0, ready = on && Rules.aim(S, p) >= 0, tip = $('tipu' + p);
+  const P = S.players[p], on = !!S.foes && view.state === 'play' && !S.won && !P.caught && (Two.at !== 'play' || p === Two.me) && (P.item === Rules.BUBBLE || P.item === Rules.ICE), k = on ? P.item : 0, ready = on && Rules.aim(S, p) >= 0, tip = $('tipu' + p);
   pads.offerUse(p, k, k && THING[k].svg + THING[k].name.toUpperCase(), k && THING[k].col, ready);
   tip.classList.toggle('on', on); tip.classList.toggle('dim', !ready); if (k && tip.lastElementChild.textContent !== THING[k].name) tip.lastElementChild.textContent = THING[k].name;
 }
