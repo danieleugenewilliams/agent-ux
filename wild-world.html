@@ -1591,7 +1591,12 @@ const Blur = {
   set() { const on = this.high && this.want(); if (on === this.on) return; this.on = on; if (!on) this.drop(); else this.fit(); },
   init() {
     this.sharpRT = new THREE.WebGLRenderTarget(4, 4, { format: THREE.RedFormat, depthBuffer: false, generateMipmaps: false });
-    this.sharp = new THREE.ShaderMaterial({ side: THREE.DoubleSide, depthTest: false, depthWrite: false, toneMapped: false, vertexShader: 'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 ); }', fragmentShader: 'void main() { gl_FragColor = vec4( 1.0 ); }' });
+    this.sharp = new THREE.ShaderMaterial({ side: THREE.DoubleSide, depthTest: false, depthWrite: false, toneMapped: false, uniforms: { mDepth: { value: Light.depthRT.depthTexture }, uNear: Light.uNear }, vertexShader: 'varying float vZ; void main() { vec4 p = modelViewMatrix * vec4( position, 1.0 ); vZ = - p.z; gl_Position = projectionMatrix * p; }', fragmentShader: `
+      uniform highp sampler2D mDepth; uniform highp vec2 uNear; varying highp float vZ;
+      void main() {   // (both are half the picture's size) not where something stands in front of it, as that is what's seen there
+        highp float d = texelFetch( mDepth, ivec2( gl_FragCoord.xy ), 0 ).r; if ( vZ > uNear.x * uNear.y / ( uNear.y - d * ( uNear.y - uNear.x ) ) * 1.02 + 0.1 ) discard;
+        gl_FragColor = vec4( 1.0 );
+      }` });
     this.U = { mShot: { value: null }, mSharp: { value: this.sharpRT.texture }, mDepth: { value: Light.depthRT.depthTexture }, uInv: Light.uInv, uNear: Light.uNear, uOne: { value: new THREE.Vector2() }, uGo: { value: new V3() }, uMost: { value: this.MOST } };
     this.mat = Light.flat(this.U, `
       uniform sampler2D mShot, mSharp; uniform highp sampler2D mDepth; uniform highp vec4 uInv; uniform highp vec2 uNear, uOne; uniform highp vec3 uGo; uniform float uMost;
@@ -2158,7 +2163,7 @@ const PROPS = {};
 const _pm = new THREE.Matrix4(), _pq = new THREE.Quaternion(), _pv = new V3(), _ps = new V3(), ZERO_M = new THREE.Matrix4().makeScale(0, 0, 0);
 for (const k of PROP_KINDS) {
   const d = PROP_DEFS[k], shapes = [0, 1].map((r) => { Parts.round = r; return d.build().build(true); }); if (HIDES[k]?.[3]) hideCorners(shapes[1]); const im = new THREE.InstancedMesh(shapes[0], undefined, d.cap * SLOTS);
-  im.userData.shapes = shapes; Surf.add('prop', im); if (HIDES[k]) im.layers.mask = LAYERS;   // (grass, ferns and flowers are too small to cast anything worth its cost)
+  im.userData.shapes = shapes; Surf.add('prop', im); if (HIDES[k]) im.layers.mask = LAYERS & ~(1 << SHARP);   // (grass, ferns and flowers are too small to cast anything worth its cost)
   im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   for (let i = 0; i < im.count; i++) im.setMatrixAt(i, ZERO_M);
   im.userData.capacity = im.count; im.count = 0;
