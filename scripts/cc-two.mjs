@@ -350,7 +350,8 @@ async function runPress(ok, A, B, R) {
   });
   await scene("a player has the pause panel up when the other's line drops: the panel comes back by itself, and its Leave leaves", 1, walk, async () => {
     await B.press('Escape'); await must('no pause', B.on('pause'), B); a.cut(); await must('the friend did not see it', B.on('wait'), A, B); const shown = await B.ev(`!!document.querySelector('#leaveBtn')?.getBoundingClientRect().width`);
-    const left = leavePause(B).then(() => null, (e) => e); a.mend(); const e = await left; if (e) throw e; return shown ? { leaveShownWhileWaiting: shown } : await A.on('wait') ? null : await A.two();
+    a.mend(); await must('never back together', B.until(`['play', 'pause'].includes(window.__cc.two.screen)`, 120000), A, B); const t = await B.two(); if (t.screen !== 'pause' || !t.paused) return { backOn: t };
+    await leavePause(B); return shown ? { leaveShownWhileWaiting: shown } : await A.on('wait') ? null : await A.two();
   });
 }
 
@@ -485,7 +486,7 @@ async function runJunk(ok, A, B, R) {
   await must('the stand-in was not let in', A.on('pick'), A); await A.ev('window.__cc.manual(true), window.__cc.start(0), true'); let n = 0; const run = (await A.two()).run, st = (o = {}) => ({ t: 'st', n: ++n, run, d: null, g: false, k: 0, kd: 0, u: 0, stop: false, ...o });
   w.put(st()); await A.until('window.__cc.two.friend.n === 1'); const S0 = pick(await A.state());
   for (const m of wreck) w.put(m ?? 'null');
-  for (const o of [{ d: 9 }, { d: -1 }, { d: '0' }, { d: 1.5 }, { d: {} }, { g: 1 }, { k: 'x' }, { k: -1 }, { k: null }, { kd: 4, k: 1 }, { u: 'x' }, { u: -1 }, { u: null }, { run: 'x' }, { stop: 'no' }, { n: 1e300 }, { n: -5 }, { n: null }, { n: 1e9 }]) { w.put({ ...st({ k: 1, d: 0 }), ...o }); await sleep(12); }
+  for (const o of [{ d: 9 }, { d: -1 }, { d: '0' }, { d: 1.5 }, { d: {} }, { g: 1 }, { k: 'x' }, { k: -1 }, { k: null }, { kd: 4, k: 1 }, { kg: 1 }, { kg: 'x' }, { kg: null }, { u: 'x' }, { u: -1 }, { u: null }, { run: 'x' }, { stop: 'no' }, { n: 1e300 }, { n: -5 }, { n: null }, { n: 1e9 }]) { w.put({ ...st({ k: 1, d: 0 }), ...o }); await sleep(12); }
   w.put(st({ run: run + 7, d: 0, k: 5 })); w.put(st({ s: { won: true }, at: 'pick', lv: 4, own: true, k: 5, won: true })); await A.until(`window.__cc.two.friend.n === ${n}`); await A.step(24); let S1 = await A.state();
   ok('a leader takes no notice of broken, made-up or old messages: nobody moved, nothing won, same cube', cells(S1) === cells(JSON.parse(S0)) && !S1.won && S1.level === 0 && await A.where() === 'play' && await quiet(A), [await A.two(), S1]);
   const n0 = n; w.put(st({ k: 5, n: 1, d: 0 })); w.put(st({ k: 6, kd: 0 })); ok('  and the next proper press still counts', await A.until('window.__cc.two.friend.tap === 0') && (await A.step(12), (await A.state()).players[1].y) === JSON.parse(S0).players[1].y - 1, [n0, await A.two(), await A.state()]);

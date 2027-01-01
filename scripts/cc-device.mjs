@@ -179,7 +179,7 @@ export async function leavePause(C) {
   let paused = false;
   for (let i = 0; i < 6; i++) {
     await must('neither in play nor paused', C.until(`['play', 'pause'].includes(window.__cc.two.screen)`, JUDGE), C);
-    if (await C.where() === 'play') { if (paused) throw new Error(`${C.name}: the pause was gone when the friend came back`); await C.press('Escape'); await must('Escape did not pause', C.until(`window.__cc.two.screen !== 'play'`), C); }
+    if (await C.where() === 'play') { if (paused) throw new Error(`${C.name}: the pause was gone when the friend came back`); await C.press('Escape'); await must('Escape did not pause', C.until(`window.__cc.two.screen !== 'play'`), C); paused = await C.ev('window.__cc.two.paused'); }
     const b = await C.ev(`(() => { const r = document.querySelector('#leaveBtn')?.getBoundingClientRect(); return { on: window.__cc.two.screen, at: r?.width ? [r.x + r.width / 2, r.y + r.height / 2] : null }; })()`);
     if (b.on !== 'pause') { console.log(`  ... ${C.name}: "${b.on}" instead of the pause panel: waiting for the friend`); continue; }
     paused = true; if (!b.at) throw new Error(`${C.name}: no Leave on the pause panel`);
