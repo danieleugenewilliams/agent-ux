@@ -1427,12 +1427,13 @@ const Air = {
         highp vec3 rel = mod( position * box + uGo * ( own.z > 0.5 ? 2.0 : 1.0 ) + uSway * vec3( sin( turn ), 0.25 * sin( turn * 2.0 ), cos( turn ) ) - uMid, box ) - box * 0.5;
         vec3 at = rel + uFrom, edge = smoothstep( 0.5, 0.36, abs( rel / box ) ); float off = length( at ), high = rel.y + uLevel;
         float a = uMost * edge.x * edge.y * edge.z * smoothstep( 2.0, 4.5, off ) * ( 1.0 - min( 1.0, off / uFogTo ) ) * clamp( ( uMuch - own.w ) * 8.0, 0.0, 1.0 );
-        if ( uWet > 0.5 ? high > -0.1 : high < 0.03 ) a = 0.0;   // each on its own side of the water
+        a *= uWet > 0.5 ? smoothstep( 0.1, 0.8, - high ) : smoothstep( 0.1, 0.4, high );   // each on its own side of the water
         vec2 c = at.xz - uCave.xy; c = vec2( c.x * uCave.z - c.y * uCave.w, c.x * uCave.w + c.y * uCave.z );   // (in the cave's own frame)
         if ( c.y < 1.0 && length( c - vec2( ${CAVE.hx.toFixed(1)}, ${CAVE.hz.toFixed(1)} ) ) < 14.0 ) a = 0.0;
         if ( uLook > 1.5 ) a *= 0.45 + 0.55 * ( 0.5 + 0.5 * sin( turn ) );   // a slow glow, never out and never a flash
         gl_Position = projectionMatrix * vec4( mat3( viewMatrix ) * at, 1.0 );
-        float px = uSize * ( 0.75 + 0.5 * own.x ) * uPixels / max( 0.1, gl_Position.w ); gl_PointSize = clamp( px, 1.6, uPixels * 0.035 ); a *= min( 1.0, px / 1.6 );
+        float px = uSize * ( 0.75 + 0.5 * own.x ) * uPixels / max( 0.1, gl_Position.w ); gl_PointSize = clamp( px, 4.0, uPixels * 0.035 ); px = min( 1.0, px / 4.0 ); a *= px * sqrt( px );   // (never so small that it twinkles from pixel to pixel: fainter instead)
+        vec2 rim = 1.0 - abs( gl_Position.xy ) / max( 0.1, gl_Position.w ); a *= smoothstep( 0.0, 0.08, min( rim.x, rim.y ) );   // (a point goes all at once as its middle leaves the screen)
         if ( a < 0.01 ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );
         vInk = vec4( mix( uA, uB, own.z ), a ); vLie = vec2( cos( turn + own.w * 6.0 ), sin( turn + own.w * 6.0 ) ); vThin = 0.35 + 0.3 * ( 0.5 + 0.5 * sin( turn * 2.0 + own.x * 6.0 ) );
       }`, fragmentShader: `
@@ -1441,7 +1442,7 @@ const Air = {
         vec2 p = gl_PointCoord * 2.0 - 1.0; float a;
         if ( uLook > 1.5 ) { float d = length( p ); a = max( 0.0, 1.0 - d ); a = a * a * 0.6 + smoothstep( 0.32, 0.12, d ); }
         else if ( uLook > 0.5 ) { p = vec2( p.x * vLie.x - p.y * vLie.y, p.x * vLie.y + p.y * vLie.x ); float w = vThin * ( 1.0 - p.x * p.x ); a = smoothstep( 0.0, 0.18, w - abs( p.y ) ); }
-        else a = smoothstep( 1.0, 0.35, length( p ) );
+        else { float d = max( 0.0, 1.0 - dot( p, p ) ); a = d * d * 1.5; }
         if ( a <= 0.0 ) discard;
         gl_FragColor = vec4( vInk.rgb, min( 1.0, a ) * vInk.a );
       }` }));
@@ -1452,9 +1453,9 @@ const Air = {
     this.under = new THREE.PerspectiveCamera(); this.under.matrixAutoUpdate = false; this.under.layers.set(MIRRORED);
     // the shafts: the way from the camera to each spot, in fourteen steps, then smoothed
     [this.stepRT, this.shaftRT] = [0, 1].map(() => new THREE.WebGLRenderTarget(4, 4, { format: THREE.RedFormat, depthBuffer: false, generateMipmaps: false }));
-    const S = SURF_U, W = this.W = { mDepth: { value: Light.depthRT.depthTexture }, uInv: Light.uInv, uNear: Light.uNear, uSunM: S.uSunM, mShadow: S.mShadow, mWave: S.mWave, uTime: S.uTime, uTurn: { value: new THREE.Matrix3() }, uEye: V(), uAt: V(), uSlant: { value: new THREE.Vector2(SUN_TO.x / SUN_TO.y, SUN_TO.z / SUN_TO.y) }, uWet: F(), uFloor: F(), uSlide: { value: new THREE.Vector2() }, mStep: { value: null } };
+    const S = SURF_U, W = this.W = { mDepth: { value: Light.depthRT.depthTexture }, uInv: Light.uInv, uNear: Light.uNear, uSunM: S.uSunM, mShadow: S.mShadow, mWave: S.mWave, uTime: S.uTime, uTurn: { value: new THREE.Matrix3() }, uEye: V(), uAt: V(), uSlant: { value: new THREE.Vector2(SUN_TO.x / SUN_TO.y, SUN_TO.z / SUN_TO.y) }, uWet: F(), uFloor: F(), uHill: V(), uSlide: { value: new THREE.Vector2() }, mStep: { value: null } };
     this.shaftMat = Light.flat(W, `
-      uniform highp sampler2D mDepth; uniform highp sampler2DShadow mShadow; uniform sampler2D mWave, mStep; uniform highp vec4 uInv; uniform highp vec2 uNear; uniform highp mat3 uSunM, uTurn; uniform highp vec3 uEye, uAt; uniform highp vec2 uSlant, uSlide; uniform highp float uTime; uniform float uWet, uFloor;
+      uniform highp sampler2D mDepth; uniform highp sampler2DShadow mShadow; uniform sampler2D mWave, mStep; uniform highp vec4 uInv; uniform highp vec2 uNear; uniform highp mat3 uSunM, uTurn; uniform highp vec3 uEye, uAt; uniform highp vec2 uSlant, uSlide; uniform highp vec3 uHill; uniform highp float uTime; uniform float uWet, uFloor;
       void main() {
         ivec2 p = ivec2( gl_FragCoord.xy ), q = p & 3; float lit = 0.0;
         if ( uWet < 0.0 ) {   // the second time round: the sixteen starts below, averaged
@@ -1471,10 +1472,10 @@ const Air = {
             lit += deep * smoothstep( 1.05, 1.45, a );
           } else {   // the air: gaps in the leaves, the same all the way along the sun's light
             highp vec3 s = uEye + at, c = uSunM * s + 0.5; c.z -= 0.0005; highp vec2 gap = c.xy * ${(SHADOW_HALF * 2).toFixed(1)} + uSlide;
-            lit += ( 1.0 - texture( mShadow, c ) ) * smoothstep( 0.52, 0.7, texture2D( mWave, gap / ${GAP_M.toFixed(1)} ).z ) * exp( - max( 0.0, s.y - uFloor ) * 0.1 ) * smoothstep( 2.0, 7.0, far );
+            lit += ( 1.0 - texture( mShadow, c ) ) * smoothstep( 0.52, 0.7, texture2D( mWave, gap / ${GAP_M.toFixed(1)} ).z ) * exp( - max( 0.0, s.y - uFloor ) * 0.1 ) * smoothstep( 2.0, 7.0, far ) * smoothstep( 14.0, 19.0, length( at.xz - uHill.xy ) );   // (none in a cave: its roof is rock)
           }
         }
-        gl_FragColor = vec4( min( 1.0, lit * end / 14.0 * ( uWet > 0.5 ? 0.05 : 0.3 ) ), 0.0, 0.0, 1.0 );
+        gl_FragColor = vec4( min( 0.7, lit * end / 14.0 * ( uWet > 0.5 ? 0.05 : 0.3 ) ), 0.0, 0.0, 1.0 );
       }`);
     // and over the picture: added to it. Seen only inside Light.draw()
     this.glowU = { mShaft: { value: this.shaftRT.texture }, uOne: { value: new THREE.Vector2() }, uInk: V() };
@@ -1503,7 +1504,7 @@ const Air = {
     } else this.sunny = 0;
   },
   // the nearest cave whose hill the box could reach (there is at most one in a chunk, well inside it)
-  cave(x, z) { let best = null, d = 40; const i = Math.floor(x / CHUNK), j = Math.floor(z / CHUNK); for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) { const c = chunkCave(i + a, j + b); if (c) { const l = Math.hypot(c.mx - x, c.mz - z); if (l < d) { d = l; best = c; } } } return best; },
+  cave(x, z, d = 40) { let best = null; const i = Math.floor(x / CHUNK), j = Math.floor(z / CHUNK); for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) { const c = chunkCave(i + a, j + b); if (c) { const l = Math.hypot(c.mx - x, c.mz - z); if (l < d) { d = l; best = c; } } } return best; },
   // is there any water to mirror in? (the camera above it, and a loaded piece of the world with ground below the sea in the picture)
   waterInView() {
     if (camera.position.y < SEA) return false; camera.updateMatrixWorld(); _fr.setFromProjectionMatrix(_mm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
@@ -1523,7 +1524,7 @@ const Air = {
   },
   drawShafts() {
     const w = Math.ceil(renderer.domElement.width / 4), h = Math.ceil(renderer.domElement.height / 4), W = this.W, A = SURF_U.uSunAt.value, m = (v) => ((v % GAP_M) + GAP_M) % GAP_M; for (const T of [this.stepRT, this.shaftRT]) if (T.width !== w || T.height !== h) T.setSize(w, h);
-    W.uTurn.value.setFromMatrix4(camera.matrixWorld); W.uEye.value.copy(camera.position).sub(A); W.uAt.value.copy(camera.position); W.uFloor.value = P.y - A.y; W.uSlide.value.set(m(A.dot(SUN_X)), m(A.dot(SUN_Y))); this.glowU.uOne.value.set(1 / w, 1 / h);
+    W.uTurn.value.setFromMatrix4(camera.matrixWorld); W.uEye.value.copy(camera.position).sub(A); W.uAt.value.copy(camera.position); W.uFloor.value = P.y - A.y; { const c = this.cave(camera.position.x, camera.position.z, 60); if (c) W.uHill.value.set(c.mx - camera.position.x, c.mz - camera.position.z, 0); else W.uHill.value.set(1e5, 1e5, 0); } W.uSlide.value.set(m(A.dot(SUN_X)), m(A.dot(SUN_Y))); this.glowU.uOne.value.set(1 / w, 1 / h);
     Light.sheet.material = this.shaftMat; W.uWet.value = camera.position.y < SEA ? 1 : 0; W.mStep.value = null; Light.pass(this.stepRT, Light.sheetScene, Light.sheetCam, null);
     W.uWet.value = -1; W.mStep.value = this.stepRT.texture; Light.pass(this.shaftRT, Light.sheetScene, Light.sheetCam, null);
   },
