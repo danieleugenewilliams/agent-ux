@@ -33,6 +33,15 @@ The 3D pages load [three.js](https://threejs.org/) from the jsDelivr CDN and fon
 
 It runs `node --check` over each page's inline `<script>` blocks and exits non-zero on a syntax error. It does not catch runtime errors or a broken CDN import, so still open the page after a change.
 
+Robot Battle has its own checks (`scripts/rb-*.mjs`). To run the ones a change needs, after a `git fetch`:
+
+```sh
+node scripts/rb-changed.mjs --dry-run  # what it would run for what differs from origin/main, and why
+node scripts/rb-changed.mjs            # run them, up to two at a time, each with its own headless Chrome
+```
+
+It runs everything when the page itself, the shared core or a file it doesn't know changed. `--help` has the other options.
+
 ## Family Knockout
 
 A show of 12, 20 or 30 beans plays through race and survival rounds to a final, and the last bean standing wins the crown.
