@@ -434,7 +434,7 @@ const RUNS = {
       dusk(); for (const k in see) out.never[k + ' by night'] = see[k](); return out; })()`);
     for (const k of ['ears', 'leaves', 'ice']) { const o = r.high[k]; ok(`high: toward the sun it glows through ${k}: ${o[0]}% of those ${o[1]} pixels are lighter, and none darker`, o[0] >= EXPECT.glow[k] && o[1] > 300 && o[2] === 0, o); }
     for (const l of ['low', 'medium']) ok(`${l}: no glow at all`, Object.values(r[l]).every((o) => o[0] === 0 && o[1] > 300 && o[3] === 0), r[l]);
-    for (const [k, o] of Object.entries(r.never)) ok(`high, ${k}: no glow`, o[0] === 0 && o[1] > 100, o);
+    for (const [k, o] of Object.entries(r.never)) ok(`high, ${k}: no glow`, o[0] === 0 && o[1] > 100 && (o[3] === 0 || k.includes('behind')), o);   // (o[3]: an octopus has no ears to glow, so there the sun's amount itself)
   },
 
   async blur(C, url) {
