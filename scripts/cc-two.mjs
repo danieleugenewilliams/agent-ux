@@ -17,6 +17,9 @@
 //             device slowed down, both show every enemy in the same place at the same tick.
 //   drop    - in the middle of a level: the follower reloads, the leader reloads, the relay freezes, the relay is stopped and started
 //             again. Each time they join up again and the same puzzle goes on. Then each leaves, in turn.
+//   press   - a friend's key press while the line drops (#425). The script holds and cuts one device's line, so the order never depends on how busy the
+//             computer is: the press on its way, heard but not yet used, or made as the line goes. It must count once the two are back
+//             together, once only, and nothing may move that nobody pressed. Also Leave on the pause panel while the other's line drops.
 //   alone   - every way of ending up alone in the middle of a cube (either one leaves, closes or reloads the page, or loses the line),
 //             each followed by the other's own line dropping for a moment, dropping until the server has forgotten the room, and the
 //             server being started again. The one who stayed must have pictures that work and the same cube, and the two must end up
@@ -31,7 +34,7 @@
 //   touch   - at 8 phone and tablet sizes: every panel fits, and each device in play has one stick, clear of the room, for its own
 //             player. Then levels 1, 4 and all from 6 on by touch alone, a tablet and a phone together. The panel to pick a cube on also fits
 //             with at least 15 levels.
-// It waits for things to happen, not for fixed times. A run is stopped after 90 minutes, and the long ones say how far they are. Emulated touch and two browsers on one computer, not two real devices.
+// It waits for things to happen, not for fixed times; if it can't tell what became of a press, the run counts as not finished. A run is stopped after 90 minutes, and the long ones say how far they are. Emulated touch and two browsers on one computer, not two real devices.
 //
 // Usage:
 //   node scripts/cc-two.mjs                     # everything
@@ -45,7 +48,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { useRulesOf, loadRules, explore, planFor, proofFor, atRest, withLevels, oldPage, TEN } from './cc-solver.mjs';
 import { gameWith } from './cc-foes.mjs';
-import { useDevices, sleep, checker, relays, startRelay, lineTo, stopRelayWait, killAll, device, must, host, enter, join, together, stand, begin, pick, same, ARROW, play, cells, WASD, byKeys } from './cc-device.mjs';
+import { useDevices, sleep, checker, relays, startRelay, lineTo, stopRelayWait, killAll, device, must, host, enter, join, together, stand, begin, pick, same, ARROW, play, cells, WASD, byKeys, press, said, leavePause, CantJudge } from './cc-device.mjs';
 
 const RUN_TIMEOUT_MS = 90 * 60000, SAVE = 'cube-cooperation:v1';
 const args = process.argv.slice(2), runs = []; let target = null, shots = null;
@@ -55,7 +58,7 @@ for (let i = 0; i < args.length; i++) {
   else if (args[i] === '-h' || args[i] === '--help') { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\nimport ')[0]); process.exit(0); }
   else target = args[i];
 }
-if (!runs.length) runs.push('levels', 'live', 'things', 'foes', 'drop', 'alone', 'focus', 'doors', 'junk', 'seat', 'touch');
+if (!runs.length) runs.push('levels', 'live', 'things', 'foes', 'drop', 'press', 'alone', 'focus', 'doors', 'junk', 'seat', 'touch');
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), page = path.resolve(target ?? path.join(repo, 'cube-cooperation.html'));
 if (path.basename(page) !== 'cube-cooperation.html') { console.error('the page must be called cube-cooperation.html: the relay serves its folder'); process.exit(2); }
 try { useRulesOf(page); } catch (e) { console.error(e.message); process.exit(2); }
@@ -234,7 +237,7 @@ async function runFoes(ok, A, B, R) {
   }
   // left alone while caught: nobody is stranded
   { let game = null, n = -1; for (n of levels) if ((game = gameWith(Rules, n, await proofFor(n), (S) => S.players[0].caught && !S.players[1].caught, 2, 29))) break;
-    await begin(L, F, n); const bad = await play(L, F, devs, n, { beats: game.beats, to: game.at + 1, mishaps: true }); await B.press('Escape'); await B.on('pause'); await B.tap('#leaveBtn'); await B.on('title');
+    await begin(L, F, n); const bad = await play(L, F, devs, n, { beats: game.beats, to: game.at + 1, mishaps: true }); await leavePause(B);
     const waits = await A.on('wait') && (await A.state()).players[0].caught && /cube is safe/.test(await A.text()); await A.shot('laptop-caught-alone'); await A.tap('[data-a=leave]'); const home = await A.on('title'); await A.tap('#playBtn'); const plays = await A.on('play') && !(await A.state()).players[0].caught && !(await A.two()).sid;
     ok('a caught player whose friend leaves is shown pictures to bring them back, and can go to the title and play on one screen', !bad && waits && home && plays, { bad, waits, home, plays, two: await A.two() }); }
 
@@ -285,13 +288,70 @@ async function runDrop(ok, A, B, R) {
   ok('  started again, it has forgotten the room: the leader gets new pictures and the other is asked for them', await L.on('wait', 60000) && await F.on('join', 60000) && /new pictures/.test(await F.text()), [await L.two(), await F.two()]); await F.shot('laptop-new-pictures');
   code = (await L.two()).code; await enter(F, code); ok('  and with those they carry on', await A.on('play') && await B.on('play') && puzzle(await F.state()) === P, [await A.two(), await B.two()]); await on('  new room');
 
-  await F.press('Escape'); await F.on('pause'); await F.tap('#leaveBtn');
+  await leavePause(F);
   ok('the follower leaves: back on its own title page, and the leader is told', await F.on('title') && !(await F.two()).sid && await L.on('wait') && /Your friend left/.test(await L.text()), [await F.two(), await L.text()]);
-  await join(F, code); await F.on('play'); await L.on('play'); P = puzzle(await L.state()); await L.press('Escape'); await L.on('pause'); await L.tap('#leaveBtn');
+  await join(F, code); await F.on('play'); await L.on('play'); P = puzzle(await L.state()); await leavePause(L);
   ok('the leader leaves: the one who stays keeps the puzzle', await L.on('title') && await F.on('wait') && /Your friend left/.test(await F.text()) && puzzle(await F.state()) === P, await F.two());
   await join(L, code); ok('  and leads when somebody comes back', await F.on('play') && await L.on('play') && (await F.two()).own, [await F.two(), await L.two()]);
-  await L.press('Escape'); await L.on('pause'); await L.tap('#leaveBtn'); await F.on('wait'); await F.tap('[data-a=leave]'); await F.on('title'); await F.ev('window.__cc.manual(false), true'); await F.tap('#playBtn');
+  await leavePause(L); await F.on('wait'); await F.tap('[data-a=leave]'); await F.on('title'); await F.ev('window.__cc.manual(false), true'); await F.tap('#playBtn');
   ok('after leaving, one screen plays as before: both sets of keys, both players', await F.on('play') && await (async () => { const S = await F.state(); await F.key('down', 'ArrowUp'); await F.key('down', 'KeyW'); const r = await F.until(`(() => { const S = window.__cc.state; return S.players[0].y < ${S.players[0].y} && S.players[1].y < ${S.players[1].y}; })()`); await F.key('up', 'ArrowUp'); await F.key('up', 'KeyW'); return r; })(), await F.state());
+}
+
+// ---- press (#425)
+async function runPress(ok, A, B, R) {
+  const Rules = loadRules(), a = await lineTo(R), b = await lineTo(R), still = (S) => JSON.stringify([S.players.map((P) => [P.x, P.y, P.item, P.caught]), S.blocks.map((b) => [b.x, b.y]), S.foes?.map((F) => F.how)]); let code, run = 0;
+  // each page's own sockets, so that one can be lost in the same instant as a key goes down
+  for (const C of [A, B]) await C.send('Page.addScriptToEvaluateOnNewDocument', { source: `{ const W = window.WebSocket; window.__socks = []; window.WebSocket = class extends W { constructor(...a) { super(...a); window.__socks.push(this); } }; }` });
+  const both = async (what) => { for (const C of [A, B]) await must(what, C.on('play', 120000), A, B); };
+  const start = async (n, to) => {
+    a.mend(); b.mend(); await A.open(a.url); await B.open(b.url); code = await host(A); await join(B, code); for (const C of [A, B]) await must('they did not meet', C.on('pick'), A, B);
+    await begin(A, B, n); await B.ev('window.__cc.manual(true), true'); const wrong = await play(A, B, [A, B], n, { to }); if (wrong) throw new Error('could not play: ' + JSON.stringify(wrong));
+  };
+  const again = async (l) => { l.cut(); await must('the line did not drop', (l === a ? A : B).on('back'), A, B); await must('the friend did not see it', (l === a ? B : A).on('wait'), A, B); l.mend(); await both('they did not meet again'); await fresh(); };
+  const fresh = async () => must('no word from the friend', A.until('window.__cc.two.friend?.n >= 0 && window.__cc.two.friend.k !== null'), A, B);
+  const counted = (k, was) => must('the page did not count the press', (async () => { for (const t = Date.now(); Date.now() - t < 30000; await sleep(20)) if (count(k) > was) return true; return false; })(), B);
+  const count = (k) => said(B)?.[k] ?? 0;
+  // the press is with the leader, does what it does without a drop, once, and the level can then be finished from there
+  const lands = async (n, i, s, beats, want) => {
+    const f = (await A.two()).friend; if (!(s.use ? f.use : f.tap === s.dir && f.g === !!s.grab)) return { lost: s, friend: f };
+    await A.step(12); const S = await A.state(), got = still(S); await A.step(24); if (got !== want) return { wanted: want, got };
+    if (still(await A.state()) !== got && !Rules.LEVELS[n].foes) return { moved: 'twice', got, then: still(await A.state()) };
+    return n === 1 ? play(A, B, [A, B], n, { beats, from: i + 1 }) : null;
+  };
+  const scene = async (name, n, i, f) => {
+    const t0 = Date.now(), beats = await planFor(n), s = beats?.[i]; let bad;
+    try { await start(n, i + 1); const want = still(await A.state()); await start(n, i); bad = await f({ n, i, s, beats, want, hand: byKeys(B, i), land: () => lands(n, i, s, beats, want) }); } catch (e) { if (e instanceof CantJudge) throw e; bad = String(e?.message || e); }
+    run++; ok(name, !bad, bad); console.log(`  ... ${name.slice(0, 100)}: ${bad ? 'FAIL' : 'ok'} (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
+  };
+  const plan = await planFor(1), walk = plan.findIndex((s, i) => i > 3 && s?.p === 1 && !s.grab && !s.use), pull = plan.findIndex((s) => s?.p === 1 && s.grab);
+  let use = null; for (let n = 2; n < Rules.LEVELS.length && !use; n++) if (Rules.LEVELS[n].foes) { const i = (await planFor(n))?.findIndex((s) => s?.p === 1 && s.use) ?? -1; if (i >= 0) use = [n, i]; }
+  if (!ok('there are beats to try: the friend walks, pulls and uses an item', walk >= 0 && pull >= 0 && use, { walk, pull, use })) return;
+
+  for (const [what, n, i] of [['a step', 1, walk], ['a step with grab held', 1, pull], ['the button for an item', ...use]]) {
+    for (const [whose, l] of [["the friend's line", () => b], ["the leader's line", () => a]]) await scene(`${what} is on its way when ${whose} drops: it counts when they are back together, once`, n, i, async ({ s, hand, land }) => {
+      const k = s.use ? 'u' : 'k', was = count(k); b.hold(); await hand.down(s); await counted(k, was); if (l() === a) { a.cut(); await must('the friend did not see it', B.on('wait'), A, B); b.cut(); await must('the line did not drop', B.on('back'), A, B); await hand.up(s); a.mend(); b.mend(); await both('they did not meet again'); await fresh(); } else { b.cut(); await must('the line did not drop', B.on('back'), A, B); await hand.up(s); b.mend(); await both('they did not meet again'); await fresh(); }
+      return land();
+    });
+    await scene(`${what} has been heard but not used yet when the line drops: it still counts, once`, n, i, async ({ s, hand, land }) => { const bad = await press(A, B, B, hand, s); if (bad) return bad; await hand.up(s); await again(b); return land(); });
+    await scene(`${what} is made in the same instant as the line drops: it counts when they are back together, once`, n, i, async ({ s, hand, land }) => {
+      // the key goes down and the socket is lost before the page does anything else
+      await B.ev(`(() => { let done = false; addEventListener('keydown', (e) => { if (done || ['Space', 'Enter'].includes(e.code)) return; done = true; window.__socks.at(-1).onclose(new CloseEvent('close')); }); return true; })()`);
+      await hand.down(s); await must('the line did not drop', B.until('window.__socks.length > 1'), A, B); await hand.up(s); await both('they did not meet again'); await fresh(); return land();
+    });
+    await scene(`${what} has already been used when the line drops: it does not count again`, n, i, async ({ s, hand, want }) => {
+      const bad = await press(A, B, B, hand, s); if (bad) return bad; await A.step(12); const was = still(await A.state()); await hand.up(s); await again(b); const f = (await A.two()).friend; if (f.tap !== null || f.use) return { phantom: f }; if (was !== want) return { want, was };
+      await A.step(24); return still(await A.state()) === was || Rules.LEVELS[n].foes ? null : { moved: 'again' };
+    });
+  }
+  for (const how of ['reloads', 'leaves']) await scene(`the friend's page ${how} with a press on its way and comes back: nothing moves that nobody pressed`, 1, walk, async ({ s, hand }) => {
+    const was = still(await A.state()), k = count('k'); b.hold(); await hand.down(s); await counted('k', k); await hand.up(s); b.free();
+    if (how === 'leaves') await leavePause(B); else await B.open(b.url); await must('nobody waits', A.on('wait'), A, B); await A.ev('window.__cc.step(24), true'); await join(B, code); await both('they did not meet again'); await fresh(); const f = (await A.two()).friend;
+    if (f.tap !== null || f.use) return { phantom: f }; await A.step(24); return still(await A.state()) === was ? null : { moved: true };
+  });
+  await scene("a player has the pause panel up when the other's line drops: the panel comes back by itself, and its Leave leaves", 1, walk, async () => {
+    await B.press('Escape'); await must('no pause', B.on('pause'), B); a.cut(); await must('the friend did not see it', B.on('wait'), A, B); const shown = await B.ev(`!!document.querySelector('#leaveBtn')?.getBoundingClientRect().width`);
+    const left = leavePause(B).then(() => null, (e) => e); a.mend(); const e = await left; if (e) throw e; return shown ? { leaveShownWhileWaiting: shown } : await A.on('wait') ? null : await A.two();
+  });
 }
 
 // ---- alone
@@ -307,7 +367,7 @@ async function runAlone(ok, A, B, R) {
     const [a, b] = wires.get(S); a.mend(); b.mend(); await A.open(a.url); await B.open(b.url); const code = await host(A); await join(B, code); await must('they did not meet', A.on('pick'), A, B); await must('they did not meet', B.on('pick'), A, B);
     await begin(A, B, 1); await B.ev('window.__cc.manual(true), true'); const wrong = await play(A, B, [A, B], 1, { to: 6 }); if (wrong) throw new Error('could not play: ' + JSON.stringify(wrong)); return { code, a, b, P: puzzle(await A.state()), sid: (await A.two()).sid };
   };
-  const leave = async (C) => { await C.press('Escape'); await C.on('pause'); await C.tap('#leaveBtn'); await C.on('title'); };
+  const leave = leavePause;
   const has = async (C, g) => { const t = await C.two(); return t.sid === g.sid && t.at === 'play' && puzzle(await C.state()) === g.P; };
   // the one with the cube shows pictures, says it is safe, and it is
   const waits = async (C, g, code) => { if (!(await C.on('wait', 20000))) return { wanted: 'wait', two: await C.two(), text: await C.text() }; const t = await C.two(); return await has(C, g) && t.code && (code === undefined || (JSON.stringify(t.code) === JSON.stringify(g.code)) === code) && /cube is safe/.test(await C.text()) ? null : { two: t, text: await C.text(), S: await C.state() }; };
@@ -317,7 +377,7 @@ async function runAlone(ok, A, B, R) {
     if (x.own === y.own || x.me === y.me || (leader && leader !== L) || !(await has(A, g)) || !(await has(B, g))) return { x, y, A: await A.state(), B: await B.state() };
     await L.ev('window.__cc.manual(true), true'); await F.ev('window.__cc.manual(true), true'); return play(L, F, x.me === 0 ? [A, B] : [B, A], 1, { from: 6, to: 9 });
   };
-  const scene = async (name, f) => { const t0 = Date.now(); let bad; try { bad = await f(); } catch (e) { bad = String(e?.message || e); } ok(name, !bad, bad); console.log(`  ... ${name.slice(0, 90)}: ${bad ? 'FAIL' : 'ok'} (${((Date.now() - t0) / 1000).toFixed(0)} s)`); await A.send('Page.navigate', { url: 'about:blank' }); await B.send('Page.navigate', { url: 'about:blank' }); };
+  const scene = async (name, f) => { const t0 = Date.now(); let bad; try { bad = await f(); } catch (e) { if (e instanceof CantJudge) throw e; bad = String(e?.message || e); } ok(name, !bad, bad); console.log(`  ... ${name.slice(0, 90)}: ${bad ? 'FAIL' : 'ok'} (${((Date.now() - t0) / 1000).toFixed(0)} s)`); await A.send('Page.navigate', { url: 'about:blank' }); await B.send('Page.navigate', { url: 'about:blank' }); };
 
   for (const [who, Y, X] of [['the leader', A, B], ['the follower', B, A]]) for (const how of ['leaves', 'closes the page', 'reloads', 'loses the line']) for (const then of ['drops for a moment', 'drops until the room is forgotten', 'sees the server started again']) {
     await scene(`${who} ${how}; then the other ${then}: the cube is kept, with pictures that work, and they carry on`, async () => {
@@ -572,7 +632,7 @@ async function runFocus(ok, A, B, R) {
 }
 
 async function main() {
-  const all = [], unfinished = [], jobs = { levels: runLevels, live: runLive, things: runThings, foes: runFoes, drop: runDrop, alone: runAlone, focus: runFocus, doors: runDoors, junk: runJunk, seat: runSeat, touch: runTouch };
+  const all = [], unfinished = [], jobs = { levels: runLevels, live: runLive, things: runThings, foes: runFoes, drop: runDrop, press: runPress, alone: runAlone, focus: runFocus, doors: runDoors, junk: runJunk, seat: runSeat, touch: runTouch };
   for (const run of runs) {
     if (!jobs[run]) { unfinished.push(run + ': unknown run'); continue; }
     if (run !== 'junk') for (let n = 0; n < loadRules().LEVELS.length; n++) await planFor(n);    // found first, so the time limit is only for playing
