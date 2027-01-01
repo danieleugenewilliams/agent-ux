@@ -26,6 +26,9 @@
 //               real course, orbs and all
 //   windows   - the first and the last robot section of each seed, from the cube before it to the cube after it: no robot press
 //               has a timing window under 100 ms
+//   cube      - no cube jump a player has to make in Endless has under 100 ms to press it (#413): every pattern of the cube's
+//               followed by every pattern, and every cube section of each seed. See requiredWindow: unlike `windows`, it
+//               doesn't judge one run of the solver's, which may press a jump so late that the next one looks tight
 //   portals   - in Chrome: a run through two full cycles of portals, restarted with the R key, draws every world, shows Sprocket
 //               in THE FOUNDRY, and the counts of geometries, textures, programs, scene objects and JS heap don't pile up
 //
@@ -281,10 +284,75 @@ function pairLevel(g, A, B) {
   for (const k of [A, B]) { let first = true; e.r = () => first ? (first = false, PATTERNS[k]) : 0.99; b += e.robotChunk(b, 1); }   // (0.99: no coins)
   e.portal(b + 1, 'cube'); e.run(b + 4, 's.'); e.finish(b + 10); e.endless = false; return e;
 }
+// The smallest timing window a player needs in a stretch of cube, in ms (333 at most, and 0 if it can't be passed): the largest T
+// for which someone who taps anywhere in spans T long still gets through. From each state the player waits, or picks T
+// decisions in a row to tap in, each of which must jump and leave a state that T still gets through. So a jump nobody needs
+// costs nothing, and a jump can't look wide by needing a perfect one before it. A tap is one decision long and counts up to
+// 90 ms before landing, as in the game. Nothing is rounded or dropped: every state the cube can be in is kept.
+const TOP_W = 20;
+function requiredWindow(g, lv, fromBeat, toBeat) {
+  const end = toBeat * g.TPB, DEAD = { dead: true }, s0 = g.newSim(lv); s0.ev = null;
+  while (s0.x < fromBeat * g.TPB) { for (let i = 0; i < g.STEPS_PER_DECISION; i++) s0.x += g.SPEED * g.DT; s0.step += g.STEPS_PER_DECISION; }   // on the floor, in step with a real run
+  s0.pi = lv.portals.filter(p => p.x <= s0.x).length;
+  const key = s => `${s.y}|${s.vy}|${+s.ground}${+s.hold}|${s.buf > 0 ? s.buf.toFixed(4) : 0}|${s.padCd > 0 ? s.padCd.toFixed(4) : 0}`;
+  const layers = [[{ s: s0 }]];
+  for (let L = layers[0]; L.length && L[0].s.x < end; layers.push(L)) {
+    const next = new Map(), go = (s, held) => {
+      const n = g.advance(s, held, lv); if (n.dead) return [DEAD, false];
+      const k = key(n); let c = next.get(k); if (!c) next.set(k, c = { s: n }); return [c, n.jumps > s.jumps];
+    };
+    for (const q of L) { [q.wait, q.waitJ] = go(q.s, false); if (!q.s.hold) [q.tap, q.tapJ] = go(q.s, true); }
+    L = [...next.values()];
+  }
+  for (const q of layers.pop()) q.w = TOP_W;
+  const tapped = q => {   // what a tap here is good for: 0 if it dies or never jumps
+    if (q.tap.dead) return 0;
+    let j = q.tapJ; for (let r = q.tap; !j && !r.dead && r.wait && r.s.buf > 0; r = r.wait) j = r.waitJ;
+    return j ? q.tap.w : 0;
+  };
+  for (let L; (L = layers.pop());) for (const q of L) {
+    q.w = q.wait.dead ? 0 : q.wait.w;
+    for (let T = 1, least = TOP_W, r = q; T <= TOP_W && !r.dead && r.tap; T++, r = r.wait) { least = Math.min(least, tapped(r)); if (least < T) break; q.w = Math.max(q.w, T); }
+    if (q.s === s0) return Math.round(q.w * dec(g) * 1000);
+  }
+}
+// Every cube pattern Endless draws at any difficulty, taken from the page's own chunk(): its objects from beat 0, and its length.
+function cubePatterns(g) {
+  const found = new Map();
+  for (const b of [100, 300, 600, 1000, 1800]) for (let pick = 0.005; pick < 1; pick += 0.01) {
+    const e = new g.Endless(1); let first = true; e.cursor = b; e.nextOrange = e.nextGreen = Infinity; e.r = () => first ? (first = false, pick) : 0.99; e.chunk();
+    const objs = e.objs.filter(o => o.t !== 'coin').map(o => ({ ...o, x: o.x - b * g.TPB })), len = e.cursor - b, k = JSON.stringify([len, objs]);
+    const n = t => objs.filter(o => o.t === t).length, name = [[n('spike'), 'spike'], [n('block'), 'block'], [n('pad'), 'pad']].filter(x => x[0]).map(x => x.join(' ')).join(' + ') + ` in ${len} beats`;
+    if (!found.has(k)) found.set(k, { name, len, objs });
+  }
+  return [...found.values()];
+}
+// Cube patterns back to back as a level of their own, and the smallest window they need.
+function patternsWindow(g, list, at = 8) {
+  const lv = new g.Level('cube', 'cube patterns', '', ''); let b = at;
+  for (const p of list) { for (const o of p.objs) lv.add({ ...o, x: o.x + b * g.TPB }); b += p.len; }
+  lv.portal(b + 1, 'ship'); return requiredWindow(g, lv, at - 1.5, b + 1);
+}
+// The cube's sections in an Endless course: from when it is back on the floor after a portal (or the start) to the next portal.
+const cubeSections = (g, e, beats) => [{ x: 0, m: 0 }, ...e.portals].flatMap((p, i) => g.MODES[p.m] === 'cube' && e.portals[i] && e.portals[i].x < beats * g.TPB ? [{ from: p.x / g.TPB + 1.5, to: e.portals[i].x / g.TPB }] : []);
+function cubeChecks(g) {
+  // A window can be a decision narrower at another start, as a beat isn't a whole number of decisions (13 beats are): a pair
+  // within two decisions of the floor is tried from all 13.
+  const pairWindow = (a, b) => { let ms = patternsWindow(g, [a, b]); if (ms < E_MIN_MS + 35) for (let k = 1; k < 13; k++) ms = Math.min(ms, patternsWindow(g, [a, b], 8 + k)); return ms; };
+  const t0 = Date.now(), P = cubePatterns(g), pairs = P.flatMap(a => P.map(b => ({ name: `${a.name}, then ${b.name}`, ms: pairWindow(a, b) }))), least = Math.min(...pairs.map(p => p.ms));
+  check(`the cube's ${P.length} patterns, each followed by each (${pairs.length} pairs): smallest window a player needs ${least} ms (${pairs.find(p => p.ms === least).name}), at least ${E_MIN_MS}`, P.length >= 9 && least >= E_MIN_MS, { patterns: P.map(p => p.name), tight: pairs.filter(p => p.ms < E_MIN_MS) });
+  const row = { len: 2, objs: [0.5, 1.5, 2.5].map(x => ({ t: 'spike', x, y: 0, f: false, w: 1 })) }, tight = patternsWindow(g, [row]);
+  check(`the same measure finds a row of three spikes too tight (${tight} ms)`, tight > 0 && tight < E_MIN_MS, tight);
+  for (const seed of E_SEEDS) {
+    const e = noOrbs(g, seed, E_BEATS + 200), secs = cubeSections(g, e, E_BEATS).map(q => ({ ...q, ms: requiredWindow(g, e, q.from, q.to) })), mn = Math.min(...secs.map(q => q.ms));
+    check(`seed ${seed}: ${secs.length} cube sections, smallest window a player needs ${mn} ms (the section at beat ${secs.find(q => q.ms === mn)?.from}), at least ${E_MIN_MS}`, secs.length >= 20 && mn >= E_MIN_MS, secs.filter(q => q.ms < E_MIN_MS));
+  }
+  log(`    cube checks: ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+}
 let portalPath = null;   // for the browser: a run through two cycles of portals
 function endlessPart() {
   log('endless: robot sections');
-  const t0 = Date.now(), g = loadGame(fs.readFileSync(page, 'utf8'), page), smallest = [], cubes = [];
+  const t0 = Date.now(), g = loadGame(fs.readFileSync(page, 'utf8'), page), smallest = [];
   for (const seed of E_SEEDS) {
     const e = noOrbs(g, seed, E_BEATS + 200), secs = robotSections(g, e, E_BEATS), modes = e.portals.filter(p => p.x < E_BEATS * g.TPB).map(p => g.MODES[p.m]);
     const others = modes.filter(m => m !== 'cube' && m !== 'robot').length;
@@ -307,9 +375,8 @@ function endlessPart() {
     const tapped = full.filter(q => tapOnly(g, sectionLevel(g, e, q).lv, 160).ok);
     check(`seed ${seed}: a robot that only taps can't get through any of its ${full.length} full robot sections`, full.length && !tapped.length, tapped.map(q => q.from));
     for (const q of [full[0], full[full.length - 1]]) {
-      const { lv, from, to } = sectionLevel(g, e, q), w = g.solve(lv, { windows: true });
+      const { lv, from } = sectionLevel(g, e, q), w = g.solve(lv, { windows: true });
       const rw = (w.windows || []).filter(x => x.mode === 'robot'), mn = rw.length ? Math.min(...rw.map(x => x.ms)) : null, at = rw.find(x => x.ms === mn);
-      cubes.push(...(w.windows || []).filter(x => x.mode === 'cube' && (x.beat < from || x.beat > to)).map(x => x.ms));
       if (mn !== null) smallest.push(mn);
       check(`seed ${seed}, the robot section at beat ${q.from}: ${rw.length} presses, smallest window ${mn} ms (beat ${at && +(at.beat - from + q.from).toFixed(2)}), at least ${E_MIN_MS}`, w.ok && mn !== null && mn >= E_MIN_MS, { ok: w.ok, far: w.far, rw });
     }
@@ -319,7 +386,8 @@ function endlessPart() {
     const w = g.solve(pairLevel(g, 'pit', k), { windows: true }), ms = (w.windows || []).filter(x => x.mode === 'robot').map(x => x.ms), mn = ms.length ? Math.min(...ms) : null;
     check(`the pit, then ${k}, at full difficulty: smallest window ${mn} ms, at least ${E_MIN_MS}`, w.ok && mn !== null && mn >= E_MIN_MS, w.windows);
   }
-  log(`    smallest robot window ${Math.min(...smallest)} ms; smallest cube window just before or after a robot section ${Math.min(...cubes)} ms`);
+  log(`    smallest robot window ${Math.min(...smallest)} ms`);
+  cubeChecks(g);
   const e = noOrbs(g, E_PORTAL_SEED, 700), secs = robotSections(g, e, 700);
   if (secs.length >= 2) { const r = solveCourse(g, e, secs[1].to + 4); if (r.ok) portalPath = { seed: E_PORTAL_SEED, path: r.path, portals: e.portals.filter(p => p.x <= secs[1].to * g.TPB).map(p => p.x), modes: e.portals.filter(p => p.x <= secs[1].to * g.TPB).map(p => p.m), half: e.portals.findIndex(p => p.x === secs[0].next.x) }; }
   check(`a run through two cycles of portals for the browser (${portalPath?.portals.length} portals, seed ${E_PORTAL_SEED})`, !!portalPath, secs);
