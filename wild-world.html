@@ -867,6 +867,11 @@ const EFFECTS = [
   { id: 'skyLight', low: false, medium: true, high: true, set(v) { Light.sky = v ? 1 : 0; } },
   { id: 'shadows', low: 0, medium: 1024, high: 2048, set(v) { Light.setShadows(v); } },
   { id: 'occlusion', low: 'none', medium: 'baked', high: 'screen', set(v) { Light.setOcclusion(v); } },
+  // the air and the water (Air, below): how many bits of pollen, leaves, snow and so on drift round the camera, the shore seen in the
+  // water, and the sun's shafts through the trees' shade and down into the sea
+  { id: 'particles', low: 48, medium: 150, high: 300, set(v) { Air.setCount(v); } },
+  { id: 'mirror', low: false, medium: false, high: true, set(v) { Air.setMirror(v); } },
+  { id: 'shafts', low: false, medium: false, high: true, set(v) { Air.setShafts(v); } },
   { id: 'grade', low: true, medium: true, high: true, set(v) { Quality.graded = v; if (!v) { sun.color.set(0xfff2d6); hemi.color.set(0xffffff); hemi.groundColor.set(0x6a8f4a); } } },
   // sharpness: the 3D picture's pixels for each screen pixel: the screen's own up to cap, times scale (the buttons and words stay sharp).
   // Medium is what every device had before the levels; Low has 28% fewer pixels than that on any screen
@@ -943,8 +948,9 @@ const radialFog = (sh) => { sh.vertexShader = sh.vertexShader.replace('#include 
 // before #400's surfaces) all of it counted as 240 m away, and it was drawn as plain fog, close up too.
 const waterFog = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <fog_fragment>', THREE.ShaderChunk.fog_fragment.replace(/vFogDepth/g, 'length( vViewPosition )')); };
 MAT.onBeforeCompile = radialFog;
-// #400: what the light's own passes draw: 1, what casts a shadow; 2, what darkens the corners around it. The picture itself is layer 0
-const CASTS = 1, CORNERS = 2, LAYERS = 1 | 1 << CASTS | 1 << CORNERS;
+// #400: what the light's own passes draw: 1, what casts a shadow; 2, what darkens the corners around it; 3, what the water mirrors (the
+// ground, the props and the animals: nothing that is only there to show you something). The picture itself is layer 0
+const CASTS = 1, CORNERS = 2, MIRRORED = 3, LAYERS = 1 | 1 << CASTS | 1 << CORNERS | 1 << MIRRORED;
 // W4 (#166): the octopus in its ink, see-through (its shader is warmed up with the thumbnails, so the first ink doesn't stall)
 const INK_MAT = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, transparent: true, opacity: 0.35, depthWrite: false });
 INK_MAT.onBeforeCompile = radialFog;
@@ -1013,7 +1019,8 @@ const SOIL_M = 512, SOIL_N = 1024;   // the ground's baked dark spots: a map of 
 const SURF_U = { uNoise: { value: 0 }, uNormal: { value: 0 }, uRough: { value: 0 }, uTime: { value: 0 }, mWave: { value: MAPS.nW },
   // the light: how much of each there is, the sky's colours now, and the maps
   uSky: { value: 0 }, uShadow: { value: 0 }, uBaked: { value: 0 }, uScreen: { value: 0 }, uHorizon: { value: new THREE.Color() }, uZenith: { value: new THREE.Color() }, uLand: { value: new THREE.Color() }, uGlow: { value: new THREE.Color() },
-  uSunTo: { value: new THREE.Vector3() }, uSunM: { value: new THREE.Matrix3() }, uSunAt: { value: new THREE.Vector3() }, uSoilAt: { value: new THREE.Vector2() }, uTexel: { value: 1 }, mShadow: { value: null }, mSoil: { value: null }, mScreen: { value: null } };
+  uSunTo: { value: new THREE.Vector3() }, uSunM: { value: new THREE.Matrix3() }, uSunAt: { value: new THREE.Vector3() }, uSoilAt: { value: new THREE.Vector2() }, uTexel: { value: 1 }, mShadow: { value: null }, mSoil: { value: null }, mScreen: { value: null },
+  uMirror: { value: 0 }, uMirrorAt: { value: new THREE.Vector2() }, mMirror: { value: null } };
 const SURF_VERT = `
 #ifdef WW_WATER
 	varying highp vec2 vAt;
@@ -1066,7 +1073,7 @@ uniform float uNoise, uNormal, uRough, uTime;
 	varying vec3 vLit;
 #endif
 #ifdef WW_WATER
-	varying highp vec2 vAt; uniform sampler2D mWave;
+	varying highp vec2 vAt; uniform sampler2D mWave, mMirror; uniform float uMirror; uniform highp vec2 uMirrorAt;
 #else
 	varying vec4 vSurf; varying highp vec3 vAt; varying float vPatch; uniform sampler2D mHigh, mLeanA, mLeanB;
 #endif
@@ -1125,7 +1132,7 @@ const SURF_LIGHT_END = `
 	// the water gives the sky back further off, where you look along it. Near you it stays clear, and it never takes the ripples' shape: you
 	// look through it for swimmers (#421)
 	if ( uSky > 0.0 ) { vec3 out1 = inverseTransformDirection( reflect( - geometryViewDir, normalize( ( viewMatrix * vec4( lean.x * 0.15, 1.0, lean.y * 0.15, 0.0 ) ).xyz ) ), viewMatrix );
-		radiance += uSky * see * smoothstep( 14.0, 45.0, length( vViewPosition ) ) * 1.6 * skyAt( out1, 0.1 ); }
+		radiance += uSky * ( 1.0 - uMirror ) * see * smoothstep( 14.0, 45.0, length( vViewPosition ) ) * 1.6 * skyAt( out1, 0.1 ); }
 #else
 	if ( uSky > 0.0 ) {
 		vec3 up1 = inverseTransformDirection( geometryNormal, viewMatrix );
@@ -1195,12 +1202,22 @@ const SURF_FRAG_NORMAL = `#include <normal_fragment_maps>
 		normal = normalize( normal + ( viewMatrix * vec4( lean.x, 0.0, lean.y, 0.0 ) ).xyz );
 	#endif
 #endif`;
+// High: the shore and the sky in the water, from Air's picture of them (already in screen colours, so it goes in after the water's own are).
+// Only further off and where you look along the water: near you and from above it stays clear, so a swimmer shows (#421)
+const SURF_MIRROR = `#include <colorspace_fragment>
+	if ( uMirror > 0.0 ) {
+		float off = length( vViewPosition ), flatly = 1.0 - abs( dot( normalize( vViewPosition ), ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz ) );
+		float k = uMirror * see * MIRROR_MOST * smoothstep( 7.0, 26.0, off ) * flatly * flatly * flatly;
+		vec3 back = texture2D( mMirror, vec2( 1.0, 0.0 ) + gl_FragCoord.xy * uMirrorAt * vec2( -1.0, 1.0 ) + lean * vec2( 0.03, 0.05 ) ).rgb;
+		gl_FragColor = mix( gl_FragColor, vec4( back, 1.0 ), k );
+	}`.replace('MIRROR_MOST', '0.62');
 const surfShader = (maps, low) => (sh) => {
   ('WW_WATER' in sh.defines ? waterFog : radialFog)(sh); Object.assign(sh.uniforms, SURF_U, maps);
   sh.vertexShader = sh.vertexShader.replace('#include <common>', SURF_VERT).replace('#include <begin_vertex>', SURF_VERT_AT);
   sh.fragmentShader = sh.fragmentShader.replace('#include <common>', SURF_FRAG).replace('#include <color_fragment>', SURF_FRAG_COLOR).replace('#include <roughnessmap_fragment>', SURF_FRAG_ROUGH).replace('#include <normal_fragment_maps>', SURF_FRAG_NORMAL)
     // wet sand, ice and water give back more of the sun than dry things do
     .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n\tmaterial.specularColor *= 0.3 + shine * 4.0;');
+  if (!low && 'WW_WATER' in sh.defines) sh.fragmentShader = sh.fragmentShader.replace('#include <colorspace_fragment>', SURF_MIRROR);
   if (!low) sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_begin>', SURF_LIGHT).replace('#include <lights_fragment_end>', SURF_LIGHT_END);
   if (low) for (const c of LOW_LIGHT) sh.fragmentShader = sh.fragmentShader.replace(`#include <${c}>`, c === 'lights_fragment_begin' ? 'reflectedLight.directDiffuse = diffuseColor.rgb * vLit;' : '');
 };
@@ -1218,7 +1235,7 @@ const Surf = {
     }
   },
   wear(kind, mesh, rich) { mesh.material = this.mats[kind][rich ? 'rich' : 'low']; if (mesh.userData.shapes) mesh.geometry = mesh.userData.shapes[rich ? 1 : 0]; },
-  add(kind, mesh) { if (kind === 'ground') mesh.layers.enable(CORNERS); this.meshes[kind].add(mesh); this.wear(kind, mesh, this.rich); return mesh; },
+  add(kind, mesh) { if (kind === 'ground') { mesh.layers.enable(CORNERS); mesh.layers.enable(MIRRORED); } if (kind === 'prop') mesh.layers.enable(MIRRORED); this.meshes[kind].add(mesh); this.wear(kind, mesh, this.rich); return mesh; },
   drop(kind, mesh) { this.meshes[kind].delete(mesh); },
   // an effect's row sets its own amount; the material that catches the light is only there for the levels that use it
   set(u, v) { SURF_U[u].value = v ? 1 : 0; const rich = SURF_U.uNormal.value + SURF_U.uRough.value > 0; if (rich !== this.rich) { this.rich = rich; for (const k in this.meshes) for (const m of this.meshes[k]) this.wear(k, m, rich); } },
@@ -1236,13 +1253,13 @@ Surf.init();
 // The passes are drawn before the picture, by Light.draw(). A picture drawn any other way has no screen part (uScreen is 0 outside it).
 const SUN_TO = sun.position.clone().normalize(), SUN_X = new V3().crossVectors(new V3(0, 1, 0), SUN_TO).normalize(), SUN_Y = new V3().crossVectors(SUN_TO, SUN_X);
 const Light = {
-  sky: 0, strength: 0, size: 0, mode: 'none', passes: { shadow: 0, screen: 0 }, dirty: [], stale: true, spots: null, shadowRT: null, depthRT: null, aoRT: null, blurRT: null,
+  sky: 0, strength: 0, size: 0, mode: 'none', passes: { shadow: 0, screen: 0, mirror: 0, shafts: 0 }, dirty: [], stale: true, spots: null, shadowRT: null, depthRT: null, aoRT: null, blurRT: null,
   init() {
     const U = SURF_U; U.uSunTo.value.copy(SUN_TO);
     U.uSunM.value.set(...SUN_X.clone().multiplyScalar(0.5 / SHADOW_HALF).toArray(), ...SUN_Y.clone().multiplyScalar(0.5 / SHADOW_HALF).toArray(), ...SUN_TO.clone().multiplyScalar(-0.5 / SHADOW_DEEP).toArray());
     this.sunCam = new THREE.OrthographicCamera(-SHADOW_HALF, SHADOW_HALF, SHADOW_HALF, -SHADOW_HALF, 0, SHADOW_DEEP * 2); this.sunCam.layers.set(CASTS);
     this.eye = new THREE.PerspectiveCamera(); this.eye.matrixAutoUpdate = false; this.eye.layers.set(CORNERS);
-    for (const l of [hemi, sun]) { l.layers.enable(CASTS); l.layers.enable(CORNERS); }   // (the same lights in every pass, or three.js looks all the materials up again)
+    for (const l of [hemi, sun]) for (const n of [CASTS, CORNERS, MIRRORED]) l.layers.enable(n);   // (the same lights in every pass, or three.js looks all the materials up again)
     const target = (o, depth) => { const T = new THREE.WebGLRenderTarget(4, 4, { format: THREE.RedFormat, magFilter: THREE.NearestFilter, minFilter: THREE.NearestFilter, generateMipmaps: false, depthBuffer: !!depth, ...o }); if (depth) T.depthTexture = depth; return T; };
     const d1 = new THREE.DepthTexture(4, 4, THREE.UnsignedShortType); d1.compareFunction = THREE.LessEqualCompare; d1.magFilter = d1.minFilter = THREE.LinearFilter;
     this.shadowRT = target({}, d1); U.mShadow.value = d1;
@@ -1252,7 +1269,8 @@ const Light = {
     this.caster = depth(THREE.BackSide); this.corner = depth(THREE.FrontSide);
     const flat = (uniforms, fragmentShader) => new THREE.ShaderMaterial({ uniforms, depthTest: false, depthWrite: false, toneMapped: false, vertexShader: 'void main() { gl_Position = vec4( position.xy, 0.0, 1.0 ); }', fragmentShader });
     // for each spot, how much of what is near it (up to a metre or so) stands up in front of its surface
-    this.aoMat = flat({ mDepth: { value: this.depthRT.depthTexture }, uInv: { value: new THREE.Vector4() }, uNear: { value: new THREE.Vector2() } }, `
+    this.uInv = { value: new THREE.Vector4() }; this.uNear = { value: new THREE.Vector2() }; this.flat = flat;
+    this.aoMat = flat({ mDepth: { value: this.depthRT.depthTexture }, uInv: this.uInv, uNear: this.uNear }, `
       uniform highp sampler2D mDepth; uniform highp vec4 uInv; uniform highp vec2 uNear; ivec2 last;
       highp vec3 at( ivec2 p ) { p = clamp( p, ivec2( 0 ), last ); highp float d = texelFetch( mDepth, p, 0 ).r, z = uNear.x * uNear.y / ( uNear.y - d * ( uNear.y - uNear.x ) ); return vec3( ( ( vec2( p ) + 0.5 ) * uInv.zw * 2.0 - 1.0 ) * uInv.xy * z, - z ); }
       void main() {
@@ -1276,7 +1294,7 @@ const Light = {
     this.spots = new Uint8Array(SOIL_N * SOIL_N); const S = new THREE.DataTexture(this.spots, SOIL_N, SOIL_N, THREE.RedFormat); S.wrapS = S.wrapT = THREE.RepeatWrapping; S.magFilter = S.minFilter = THREE.LinearFilter; S.unpackAlignment = 1; S.needsUpdate = true; U.mSoil.value = S;
   },
   setShadows(n) { this.size = n; if (!n) { this.strength = SURF_U.uShadow.value = 0; this.shadowRT.dispose(); } else { this.shadowRT.setSize(n, n); SURF_U.uTexel.value = 1 / n; } },
-  setOcclusion(v) { this.mode = v; SURF_U.uBaked.value = v === 'none' ? 0 : 1; if (v !== 'screen') for (const T of [this.depthRT, this.aoRT, this.blurRT]) T.dispose(); },
+  setOcclusion(v) { this.mode = v; SURF_U.uBaked.value = v === 'none' ? 0 : 1; if (v !== 'screen') for (const T of [this.aoRT, this.blurRT, ...(Air.shafts ? [] : [this.depthRT])]) T.dispose(); },
   // once a frame, with the light: the sky's colours, how strong the shadows are, and where their map is
   view() {
     const U = SURF_U, sky = scene.background, wet = camera.position.y < SEA;
@@ -1286,6 +1304,7 @@ const Light = {
     // the ground's dark spots: none worked out on Low, so all of them when it is left
     if (this.mode === 'none') { this.dirty.length = 0; this.stale = true; }
     else { if (this.stale) { this.stale = false; this.dirty = [...chunks.keys()].map((k) => { const [x, z] = k.split(',').map(Number); return [x * CHUNK, z * CHUNK, CHUNK]; }); } if (this.dirty.length) this.soil(); }
+    Air.view();
     // the map moves with the player, but only by whole pixels of it, so a shadow's edge never crawls
     const w = SHADOW_HALF * 2 / (this.size || 1024), a = Math.round((P.x * SUN_X.x + P.y * SUN_X.y + P.z * SUN_X.z) / w) * w, b = Math.round((P.x * SUN_Y.x + P.y * SUN_Y.y + P.z * SUN_Y.z) / w) * w, c = Math.round(P.x * SUN_TO.x + P.y * SUN_TO.y + P.z * SUN_TO.z);
     U.uSunAt.value.set(0, 0, 0).addScaledVector(SUN_X, a).addScaledVector(SUN_Y, b).addScaledVector(SUN_TO, c);
@@ -1294,23 +1313,26 @@ const Light = {
   pass(rt, s, c, over) { s.overrideMaterial = over; renderer.setRenderTarget(rt); renderer.render(s, c); s.overrideMaterial = null; scene.matrixWorldAutoUpdate = false; },
   // the picture: its passes, then itself
   draw() {
-    const U = SURF_U; this.passes.shadow = this.passes.screen = 0;
+    const U = SURF_U; Object.assign(this.passes, { shadow: 0, screen: 0, mirror: 0, shafts: 0 });
     if (this.strength > 0) { const c = this.sunCam; c.position.copy(U.uSunAt.value).addScaledVector(SUN_TO, SHADOW_DEEP); c.lookAt(U.uSunAt.value); this.pass(this.shadowRT, scene, c, this.caster); this.passes.shadow = renderer.info.render.calls; }
-    if (this.mode === 'screen') {
-      const w = Math.ceil(renderer.domElement.width / 2), h = Math.ceil(renderer.domElement.height / 2), e = this.eye, A = this.aoMat.uniforms;
-      if (this.depthRT.width !== w || this.depthRT.height !== h) for (const T of [this.depthRT, this.aoRT, this.blurRT]) T.setSize(w, h);
+    const ao = this.mode === 'screen', shafts = Air.shafts && Air.sunny > 0;
+    if (ao || shafts) {   // the picture's depth, at half its size: both read it
+      const w = Math.ceil(renderer.domElement.width / 2), h = Math.ceil(renderer.domElement.height / 2), e = this.eye;
+      for (const T of ao ? [this.depthRT, this.aoRT, this.blurRT] : [this.depthRT]) if (T.width !== w || T.height !== h) T.setSize(w, h);
       camera.updateMatrixWorld(); e.matrix.copy(camera.matrixWorld); e.matrixWorld.copy(camera.matrixWorld); e.near = camera.near; e.far = camera.far; e.fov = camera.fov; e.aspect = camera.aspect; e.updateProjectionMatrix();
       this.pass(this.depthRT, scene, e, this.corner); this.passes.screen = renderer.info.render.calls;
-      A.uInv.value.set(e.projectionMatrixInverse.elements[0], e.projectionMatrixInverse.elements[5], 1 / w, 1 / h); A.uNear.value.set(e.near, e.far);
-      this.sheet.material = this.aoMat; this.pass(this.aoRT, this.sheetScene, this.sheetCam, null); this.sheet.material = this.blurMat; this.pass(this.blurRT, this.sheetScene, this.sheetCam, null);
-      U.uScreen.value = 1;
+      this.uInv.value.set(e.projectionMatrixInverse.elements[0], e.projectionMatrixInverse.elements[5], 1 / w, 1 / h); this.uNear.value.set(e.near, e.far);
+      if (ao) { this.sheet.material = this.aoMat; this.pass(this.aoRT, this.sheetScene, this.sheetCam, null); this.sheet.material = this.blurMat; this.pass(this.blurRT, this.sheetScene, this.sheetCam, null); }
+      if (shafts) { Air.drawShafts(); this.passes.shafts = 1; }
     }
-    renderer.setRenderTarget(null); renderer.render(scene, camera); U.uScreen.value = 0; scene.matrixWorldAutoUpdate = true;
+    if (Air.mirror && Air.waterInView()) { Air.drawMirror(); this.passes.mirror = renderer.info.render.calls; }
+    U.uScreen.value = ao ? 1 : 0; U.uMirror.value = this.passes.mirror ? 1 : 0; Air.glow.visible = shafts;
+    renderer.setRenderTarget(null); renderer.render(scene, camera); U.uScreen.value = U.uMirror.value = 0; Air.glow.visible = false; scene.matrixWorldAutoUpdate = true;
   },
   // every shader the passes use is made while the page opens, whatever the level
   warm() {
     const was = [this.size, this.mode], m = makeModel('human'); m.position.copy(camera.position); scene.add(m); for (const c of m.children) c.frustumCulled = false; m.children[0].material = INK_MAT;   // (one part as the octopus's ink, which would otherwise be made at its first use)
-    this.setShadows(was[0] || 1024); this.mode = 'screen'; this.strength = 1; this.draw(); scene.remove(m);
+    this.setShadows(was[0] || 1024); this.mode = 'screen'; this.strength = 1; Air.warm(); scene.remove(m);
     this.setShadows(was[0]); this.setOcclusion(was[1]);
   },
   // the ground's dark spots under what has loaded, been cleared away or been knocked over, redrawn a square at a time
@@ -1359,6 +1381,160 @@ function hideCorners(g) {
   g.setAttribute('hid', new THREE.BufferAttribute(hid, 1, true));
 }
 Light.init();
+
+// ---------- #400: the air and the water
+//   the drift: pollen, leaves, snow, dust, spray, fireflies, and specks in the sea. One set of points in a box round the camera, moved by
+//     their own shader from the time alone, so there is nothing to do for each. They stay where they are in the world as you move
+//     through them, small and slow; they fade out near you, and none is in a cave, or in the wrong one of the air and the sea
+//   the mirror: the shore drawn again from under the water, upside down, into a smaller picture that the water's own shader reads
+//   the shafts: thin beams through the leaves, wherever the shadow map says the air is in a tree's shade, and through the ripples into
+//     the sea: added up along the way to each spot, at a quarter of the picture's size. In the open there are none, so nothing is hazier
+// All of it is set from the camera in Light.view(), and is only looks: nothing here is sent to a friend or touches the game.
+const AIR_W = 24, AIR_TOP = 300, GAP_M = 8;   // the box's width (m), the most points there are, and how far apart the gaps in the leaves repeat (m)
+const airKind = (o) => ({ ...o, a: new THREE.Color(o.a).convertLinearToSRGB(), b: new THREE.Color(o.b).convertLinearToSRGB(), go: o.go.map((v, i) => Math.round(v * 1000 / (i === 1 ? o.tall : AIR_W)) * (i === 1 ? o.tall : AIR_W) / 1000) });   // (whole boxes in the clock's 1000 s, so nothing jumps when it starts again)
+const AIR = {
+  // at: what the box is level with (the camera, the ground, the sea), up: how far above it, tall: the box's height; go: m/s; sway: m; size: m; look: 0 a soft dot, 1 a leaf, 2 a glow
+  pollen:    airKind({ at: 'eye', up: 0, tall: 12, go: [0.24, 0.06, 0.14], sway: 0.35, size: 0.055, look: 0, most: 0.75, a: 0xfff6c8, b: 0xffffff }),
+  leaves:    airKind({ at: 'eye', up: 1, tall: 12, go: [0.3, -0.55, 0.15], sway: 0.5, size: 0.17, look: 1, most: 0.95, a: 0x86b83c, b: 0xd8a53a }),
+  snow:      airKind({ at: 'eye', up: 1, tall: 12, go: [0.25, -0.75, 0.12], sway: 0.3, size: 0.075, look: 0, most: 0.95, a: 0xffffff, b: 0xeaf4ff }),
+  dust:      airKind({ at: 'ground', up: 1.4, tall: 5, go: [0.9, 0.02, 0.35], sway: 0.25, size: 0.055, look: 0, most: 0.45, a: 0xf3dcae, b: 0xfff0d0 }),
+  spray:     airKind({ at: 'sea', up: 0.45, tall: 1.6, go: [0.5, 0.05, 0.25], sway: 0.15, size: 0.05, look: 0, most: 0.55, a: 0xffffff, b: 0xe4fbff }),
+  fireflies: airKind({ at: 'ground', up: 1.6, tall: 4, go: [0.05, 0.01, 0.03], sway: 0.7, size: 0.16, look: 2, most: 0.75, a: 0xd8f07a, b: 0xffe08a }),
+  specks:    airKind({ at: 'eye', up: 0, tall: 12, go: [0.05, 0.08, 0.03], sway: 0.3, size: 0.04, look: 0, most: 0.35, a: 0xe2fbff, b: 0xffffff }),
+};
+// each place's own by day and by night, and how many of the level's points; and how misty its air is for the sun's shafts
+const AIR_AT = {
+  farm: { day: ['pollen', 0.7], night: ['fireflies', 0.5], mist: 0.5 }, forest: { day: ['leaves', 0.5], night: ['fireflies', 0.6], mist: 1 }, savanna: { day: ['dust', 0.7], night: null, mist: 0.4 },
+  water: { day: ['spray', 1], night: ['spray', 0.5], mist: 0.3 }, snow: { day: ['snow', 1], night: ['snow', 1], mist: 0.5 }, jungle: { day: ['pollen', 1], night: ['fireflies', 0.7], mist: 1 },
+  desert: { day: ['dust', 1], night: null, mist: 0 }, sea: { day: ['specks', 1], night: ['specks', 0.6], mist: 1 },
+};
+const Air = {
+  count: 0, kind: null, much: 0, mirror: false, shafts: false, sunny: 0,
+  setCount(n) { this.count = n; this.points.geometry.setDrawRange(0, n); },
+  setMirror(on) { this.mirror = on; if (!on) this.mirrorRT.dispose(); },
+  setShafts(on) { this.shafts = on; if (!on) { this.stepRT.dispose(); this.shaftRT.dispose(); if (Light.mode !== 'screen') Light.depthRT.dispose(); } },
+  init() {
+    const R = rng(400), g = new THREE.BufferGeometry(), a = new Float32Array(AIR_TOP * 3).map(R), b = new Float32Array(AIR_TOP * 4).map(R);
+    g.setAttribute('position', new THREE.BufferAttribute(a, 3)); g.setAttribute('own', new THREE.BufferAttribute(b, 4));
+    const V = () => ({ value: new THREE.Vector3() }), F = () => ({ value: 0 });
+    this.U = { uGo: V(), uMid: V(), uFrom: V(), uLevel: F(), uTall: { value: 1 }, uSway: F(), uSize: F(), uMost: F(), uMuch: F(), uBeat: F(), uLook: F(), uWet: F(), uPixels: { value: 1 }, uFogTo: F(), uA: { value: new THREE.Color() }, uB: { value: new THREE.Color() }, uCave: { value: new THREE.Vector4() } };
+    this.points = new THREE.Points(g, new THREE.ShaderMaterial({ uniforms: this.U, transparent: true, depthWrite: false, toneMapped: false, vertexShader: `
+      attribute vec4 own; uniform highp vec3 uGo, uMid, uFrom; uniform highp float uBeat; uniform float uLevel, uTall, uSway, uSize, uMost, uMuch, uLook, uWet, uPixels, uFogTo; uniform vec3 uA, uB; uniform vec4 uCave;
+      varying vec4 vInk; varying vec2 vLie; varying float vThin;
+      void main() {
+        vec3 box = vec3( ${AIR_W.toFixed(1)}, uTall, ${AIR_W.toFixed(1)} );
+        highp float turn = 6.2831853 * fract( uBeat * floor( 130.0 + own.x * 90.0 ) + own.y );   // once round in 4.5 to 8 s
+        highp vec3 rel = mod( position * box + uGo * ( own.z > 0.5 ? 2.0 : 1.0 ) + uSway * vec3( sin( turn ), 0.25 * sin( turn * 2.0 ), cos( turn ) ) - uMid, box ) - box * 0.5;
+        vec3 at = rel + uFrom, edge = smoothstep( 0.5, 0.36, abs( rel / box ) ); float off = length( at ), high = rel.y + uLevel;
+        float a = uMost * edge.x * edge.y * edge.z * smoothstep( 2.0, 4.5, off ) * ( 1.0 - min( 1.0, off / uFogTo ) ) * clamp( ( uMuch - own.w ) * 8.0, 0.0, 1.0 );
+        if ( uWet > 0.5 ? high > -0.1 : high < 0.03 ) a = 0.0;   // each on its own side of the water
+        vec2 c = at.xz - uCave.xy; c = vec2( c.x * uCave.z - c.y * uCave.w, c.x * uCave.w + c.y * uCave.z );   // (in the cave's own frame)
+        if ( c.y < 1.0 && length( c - vec2( ${CAVE.hx.toFixed(1)}, ${CAVE.hz.toFixed(1)} ) ) < 14.0 ) a = 0.0;
+        if ( uLook > 1.5 ) a *= 0.45 + 0.55 * ( 0.5 + 0.5 * sin( turn ) );   // a slow glow, never out and never a flash
+        gl_Position = projectionMatrix * vec4( mat3( viewMatrix ) * at, 1.0 );
+        float px = uSize * ( 0.75 + 0.5 * own.x ) * uPixels / max( 0.1, gl_Position.w ); gl_PointSize = clamp( px, 1.6, uPixels * 0.035 ); a *= min( 1.0, px / 1.6 );
+        if ( a < 0.01 ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );
+        vInk = vec4( mix( uA, uB, own.z ), a ); vLie = vec2( cos( turn + own.w * 6.0 ), sin( turn + own.w * 6.0 ) ); vThin = 0.35 + 0.3 * ( 0.5 + 0.5 * sin( turn * 2.0 + own.x * 6.0 ) );
+      }`, fragmentShader: `
+      uniform float uLook; varying vec4 vInk; varying vec2 vLie; varying float vThin;
+      void main() {
+        vec2 p = gl_PointCoord * 2.0 - 1.0; float a;
+        if ( uLook > 1.5 ) { float d = length( p ); a = max( 0.0, 1.0 - d ); a = a * a * 0.6 + smoothstep( 0.32, 0.12, d ); }
+        else if ( uLook > 0.5 ) { p = vec2( p.x * vLie.x - p.y * vLie.y, p.x * vLie.y + p.y * vLie.x ); float w = vThin * ( 1.0 - p.x * p.x ); a = smoothstep( 0.0, 0.18, w - abs( p.y ) ); }
+        else a = smoothstep( 1.0, 0.35, length( p ) );
+        if ( a <= 0.0 ) discard;
+        gl_FragColor = vec4( vInk.rgb, min( 1.0, a ) * vInk.a );
+      }` }));
+    this.points.frustumCulled = false; this.points.renderOrder = 3; this.points.visible = false; scene.add(this.points);
+    // The mirror's picture. (isXRRenderTarget: three.js then draws into it just as it does to the screen, with the very same shaders;
+    // else every one of them would be made a second time as the page opens)
+    this.mirrorRT = new THREE.WebGLRenderTarget(4, 4, { generateMipmaps: false }); this.mirrorRT.texture.colorSpace = THREE.SRGBColorSpace; this.mirrorRT.isXRRenderTarget = true; SURF_U.mMirror.value = this.mirrorRT.texture;
+    this.under = new THREE.PerspectiveCamera(); this.under.matrixAutoUpdate = false; this.under.layers.set(MIRRORED);
+    // the shafts: the way from the camera to each spot, in fourteen steps, then smoothed
+    [this.stepRT, this.shaftRT] = [0, 1].map(() => new THREE.WebGLRenderTarget(4, 4, { format: THREE.RedFormat, depthBuffer: false, generateMipmaps: false }));
+    const S = SURF_U, W = this.W = { mDepth: { value: Light.depthRT.depthTexture }, uInv: Light.uInv, uNear: Light.uNear, uSunM: S.uSunM, mShadow: S.mShadow, mWave: S.mWave, uTime: S.uTime, uTurn: { value: new THREE.Matrix3() }, uEye: V(), uAt: V(), uSlant: { value: new THREE.Vector2(SUN_TO.x / SUN_TO.y, SUN_TO.z / SUN_TO.y) }, uWet: F(), uFloor: F(), uSlide: { value: new THREE.Vector2() }, mStep: { value: null } };
+    this.shaftMat = Light.flat(W, `
+      uniform highp sampler2D mDepth; uniform highp sampler2DShadow mShadow; uniform sampler2D mWave, mStep; uniform highp vec4 uInv; uniform highp vec2 uNear; uniform highp mat3 uSunM, uTurn; uniform highp vec3 uEye, uAt; uniform highp vec2 uSlant, uSlide; uniform highp float uTime; uniform float uWet, uFloor;
+      void main() {
+        ivec2 p = ivec2( gl_FragCoord.xy ), q = p & 3; float lit = 0.0;
+        if ( uWet < 0.0 ) {   // the second time round: the sixteen starts below, averaged
+          ivec2 last = textureSize( mStep, 0 ) - 1; for ( int y = -2; y < 2; y ++ ) for ( int x = -2; x < 2; x ++ ) lit += texelFetch( mStep, clamp( p + ivec2( x, y ), ivec2( 0 ), last ), 0 ).r;
+          gl_FragColor = vec4( lit / 16.0, 0.0, 0.0, 1.0 ); return;
+        }
+        highp vec2 spot = gl_FragCoord.xy * 2.0; highp float d = texelFetch( mDepth, min( ivec2( spot ), textureSize( mDepth, 0 ) - 1 ), 0 ).r, z = uNear.x * uNear.y / ( uNear.y - d * ( uNear.y - uNear.x ) );
+        highp vec3 way = uTurn * vec3( ( spot * uInv.zw * 2.0 - 1.0 ) * uInv.xy, -1.0 ); float end = min( z, uWet > 0.5 ? 20.0 : 34.0 ), from = ( float( ( q.x * 4 + q.y * 7 + ( q.x ^ q.y ) * 5 ) & 15 ) + 0.5 ) / 16.0;
+        for ( int i = 0; i < 14; i ++ ) {
+          highp float far = end * ( float( i ) + from ) / 14.0; highp vec3 at = way * far;
+          if ( uWet > 0.5 ) {   // the sea: where the ripples overhead let the light through, fading with depth
+            highp vec3 w = uAt + at; highp vec2 top = w.xz - uSlant * w.y; float deep = exp( min( 0.0, w.y ) * 0.16 );
+            float a = texture2D( mWave, top / 26.0 + uTime * vec2( 0.007, 0.004 ) ).z + texture2D( mWave, mat2( 0.6, 0.8, -0.8, 0.6 ) * top / 15.0 + uTime * vec2( -0.005, 0.008 ) ).z;
+            lit += deep * smoothstep( 1.05, 1.45, a );
+          } else {   // the air: gaps in the leaves, the same all the way along the sun's light
+            highp vec3 s = uEye + at, c = uSunM * s + 0.5; c.z -= 0.0005; highp vec2 gap = c.xy * ${(SHADOW_HALF * 2).toFixed(1)} + uSlide;
+            lit += ( 1.0 - texture( mShadow, c ) ) * smoothstep( 0.52, 0.7, texture2D( mWave, gap / ${GAP_M.toFixed(1)} ).z ) * exp( - max( 0.0, s.y - uFloor ) * 0.1 ) * smoothstep( 2.0, 7.0, far );
+          }
+        }
+        gl_FragColor = vec4( min( 1.0, lit * end / 14.0 * ( uWet > 0.5 ? 0.05 : 0.3 ) ), 0.0, 0.0, 1.0 );
+      }`);
+    // and over the picture: added to it. Seen only inside Light.draw()
+    this.glowU = { mShaft: { value: this.shaftRT.texture }, uOne: { value: new THREE.Vector2() }, uInk: V() };
+    const M = Light.flat(this.glowU, 'uniform sampler2D mShaft; uniform highp vec2 uOne; uniform vec3 uInk; void main() { gl_FragColor = vec4( uInk * texture2D( mShaft, gl_FragCoord.xy * 0.25 * uOne ).r, 1.0 ); }');
+    M.transparent = true; M.blending = THREE.AdditiveBlending; this.glow = new THREE.Mesh(Light.sheet.geometry, M); this.glow.frustumCulled = false; this.glow.renderOrder = 4; this.glow.visible = false; scene.add(this.glow);
+  },
+  // once a frame, from the camera: what drifts here and how much of it, and how strong the shafts are
+  view() {
+    const U = this.U, C = camera.position, wet = C.y < SEA, e = camera.matrixWorld.elements; camera.updateMatrixWorld();
+    const ahead = 7 / Math.max(0.2, Math.hypot(e[8], e[10])), x = C.x - e[8] * ahead, z = C.z - e[10] * ahead, { b, e: far } = biomeRaw(x, z), place = wet ? AIR_AT.sea : AIR_AT[BIOMES[b]];
+    U.uWet.value = wet ? 1 : 0;
+    // a place's own stops well before its border, and day's before night's begins
+    const night = day < 0.5, row = night ? place.night : place.day, same = place.night && place.day[0] === place.night[0], K = row && AIR[row[0]];
+    this.much = row ? row[1] * (wet ? 1 : smooth(clamp((far - 0.35) / 0.4, 0, 1))) * (same ? 1 : smooth(clamp(Math.abs(day - 0.5) * 4 - 1, 0, 1))) * (1 - P.dark) : 0; this.kind = this.much > 0 ? row[0] : null;
+    if (this.points.visible = this.much > 0 && this.count > 0) {
+      const level = (K.at === 'eye' ? C.y : K.at === 'sea' ? SEA : Math.max(SEA, groundAt(x, z))) + K.up, m = (v, n) => ((v % n) + n) % n, shade = K.look === 2 ? 1 : 1 - 0.5 * (1 - day), cave = this.cave(x, z);
+      U.uGo.value.set(...K.go).multiplyScalar(SURF_U.uTime.value); U.uMid.value.set(m(x, AIR_W), m(level, K.tall), m(z, AIR_W)); U.uFrom.value.set(x - C.x, level - C.y, z - C.z); U.uLevel.value = level; U.uTall.value = K.tall;
+      U.uSway.value = K.sway; U.uSize.value = K.size; U.uMost.value = K.most; U.uMuch.value = this.much; U.uBeat.value = SURF_U.uTime.value / 1000; U.uLook.value = K.look; U.uFogTo.value = scene.fog.far;
+      U.uA.value.copy(K.a).multiplyScalar(shade); U.uB.value.copy(K.b).multiplyScalar(shade); U.uPixels.value = renderer.domElement.height * 0.5 * camera.projectionMatrix.elements[5];
+      if (cave) U.uCave.value.set(cave.x - C.x, cave.z - C.z, cave.cs, cave.sn); else U.uCave.value.set(1e5, 1e5, 1, 0);
+    }
+    if (this.shafts) {
+      const sunUp = smooth(clamp((day - 0.3) / 0.6, 0, 1)) * (1 - P.dark);
+      this.sunny = sunUp * (wet ? 0.3 : Light.strength > 0 ? 0.42 * lerp(0.4, place.mist, smooth(far)) : 0);
+      if (this.sunny > 0) { const c = sun.color, k = this.sunny / Math.max(c.r, c.g, c.b); wet ? this.glowU.uInk.value.set(0.55, 0.95, 1).multiplyScalar(this.sunny) : this.glowU.uInk.value.set(c.r * k, c.g * k * 0.95, c.b * k * 0.8); }
+    } else this.sunny = 0;
+  },
+  // the nearest cave whose hill the box could reach (there is at most one in a chunk, well inside it)
+  cave(x, z) { let best = null, d = 40; const i = Math.floor(x / CHUNK), j = Math.floor(z / CHUNK); for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) { const c = chunkCave(i + a, j + b); if (c) { const l = Math.hypot(c.mx - x, c.mz - z); if (l < d) { d = l; best = c; } } } return best; },
+  // is there any water to mirror in? (the camera above it, and a loaded piece of the world with ground below the sea in the picture)
+  waterInView() {
+    if (camera.position.y < SEA) return false; camera.updateMatrixWorld(); _fr.setFromProjectionMatrix(_mm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    for (const c of chunks.values()) { const g = c.mesh.geometry; if (!g.boundingBox) g.computeBoundingBox(); if (g.boundingBox.min.y >= SEA) continue; _bx.min.set(c.cx * CHUNK, SEA, c.cz * CHUNK); _bx.max.set((c.cx + 1) * CHUNK, SEA, (c.cz + 1) * CHUNK); if (_bx.distanceToPoint(camera.position) < scene.fog.far && _fr.intersectsBox(_bx)) return true; }
+    return false;
+  },
+  drawMirror() {
+    const w = Math.ceil(renderer.domElement.width / 2), h = Math.ceil(renderer.domElement.height / 2), T = this.mirrorRT, u = this.under, m = u.matrix.elements, c = camera.matrixWorld.elements;
+    if (T.width !== w || T.height !== h) T.setSize(w, h); SURF_U.uMirrorAt.value.set(1 / renderer.domElement.width, 1 / renderer.domElement.height);
+    // the camera's own view turned over in the water: every part of it with its up and down swapped, and left for right so that it is still a camera (the water's shader swaps that back)
+    for (let i = 0; i < 16; i++) m[i] = c[i] * (i % 4 === 1 ? -1 : 1) * (i < 4 ? -1 : 1); m[13] += 2 * SEA; u.matrixWorld.copy(u.matrix); u.matrixWorldInverse.copy(u.matrix).invert();
+    // its near side is the water itself, so nothing below that is in it
+    u.projectionMatrix.copy(camera.projectionMatrix); const e = u.projectionMatrix.elements; _pl.normal.set(0, 1, 0); _pl.constant = 0.04 - SEA; _pl.applyMatrix4(u.matrixWorldInverse); const n = _pl.normal;
+    const k = 2 / (n.x * (Math.sign(n.x) + e[8]) / e[0] + n.y * (Math.sign(n.y) + e[9]) / e[5] - n.z + _pl.constant * (1 + e[10]) / e[14]);
+    e[2] = n.x * k; e[6] = n.y * k; e[10] = n.z * k + 1; e[14] = _pl.constant * k; u.projectionMatrixInverse.copy(u.projectionMatrix).invert();
+    Light.pass(T, scene, u, null);
+  },
+  drawShafts() {
+    const w = Math.ceil(renderer.domElement.width / 4), h = Math.ceil(renderer.domElement.height / 4), W = this.W, A = SURF_U.uSunAt.value, m = (v) => ((v % GAP_M) + GAP_M) % GAP_M; for (const T of [this.stepRT, this.shaftRT]) if (T.width !== w || T.height !== h) T.setSize(w, h);
+    W.uTurn.value.setFromMatrix4(camera.matrixWorld); W.uEye.value.copy(camera.position).sub(A); W.uAt.value.copy(camera.position); W.uFloor.value = P.y - A.y; W.uSlide.value.set(m(A.dot(SUN_X)), m(A.dot(SUN_Y))); this.glowU.uOne.value.set(1 / w, 1 / h);
+    Light.sheet.material = this.shaftMat; W.uWet.value = camera.position.y < SEA ? 1 : 0; W.mStep.value = null; Light.pass(this.stepRT, Light.sheetScene, Light.sheetCam, null);
+    W.uWet.value = -1; W.mStep.value = this.stepRT.texture; Light.pass(this.shaftRT, Light.sheetScene, Light.sheetCam, null);
+  },
+  // its shaders are made, and everything drawn once, as the page opens
+  warm() {
+    const was = [this.mirror, this.shafts, this.sunny, this.points.visible]; this.mirror = this.shafts = this.points.visible = true; this.sunny = 1; Light.draw(); this.drawMirror(); scene.matrixWorldAutoUpdate = true;
+    [this.mirror, this.shafts, this.sunny, this.points.visible] = was; this.setMirror(this.mirror); this.setShafts(this.shafts);
+  },
+};
+const _fr = new THREE.Frustum(), _mm = new THREE.Matrix4(), _bx = new THREE.Box3(), _pl = new THREE.Plane();
+Air.init();
 
 // ---------- Parts: build a vertex-coloured, merged geometry from boxes, cones and balls ----------
 const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _c = new THREE.Color();
@@ -4388,7 +4564,7 @@ window.__ww = {
   startGame(kind, secs) { return Two.startGame(kind, secs); },
   // ---- #400: the quality levels. status: what is picked and what the renderer and lights really have now (not what the table says)
   quality: {
-    LEVELS, EFFECTS, PICKS, AUTO, GRADE, Surf, SURF_U, Light, KEY: 'wildworld.graphics',
+    LEVELS, EFFECTS, PICKS, AUTO, GRADE, Surf, SURF_U, Light, Air, AIR, AIR_AT, KEY: 'wildworld.graphics',
     pick(p) { Quality.choose(p); return this.status(); },
     status() { const c = (x) => x.toArray().map((v) => +v.toFixed(4)); return { pick: Quality.pick, level: Quality.level, auto: Quality.auto, tooSlow: Quality.tooSlow, changes: Quality.changes, toneMapping: renderer.toneMapping === THREE.CustomToneMapping ? 'film' : renderer.toneMapping === THREE.NoToneMapping ? 'none' : renderer.toneMapping, exposure: renderer.toneMappingExposure,
       pixelRatio: renderer.getPixelRatio(), width: renderer.domElement.width, height: renderer.domElement.height, sky: c(scene.background), fog: c(scene.fog.color), sun: c(sun.color), fill: c(hemi.color), bounce: c(hemi.groundColor) }; },
