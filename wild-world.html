@@ -1326,7 +1326,8 @@ const Light = {
       if (shafts) { Air.drawShafts(); this.passes.shafts = 1; }
     }
     if (Air.mirror && Air.waterInView()) { Air.drawMirror(); this.passes.mirror = renderer.info.render.calls; }
-    U.uScreen.value = ao ? 1 : 0; U.uMirror.value = this.passes.mirror ? 1 : 0; Air.glow.visible = shafts;
+    U.uScreen.value = ao ? 1 : 0; U.uMirror.value = this.passes.mirror ? 0.2 + 0.8 * day : 0;   // (by night the sky is as dark as a swimmer: less of it)
+    Air.glow.visible = shafts;
     renderer.setRenderTarget(null); renderer.render(scene, camera); U.uScreen.value = U.uMirror.value = 0; Air.glow.visible = false; scene.matrixWorldAutoUpdate = true;
   },
   // every shader the passes use is made while the page opens, whatever the level

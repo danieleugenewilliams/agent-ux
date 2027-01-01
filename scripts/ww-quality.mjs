@@ -73,7 +73,7 @@ const EXPECT = {
   light: { sky: [0, 20, 20], shadows: [0, 1, 1], baked: [0, 1, 1], screen: [0, 0, 1], passes: [[], ['shadow'], ['shadow', 'depth', 'corners', 'blur', 'shafts', 'smooth']] },
   // a swimmer seen through the water, against Low's (#421): how much darker it makes the water, that over how much the water varies, and
   // whole: how much of its shape is darker than all but the darkest twentieth of the water around it
-  swimmers: { dark: 0.9, clear: 0.5, whole: 0.8 },
+  swimmers: { dark: 0.9, clear: 0.5, whole: 0.8, passes: { 'low by day': '0000', 'medium by day': '1000', 'high by day': '1111', 'low by night': '0000', 'medium by night': '0000', 'high by night': '0110' } },
   // what drifts where, by day and by night, and the most of the picture (in hundredths) it may cover on Low, Medium and High
   air: { farm: ['pollen', 'fireflies'], forest: ['leaves', 'fireflies'], savanna: ['dust', null], jungle: ['pollen', 'fireflies'], desert: ['dust', null], snow: ['snow', 'snow'], water: ['spray', 'spray'], sea: ['specks', 'specks'], cave: [null, null] }, cover: [0.15, 0.4, 0.8],
   ratio: { 1: { low: 0.85, medium: 1, high: 1 }, 1.5: { low: 1.275, medium: 1.5, high: 1.5 }, 2: { low: 1.275, medium: 1.5, high: 2 } },
@@ -292,6 +292,8 @@ const RUNS = {
       return { ...out, swim, p }; })()`);
     ok('open water was found, and it was looked at by day and by night', !!r.p && r.day === 1 && r.night === 0, r);
     ok(`the swimming view is the game's own: ${r.swim.up.toFixed(1)} m up, ${r.swim.back.toFixed(1)} m behind, tipped ${r.swim.pitch}`, r.swim.form === 'human' && r.swim.swimming && r.swim.up > 1 && r.swim.up < 2.5 && r.swim.back > 3 && r.swim.pitch > 0.2 && r.swim.pitch < 0.5, r.swim);
+    // [shadow, screen, mirror, shafts]: what was drawn for every one of these pictures, so High was looked at as it is played
+    for (const [k, want] of Object.entries(EXPECT.swimmers.passes)) { const got = [...new Set(r.passes[k])]; ok(`${k}: drawn with its own passes (shadow, screen, mirror, shafts: ${got})`, same(got, [want]), got); }
     for (const [k, o] of Object.entries(r.seen)) for (const l of ['medium', 'high']) {
       const a = o[l], b = o.low, E = EXPECT.swimmers;
       ok(`${k}: on ${l} it is ${a.dark} darker in water that varies by ${a.vary} (${a.clear}), ${Math.round(a.whole * 100)}% of it clear; on Low ${b.dark} and ${b.vary} (${b.clear}), ${Math.round(b.whole * 100)}%`, a.px > 100 && b.px > 100 && a.dark >= b.dark * E.dark && a.clear >= b.clear * E.clear && a.whole >= b.whole * E.whole, o);
