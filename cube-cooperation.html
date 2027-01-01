@@ -301,18 +301,16 @@ const Rules = (() => {
             '.a...#...a.',
             '.1.2.#.....'],
       lasers: [{ x: 5, y: 0, dir: 1 }, { x: -1, y: 4, dir: 1, on: 8, off: 6, at: 0 }, { x: 3, y: 2, dir: 1, on: 6, off: 6, at: 3 }] },
-    { name: 'Slip and Slide', hint: 'You slide on ice until a wall or a friend stops you.',
-      map: ['EE...#.....',
-            '.....#j....',
-            '##C#.##....',
-            '..~~~~####.',
-            '..#~~#~~~#.',
-            'k.~#~#~~~#.',
-            '..~~~~#~~A.',
-            '..~~~~#~~#.',
-            '###K###...#',
-            '........j.c',
-            '.1.2..~~~~a'], lasers: [] },
+    { name: 'Ice Friends', hint: 'You slide on ice. Stand still to stop a sliding friend!',
+      map: ['EE..#....',
+            '....B....',
+            'ba..#..a.',
+            '#A###.###',
+            '.....~~~.',
+            '########.',
+            '..~~~~~~~',
+            '....#####',
+            '.1.2#####'], lasers: [] },
     { name: 'Hop Through', hint: 'Step on a ring to pop out of its twin.',
       map: ['EE.....#..s',
             '.......#...',
@@ -351,6 +349,18 @@ const Rules = (() => {
             '...#...#...',
             '...vg..#...',
             '.1.2...#k..'], lasers: [] },
+    { name: 'Slip and Slide', hint: 'You slide on ice until a wall or a friend stops you.',
+      map: ['EE...#.....',
+            '.....#j....',
+            '##C#.##....',
+            '..~~~~####.',
+            '..#~~#~~~#.',
+            'k.~#~#~~~#.',
+            '..~~~~#~~A.',
+            '..~~~~#~~#.',
+            '###K###...#',
+            '........j.c',
+            '.1.2..~~~~a'], lasers: [] },
     { name: 'Grand Tour', hint: 'Everything at once! See where it all goes.',
       map: ['EE.#...#...',
             '...#...#...',
@@ -694,8 +704,12 @@ const Solver = (() => {
   // more: goal(S) is what counts as a win (else both on the way out); limit is the most positions to look at (cut: it stopped there, so
   // what it did not find may still be there); pause() is waited for at the start and then all the time (never more than a moment's work
   // apart, here and in ends() and schedule(), #436), and stops it by giving back false;
-  // dead: false when ends() will not be asked for, which saves half the memory.
-  async function explore(Rules, n, who, lasers, avoid = false, { goal = Rules.home, limit = Infinity, pause = null, dead = !avoid } = {}) {
+  // dead: false when ends() will not be asked for, which saves half the memory;
+  // begin: a state at rest to look on from, instead of the level's start (a hint, #452). route: a way out that is already known, as steps from the
+  // level's start. Coming out anywhere on it is as good as a win, and so is the same with the two players the other way round, who can do all the
+  // same things; then plan goes on along it. With a route the positions nearest to it are looked at first, which is far quicker where blocks make
+  // for millions of them. The way out is then a good one, but not always the very shortest. Only for avoid.
+  async function explore(Rules, n, who, lasers, avoid = false, { goal = Rules.home, limit = Infinity, pause = null, dead = !avoid, begin = null, route = null } = {}) {
     const L = Rules.level(n), N = L.w * L.h, ids = L.keys.map((k) => k.id), nb = L.blocks.length, danger = Uint8Array.from({ length: N }, (_, i) => +L.danger.has(i));
     const nl = L.lifts.length, flips = L.tile.includes('g'), waits = Object.keys(L.twin).length > 0, SLIDE = 1, WAIT = 2;
     // squares are numbered without the walls, and a safe square only counts where there are lasers, so that a cube can have more blocks
@@ -703,9 +717,9 @@ const Solver = (() => {
     if (M ** (2 + nb) * MS ** 2 * 4 ** ids.length * (flips ? 2 : 1) * (waits ? 2 ** (2 + nb) : 1) > Number.MAX_SAFE_INTEGER) throw new Error('level ' + (n + 1) + ' has too many positions to number');
     const xy = (o, i) => { o.x = o.px = i % L.w; o.y = o.py = Math.floor(i / L.w); o.m = 0; o.how = 0; };
     const S = Rules.start(n), bodies = [...S.players, ...S.blocks], at = (o) => o.y * L.w + o.x;
-    const enc = (T) => {
+    const enc = (T, bare = false, two = T.players) => {       // bare: whatever the safe squares are
       let k = 0; const c = (o) => o.y * L.w + o.x;
-      for (const P of T.players) k = (k * M + no[c(P)]) * MS + (MS > 1 && loose[c(P)] ? no[P.safe] : 0);
+      for (const P of two) k = (k * M + no[c(P)]) * MS + (!bare && MS > 1 && loose[c(P)] ? no[P.safe] : 0);
       for (const b of T.blocks) k = k * M + no[c(b)];
       for (const id of ids) k = k * 4 + (T.taken.includes(id) ? 1 : 0) + (T.opened.includes(id) ? 2 : 0);
       if (flips) k = k * 2 + (T.up ? 1 : 0);
@@ -777,25 +791,44 @@ const Solver = (() => {
     // than the 4096 places that are still free by then. False when the time is up: the old table is still good
     const roomy = async () => { const old = slots; slots = new Int32Array(old.length * 2); for (let q = 0; q < size; q++) { if (q % 65536 === 65535 && pause && await pause() === false) { slots = old; return false; } if (keys[q] >= 0) slots[slot(keys[q])] = q + 1; } return true; };
     const stepOf = (i) => { const h = how[i], q = (h & 31) - 2, zap = h & 32 ? { zap: true } : {}; if (q < 0) return zap; dec(keyOf(from[i])); const P = S.players[q >> 3]; return { p: q >> 3, dir: q >> 1 & 3, grab: !!(q & 1), from: [P.x, P.y], ...zap }; };
+    const known = new Map(), marks = []; let best = null;    // positions on the route: how many of its steps are behind them, and whether the players are the other way round
+    // how far is it from S to the route? The steps both players and the blocks are away from some position on it (as if nothing were in the way), and the steps
+    // from there to the win. heap: what is still to be looked at, in the order of that and the steps so far
+    const walks = [], heap = []; let far2 = null;
+    if (route) {
+      for (let r = 0; r <= route.length; r++) {
+        for (const swap of [true, false]) { const two = swap ? [S.players[1], S.players[0]] : S.players; known.set(enc(S, true, two), { r, swap }); marks.push({ at: [...two, ...S.blocks].map(at), left: route.length - r, kept: S.taken.length + S.opened.length }); }
+        if (r < route.length) { const s = route[r]; if (s.grab) S.players[s.p].dir = (s.dir + 2) % 4; Rules.move(S, s.p, s.dir, s.grab); settle(); }
+      }
+      for (const a of open) { const d = walks[a] = new Int16Array(N).fill(99); d[a] = 0; for (const q = [a]; q.length;) { const c = q.shift(); for (let w = 0; w < 4; w++) { const x = c % L.w + Rules.DX[w], y = Math.floor(c / L.w) + Rules.DY[w], e = y * L.w + x; if (x >= 0 && y >= 0 && x < L.w && y < L.h && L.tile[e] !== '#' && d[e] === 99) { d[e] = d[c] + 1; q.push(e); } } } }
+      far2 = () => { let least = 1e4; const to = bodies.map((o) => walks[at(o)]), kept = S.taken.length + S.opened.length; for (const m of marks) { if (m.kept < kept) continue; let f = m.left + 12 * (m.kept - kept); for (let k = 0; k < to.length && f < least; k++) f += to[k][m.at[k]] * (k > 1 ? 4 : 2); if (f < least) least = f; } return least; };
+    }
+    const push = (f, i) => { let k = heap.length; heap.push([f, i]); for (let u; k && heap[u = k - 1 >> 1][0] > f; k = u) { heap[k] = heap[u]; heap[u] = [f, i]; } };
+    const pop = () => { const top = heap[0], e = heap.pop(), n = heap.length; if (n) { let k = 0; for (let c; (c = 2 * k + 1) < n; k = c) { if (c + 1 < n && heap[c + 1][0] < heap[c][0]) c++; if (heap[c][0] >= e[0]) break; heap[k] = heap[c]; } heap[k] = e; } return top[1]; };
+    if (begin) dec(enc(begin)); else if (route) dec(enc(Rules.start(n)));
     put(key(), -1, null);
     const edges = { a: new Int32Array(1 << 16), kind: new Uint8Array(1 << 15), n: 0, push(i, j, kind) { if (this.n + 2 > this.a.length) { this.a = more(this.a); this.kind = more(this.kind); } this.kind[this.n >> 1] = kind; this.a[this.n++] = i; this.a[this.n++] = j; } };                     // [from, to] pairs
     let cover = new Uint8Array(1 << 12);                    // for each position: which beams reach somebody there
+    const deep = (i) => { let d = 0; for (; from[i] >= 0; i = from[i]) d++; return d; };
     const exit = [false, false]; let won = -1, rest = 0, cut = false;
     const wins = [], none = new Set();
     const hits = (steadyOnly) => { const out = new Set(); for (const z of L.lasers) if (!steadyOnly || !z.on) for (const c of Rules.beam(S, z)) out.add(c); return out; };
-    for (let i = 0; i < size; i++) {
-      if (pause && i % 256 === 0 && await pause() === false) { cut = true; break; }
+    if (route) push(0, 0);
+    for (let i = 0, turn = 0; route ? heap.length : i < size; i++, turn++) {
+      if (route) i = pop();
+      if (pause && turn % 256 === 0 && await pause() === false) { cut = true; break; }
       if (size > limit || (size * 2 > slots.length && !await roomy())) { cut = true; break; }
       const here = keyOf(i); dec(here);
       S.players.forEach((P, p) => { if (L.tile[at(P)] === 'E') exit[p] = true; });
       const still = typeof here === 'number'; if (still) rest++;
       if (dead) { if (i >= cover.length) cover = more(cover); cover[i] = beams(S.players.map(at)); }
       if (still && goal(S)) { wins.push(i); if (won < 0) won = i; if (avoid) break; }
+      if (route && still && known.has(enc(S, true))) { best = { ...known.get(enc(S, true)), i }; break; }
       let dirty = false;
       const add = (step, kind) => {
         for (const k of mids) { let j = find(k); if (j < 0) j = put(k, i, step); if (dead) edges.push(i, j, kind | MAYBE); }
         mids = [];
-        const k = key(); let j = find(k); if (j < 0) j = put(k, i, step);
+        const k = key(); let j = find(k); if (j < 0) { j = put(k, i, step); if (route) push(deep(j) + far2(), j); }
         if (dead) edges.push(i, j, kind);
       };
       const calm = () => S.players.every((P) => !blinky[at(P)]);
@@ -927,7 +960,9 @@ const Solver = (() => {
     // for scripts/cc-foes.mjs: each position at rest, and every step from one of them to another that is sure to work: f(from, to)
     const state = (i) => { dec(keyOf(i)); return JSON.parse(JSON.stringify(S)); }, isRest = (i) => keys[i] >= 0;
     const sure = (f) => { for (let e = 0; e < edges.n; e += 2) if (!(edges.kind[e >> 1] & MAYBE) && keys[edges.a[e]] >= 0 && keys[edges.a[e + 1]] >= 0) f(edges.a[e], edges.a[e + 1]); };
-    return { size, cut, rest, exit, won, wins, state, isRest, sure, plan: won >= 0 ? path(won) : null, ends, show, path, has: (T) => find(enc(T)) >= 0, find: (T) => find(enc(T)) };
+    // the states at rest along a way that is known to work, from where the search began
+    const trace = (way) => { dec(keyOf(0)); const out = [JSON.parse(JSON.stringify(S))]; for (const s of way) { if (s.grab) S.players[s.p].dir = (s.dir + 2) % 4; Rules.move(S, s.p, s.dir, s.grab); settle(); S.events = []; out.push(JSON.parse(JSON.stringify(S))); } return out; };
+    return { size, cut, rest, exit, won, wins, state, isRest, trace, sure, plan: won >= 0 ? path(won) : best ? [...path(best.i), ...route.slice(best.r).map((s) => ({ p: best.swap ? 1 - s.p : s.p, dir: s.dir, grab: s.grab }))] : null, ends, show, path, has: (T) => find(enc(T)) >= 0, find: (T) => find(enc(T)) };
   }
 
   // ---- a way out, as one input per beat (one square's worth of ticks), with waits put in so that no blinking laser hits anybody, and so
@@ -970,6 +1005,205 @@ const Solver = (() => {
 })();
 </script>
 
+<script id="cube-hints">
+/* ===========================================================================
+The next step from wherever the players are now (#452), for the hint button. Pure, like the rules and the solver, and it runs in a Worker so that the
+game never waits for it. Nothing here changes the state it is given.
+=========================================================================== */
+const Hints = (() => {
+  const DIRS = [0, 1, 2, 3], cell = (L, o) => o.y * L.w + o.x, copy = (o) => JSON.parse(JSON.stringify(o));
+  // One way out of each level that has so many positions that looking through them takes too long: one hexadecimal digit a step, player * 8 + direction * 2
+  // + grab. The search only has to find its way to it (see `route` in the solver). cc-levels.mjs plays them to the end.
+  const ROUTES = {
+    'Push It': '0888aaaada8eee0000222eee00088aa888',
+    'Block the Beam': '0888aa8aa88888a8aaceeeddddddde8ff00000ff0000f8888888',
+    'All Together': '088aa002a8aaa0000220004444466444468e88e888a8baceeddddddde8aceee00200006000e8ee8888e888',
+  };
+  const steps = (t) => [...t].map((c) => { const k = parseInt(c, 16); return { p: k >> 3, dir: k >> 1 & 3, grab: !!(k & 1) }; });
+
+  // every state enemy k can be in while it is up and about: the ordinary round, and whatever it can be left in by being stopped anywhere
+  function foeStates(Rules, L, k) {
+    const D = L.foes[k], out = new Map(), add = (F) => out.set(JSON.stringify(F), F), base = { how: 0, left: 0 };
+    if (D.chase) for (const i of D.cells) { add({ i, to: i, k: 0, back: false, w: 0, ...base }); add({ i, to: i, k: 0, back: false, w: Rules.PACE[1] - 1, ...base });
+      for (const d of DIRS) { const j = i + Rules.DX[d] + Rules.DY[d] * L.w; if (D.cells.includes(j) && Math.abs(i % L.w - j % L.w) <= 1) for (let w = 1; w < Rules.PACE[1] - 1; w++) add({ i, to: j, k: 0, back: false, w, ...base }); } }
+    else {
+      const far = Rules.start(L.n); far.foes = [null]; const todo = [{ i: D.cells[0], to: D.cells[0], k: 0, back: false, w: 0, ...base }];
+      const one = (F) => { const S = Rules.start(L.n); S.foes[k] = { ...F }; Rules.beat(S); return S.foes[k]; };
+      while (todo.length) { const F = todo.pop(), s = JSON.stringify(F); if (out.has(s)) continue; out.set(s, F); todo.push(one(F), { ...F, to: F.i, w: 0 }); }
+    }
+    return [...out.values()];
+  }
+
+  // ---- a level with enemies: the next thing to do from every quiet position (nobody on enemy ground), whatever the enemies are doing and with nothing taken
+  // for granted about what anybody holds. scripts/cc-foes.mjs goes on from here to show that nobody ever gets stuck, and says more about how this works.
+  // null: pause() said stop
+  async function chart(Rules, Solver, n, { log = null, pause = null } = {}) {
+    const L = Rules.level(n), N = L.w * L.h;
+    const X = await Solver.explore(Rules, n, [0, 1], 'real', false, { pause }), m = X.size, owner = new Int8Array(N).fill(-1); L.foes.forEach((F, k) => F.cells.forEach((i) => { owner[i] = k; }));
+    if (X.cut) return null;
+    log?.(`${m} positions, ${X.rest} at rest`);
+    const at = [new Int16Array(m).fill(-1), new Int16Array(m).fill(-1)], hurt = new Uint8Array(m);
+    for (let i = 0; i < m; i++) if (X.isRest(i)) { const S = X.state(i); S.players.forEach((P, p) => { at[p][i] = cell(L, P); }); if (L.danger.size && S.players.some((P) => L.danger.has(cell(L, P)) && L.lasers.some((z) => Rules.beam(S, z).includes(cell(L, P))))) hurt[i] = 1; }
+    const on = (p, i) => (at[p][i] >= 0 ? owner[at[p][i]] : -1);            // whose ground player p is on
+    // the steps, by where they start and by where they end
+    let E = 0; X.sure(() => E++); const A = new Int32Array(E), B = new Int32Array(E); { let e = 0; X.sure((i, j) => { A[e] = i; B[e++] = j; }); }
+    const chain = (key) => { const head = new Int32Array(m).fill(-1), next = new Int32Array(E); for (let e = 0; e < E; e++) { next[e] = head[key[e]]; head[key[e]] = e; } return (i, f) => { for (let e = head[i]; e >= 0; e = next[e]) f(e); }; };
+    const out = chain(A), into = chain(B);
+
+    // ---- crossings
+    const items = [0, ...new Set(Object.values(L.stands))], memo = new Map(), states = L.foes.map((_, k) => foeStates(Rules, L, k));
+    const line = (a, b) => { const x = a % L.w, y = Math.floor(a / L.w), u = b % L.w, v = Math.floor(b / L.w), r = []; if ((x !== u && y !== v) || a === b) return r; const dx = Math.sign(u - x), dy = Math.sign(v - y); for (let i = x + dx, j = y + dy; i !== u || j !== v; i += dx, j += dy) r.push(j * L.w + i); return r; };
+    // on S (player p at the edge, the friend standing still off all enemy ground, holding `items`): play it on, beat by beat. Actions: 0-3 a step on
+    // enemy ground, 4 wait, 5 use, 6 the friend uses. f0: the enemy's states to begin with. Gives back all that can come of it
+    function local(S0, p, k, held, f0) {
+      const S = copy(S0), P = S.players[p], Q = S.players[1 - p], e = cell(L, P), F0 = L.foes[k], nodes = [], index = new Map();
+      const put = (c, a, b, F, from, act) => { const id = c + ',' + a + ',' + b + ',' + F.i + ',' + F.to + ',' + F.k + ',' + +F.back + ',' + F.w + ',' + F.how + ',' + F.left; let j = index.get(id); if (j === undefined) { j = nodes.length; index.set(id, j); nodes.push({ c, a, b, F, from, act, to: [], off: false, kept: false }); } return j; };
+      const set = (N) => { P.x = P.px = N.c % L.w; P.y = P.py = Math.floor(N.c / L.w); P.m = 0; P.item = N.a; Q.item = N.b; for (const O of S.players) { O.caught = false; O.help = O.grace = 0; O.use = false; } S.foes.forEach((G, q) => { if (q !== k) { G.how = 1; G.left = 9; } }); S.foes[k] = { ...N.F }; S.oops = 0; S.events = []; };
+      const first = f0.map((F) => put(e, held[p], held[1 - p], F, -1, -1));
+      for (let i = 0; i < nodes.length; i++) {
+        const N = nodes[i];
+        for (const act of [4, 0, 1, 2, 3, 5, 6]) {
+          const use = act === 5 ? N.a : act === 6 ? N.b : 0; if (act > 4 && use !== Rules.BUBBLE && use !== Rules.ICE) continue;
+          let c = N.c; if (act < 4) { const x = c % L.w + Rules.DX[act], y = Math.floor(c / L.w) + Rules.DY[act]; c = y * L.w + x; if (x < 0 || y < 0 || x >= L.w || y >= L.h || !F0.cells.includes(c)) continue; }
+          set(N); if (act === 5) P.use = true; if (act === 6) Q.use = true;
+          Rules.beat(S); if (P.caught) continue; if (act === 4) { N.off = true; N.kept = P.item === N.a && Q.item === N.b; }     // still free after the beat: from here a step off this ground goes through (kept: and that very beat didn't cost them anything)
+          N.to.push(put(c, P.item, Q.item, { ...S.foes[k] }, i, act));
+        }
+      }
+      return { nodes, first };
+    }
+    // which squares of enemy k's ground can player p be sure to step off from, starting at S? A map: square -> { any, keep } (keep: and still hold the same things)
+    function cross(S, p, k, kp, kq) {
+      const e = cell(L, S.players[p]), s = cell(L, S.players[1 - p]), G = L.foes[k].cells, shoots = kq === Rules.BUBBLE || kq === Rules.ICE;
+      const sight = new Set(G.flatMap((g) => [...line(e, g), ...(shoots ? line(s, g) : []), ...G.flatMap((h) => line(h, g))]));
+      const sig = [p, k, e, shoots ? s : '', kp, shoots ? kq : 0, [...sight].filter((c) => !L.ground.has(c) && (Rules.blockAt(S, c % L.w, Math.floor(c / L.w)) || !(L.tile[c] === '_' || Rules.isOpen(S, c % L.w, Math.floor(c / L.w)))))].join();
+      if (memo.has(sig)) return memo.get(sig);
+      const held = []; held[p] = kp; held[1 - p] = shoots ? kq : 0; const { nodes, first } = local(S, p, k, held, states[k]), res = new Map();
+      const back = nodes.map(() => []); nodes.forEach((N, i) => N.to.forEach((j) => back[j].push(i)));
+      for (const g of G) for (const kind of ['keep', 'any']) {
+        const good = new Uint8Array(nodes.length), todo = []; nodes.forEach((N, i) => { if (N.c === g && N.off && (kind === 'any' || (N.kept && N.a === held[p] && N.b === held[1 - p]))) { good[i] = 1; todo.push(i); } });
+        while (todo.length) for (const j of back[todo.pop()]) if (!good[j]) { good[j] = 1; todo.push(j); }
+        if (first.every((i) => good[i])) res.set(g, { ...res.get(g), [kind]: true });
+      }
+      memo.set(sig, res); return res;
+    }
+
+    // ---- from every quiet position: K is what each player is known to hold, 0 when nothing is known
+    const calm = (i) => X.isRest(i) && !hurt[i] && on(0, i) < 0 && on(1, i) < 0, K = (a, b) => a * 4 + b, stand = (p, i) => L.stands[at[p][i]] || 0;
+    const good = new Uint8Array(m * 16), via = new Map(), todo = [];                   // via: the next thing to do, for a player who wants to win; a, b: what they are then sure to hold; far: smaller is nearer to the win
+    const norm = (i, a, b) => K(stand(0, i) || a, stand(1, i) || b);
+    const mark = (i, a, b, what) => { const id = i * 16 + K(a, b); if (good[id]) return; good[id] = 1; if (what) via.set(id, what); todo.push(id); };
+    const values = [0, 1, 2, 3].filter((v) => !v || items.includes(v));
+    for (const w of X.wins) for (const a of values) for (const b of values) mark(w, a, b, null);
+    // crossings by where they end: walk back over the ground to the edge they started from. Only one player moves meanwhile
+    const starts = (p, v, f) => { const seen = new Set([v]), q = [v]; for (const x of q) into(x, (e) => { const u = A[e]; if (seen.has(u) || at[1 - p][u] !== at[1 - p][x]) return; if (on(p, u) >= 0 && on(p, u) === on(p, v)) { seen.add(u); q.push(u); } else if (calm(u)) { seen.add(u); f(u); } }); };
+    const crossed = new Map(); let count = 0;
+    for (let q = 0; q < todo.length;) {                   // in the order they were found, so that `via` takes the short way
+      const id = todo[q++], w = Math.floor(id / 16), kb = id % 4, ka = (id % 16 - kb) / 4; if (++count % 4096 === 0 && pause && await pause() === false) return null;
+      const back = (u, need, what) => {                    // need(a, b): what is known afterwards, or null when it isn't sure to work
+        for (const a of values) for (const b of values) { if (good[u * 16 + K(a, b)] || norm(u, a, b) !== K(a, b)) continue; for (const r of need(a, b)) if (norm(w, r[0], r[1]) === K(ka, kb)) { mark(u, a, b, { ...what, a: ka, b: kb, far: q }); break; } }
+      };
+      if (norm(w, ka, kb) !== K(ka, kb)) continue;
+      into(w, (e) => {
+        const u = A[e]; if (calm(u)) { back(u, (a, b) => [[a, b]], { to: w }); return; }
+        const p = on(0, u) >= 0 ? 0 : 1; if (!X.isRest(u) || hurt[u] || on(p, u) < 0 || on(1 - p, u) >= 0) return;
+        let from = crossed.get(u * 2 + p); if (!from) { from = []; starts(p, u, (s) => from.push(s)); crossed.set(u * 2 + p, from); }
+        for (const s of from) { let S = null; const k = on(p, u), g = at[p][u];
+          back(s, (a, b) => {
+            S ??= X.state(s); const kp = p ? b : a, kq = p ? a : b, two = (x, y) => (p ? [y, x] : [x, y]);
+            const each = (v) => cross(S, p, k, v, 0).get(g), all = kp ? [each(kp)] : items.map(each), r = [];
+            if (all.every((t) => t?.keep)) r.push(two(kp, kq)); if (all.every((t) => t?.any)) r.push(two(0, kq));
+            if (!r.length && (kq === Rules.BUBBLE || kq === Rules.ICE) && (kp ? [kp] : items).every((v) => cross(S, p, k, v, kq).get(g)?.any)) r.push(two(0, 0));
+            return r;
+          }, { to: w, p, k, g });
+        }
+      });
+    }
+    return { X, L, N, m, owner, at, hurt, on, E, A, B, out, into, items, memo, states, line, local, cross, calm, K, good, via, norm };
+  }
+
+  // what the players would have to change for a hint to be out of date: who and what is where
+  const spot = (S) => JSON.stringify([S.players.map((P) => [P.x, P.y]), S.blocks.map((b) => [b.x, b.y]), S.taken, S.opened, S.up]);
+  // S once everything that still moves by itself has come to rest, as nobody presses anything. null: that never happens
+  function settled(Rules, Solver, S0) {
+    const S = copy(S0); for (const P of S.players) P.use = false;
+    for (let t = 0; t < 1200 && !S.won; t++) { if (Solver.atRest(Rules, S) && S.players.every((P) => !P.zap) && !S.oops) return S; Rules.step(S, [{}, {}]); }
+    return S.won ? S : null;
+  }
+
+  // ---- what to do next, as one leg: what one player does until the friend has to do something, or until it gets to be something else.
+  // { p, what, path: the squares to go through, two or more, each [x, y], spots: where everything is after each step, laser: does a blinking beam cross it, item, foe }
+  // what: go (on foot; `over` is what sends them on at the end: ice, spring, ring, arrow), push, pull, cross (enemy ground), free (a caught friend), off (enemy ground), stay
+  // or { no: 'dead' } there is no way out from here, { no: 'unsure' } none was found, { no: 'won' }
+  async function ask(Rules, Solver, S0, { pause = null, limit = 2e6, charts = [] } = {}) {
+    const S = settled(Rules, Solver, S0); if (!S) return { no: 'unsure' }; if (S.won) return { no: 'won' };
+    const L = Rules.level(S.level), n = S.level, name = Rules.def(n).name, xy = (i) => [i % L.w, Math.floor(i / L.w)], at = (T, p) => [T.players[p].x, T.players[p].y];
+    const blinks = (path) => L.lasers.some((z) => z.on) && path.slice(1).some(([x, y]) => L.danger.has(y * L.w + x));
+    // the first leg of a way: steps, and the state at rest before each of them and after the last
+    const leg = (way, states) => {
+      const p = way[0].p, path = [at(states[0], p)], spots = [spot(states[0])], kind = (k) => {
+        const s = way[k], A = states[k], B = states[k + 1]; if (s.grab) return 'pull'; if (A.blocks.some((b, i) => b.x !== B.blocks[i].x || b.y !== B.blocks[i].y)) return 'push';
+        const t = L.tile[(A.players[p].y + Rules.DY[s.dir]) * L.w + A.players[p].x + Rules.DX[s.dir]]; return { '~': 'ice', j: 'spring', t: 'ring', s: 'ring', g: 'arrow' }[t] || 'go';
+      };
+      const first = kind(0), what = first === 'push' || first === 'pull' ? first : 'go'; let over = null;
+      for (let k = 0; k < way.length && way[k].p === p; k++) {
+        const now = kind(k), B = states[k + 1], [x, y] = at(B, p), i = y * L.w + x; if (what !== 'go' ? now !== what || way[k].dir !== way[0].dir : now === 'push' || now === 'pull') break;
+        path.push([x, y]); spots.push(spot(B));
+        if (now !== 'go' && what === 'go') { over = now; break; }
+        if (B.taken.length > states[k].taken.length || L.stands[i] || (way[k + 1]?.p !== p)) break;
+      }
+      return { p, what, over, path, spots, dir: way[0].dir, laser: blinks(path), steps: way.length };
+    };
+
+    if (!L.foes.length) {
+      const route = ROUTES[name] && n !== Rules.DESIGN ? steps(ROUTES[name]) : null, opts = { begin: S, route, limit, pause };
+      const q = await Solver.explore(Rules, n, [0, 1], 'real', true, opts); if (q.plan) return q.plan.length ? { ...leg(q.plan, q.trace(q.plan)), size: q.size } : { no: 'won' };
+      if (q.cut) return { no: 'unsure' };
+      // that looked for a way without a single hit, and with nobody pressing before all is at rest. Only when there is no other way either, it is a dead end
+      const any = await Solver.explore(Rules, n, [0, 1], 'harmless', false, { begin: S, limit, pause, dead: false }); return { no: any.cut || any.wins.length || Solver.carried(Rules, n).length ? 'unsure' : 'dead' };
+    }
+
+    // ---- with enemies: the same thing as winFrom in scripts/cc-foes.mjs does, but for a person, who sees to the timing
+    const C = charts[n] ??= await chart(Rules, Solver, n, { pause }); if (!C) return { no: 'unsure' };
+    const { X, owner, via, norm, A, B, out } = C, i = X.find(S); if (i < 0) return { no: 'unsure' };
+    const cells = (p, u) => C.at[p][u];
+    // the shortest way for player p alone to a position that is `end`, as positions
+    const alone = (p, end) => { const seen = new Map([[i, -1]]), q = [i]; for (const u of q) { if (end(u)) { const r = []; for (let v = u; v !== -1; v = seen.get(v)) r.unshift(v); return r; } out(u, (e) => { const v = B[e]; if (!seen.has(v) && cells(1 - p, v) === cells(1 - p, i)) { seen.set(v, u); q.push(v); } }); } return null; };
+    const walk = (p, what, ids, more = {}) => ({ p, what, over: null, path: ids.map((u) => xy(cells(p, u))), spots: ids.map((u) => spot(X.state(u))), laser: false, size: X.size, ...more });
+    const caught = S.players.findIndex((o) => o.caught), onIt = S.players.findIndex((o) => !o.caught && owner[cell(L, o)] >= 0);
+    if (caught >= 0) {
+      const q = 1 - caught, g = cells(caught, i), near = (u) => L.bells.includes(cells(q, u)) || Math.abs(cells(q, u) % L.w - g % L.w) + Math.abs(Math.floor(cells(q, u) / L.w) - Math.floor(g / L.w)) <= 1;
+      if (S.players[q].caught) return { p: q, what: 'stay', path: [xy(cells(q, i))], spots: [spot(S)], both: true };
+      const r = alone(q, near); return r ? walk(q, r.length > 1 ? 'free' : 'stay', r) : { no: 'unsure' };
+    }
+    const next = (u, [a, b]) => { let best = null; for (const x of new Set([a, 0])) for (const y of new Set([b, 0])) { const w = via.get(u * 16 + norm(u, x, y)); if (w && (!best || w.far < best.far)) best = { ...w, had: [x, y] }; } return best; };
+    const held = S.players.map((P) => P.item);
+    if (onIt >= 0) {                                         // go on over it while the enemy can't do anything, and otherwise off it the shortest way
+      const k = owner[cells(onIt, i)], safe = S.foes[k].how > 0, ends = []; let u = null;
+      if (safe) { const seen = new Set([i]), q = [i]; for (const v of q) { if (C.calm(v)) { const w = next(v, held); ends.push({ v, far: X.wins.includes(v) ? -1 : w ? w.far : Infinity }); continue; } out(v, (e) => { const t = B[e]; if (!seen.has(t) && cells(1 - onIt, t) === cells(1 - onIt, i)) { seen.add(t); q.push(t); } }); } ends.sort((a, b) => a.far - b.far); u = ends[0]?.v; }
+      const r = alone(onIt, u === null || u === undefined ? (v) => owner[cells(onIt, v)] < 0 : (v) => v === u); return r ? walk(onIt, 'off', r) : { no: 'unsure' };
+    }
+    const go = next(i, held); if (!go) return { no: 'unsure' };
+    if (go.p !== undefined) {
+      const r = alone(go.p, (v) => v === go.to); if (!r) return { no: 'unsure' };
+      const after = [go.a, go.b], lost = [0, 1].map((p) => (go.had[p] && !after[p] && !L.stands[cells(p, i)] ? go.had[p] : 0)), by = lost[go.p] ? go.p : lost[1 - go.p] ? 1 - go.p : null;
+      return walk(go.p, 'cross', r, { foe: L.foes[go.k].chase ? 'chaser' : 'beetle', item: by === null ? 0 : lost[by], by });
+    }
+    // plain steps: follow the chart for as long as the same player goes on
+    const ids = [i]; let hold = held, w = go; while (w && w.p === undefined && ids.length < 200) { ids.push(w.to); hold = [w.a, w.b]; w = next(w.to, hold); }
+    const states = ids.map(X.state), way = []; for (let k = 0; k + 1 < ids.length; k++) { const s = press(Rules, Solver, states[k], X.find, ids[k + 1]); if (!s) return { no: 'unsure' }; way.push(s); }
+    return { ...leg(way, states), size: X.size };
+  }
+  // the press that leads from one position at rest to the next
+  function press(Rules, Solver, from, find, to) {
+    for (const p of [0, 1]) for (const grab of [false, true]) for (const dir of DIRS) { const T = copy(from), D = grab ? (dir + 2) % 4 : 0, P = T.players[p]; if (grab) { if (!Rules.blockAt(T, P.x + Rules.DX[D], P.y + Rules.DY[D])) continue; P.dir = D; }
+      if (T.foes) for (const F of T.foes) { F.how = 1; F.left = 9999; } for (let t = 0; t < Rules.MOVE; t++) Rules.step(T, [0, 1].map((q) => (q === p ? { dir: t ? null : dir, grab } : {})));
+      const R = T.won ? T : settled(Rules, Solver, T); if (R && find(R) === to) return { p, dir, grab }; }
+    return null;
+  }
+  return { ROUTES, steps, foeStates, chart, ask, spot };
+})();
+</script>
 <script id="cube-design">
 /* ===========================================================================
 Cubes people make (#430). Pure, like the rules: what the pieces are, how a cube is written as a short code, what still needs doing before it

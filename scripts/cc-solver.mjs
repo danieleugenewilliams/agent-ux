@@ -17,8 +17,8 @@ export function loadRules(edit) { const R = vm.runInNewContext(source + ';Rules'
 // The search itself lives in the page (its cube-solver script), as the level designer (#430) uses it too. It always comes from the page as it
 // is now, even when the rules are those of another copy.
 const now = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../cube-cooperation.html'), 'utf8'), part = (id) => new RegExp(`<script id="${id}">([\\s\\S]*?)<\\/script>`).exec(now)[1];
-export const { Solver, Design } = vm.runInNewContext(part('cube-solver') + part('cube-design') + ';({ Solver, Design })', {});
-const pause = () => new Promise(setImmediate);                 // so Ctrl+C and the time limits still work
+export const { Solver, Design, Hints } = vm.runInNewContext(part('cube-solver') + part('cube-hints') + part('cube-design') + ';({ Solver, Design, Hints })', {});
+export const pause = () => new Promise(setImmediate);                 // so Ctrl+C and the time limits still work
 export const explore = (Rules, n, who, lasers, avoid = false, more = {}) => Solver.explore(Rules, n, who, lasers, avoid, { pause, ...more });
 export const { atRest, schedule, carried } = Solver;
 export const ARROWS = '^>v<';
