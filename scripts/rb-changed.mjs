@@ -123,7 +123,7 @@ const OTHERS = {
   'scripts/rb-move-guard-selftest.json': [['move-guard-selftest'], 'its cases; nothing else reads them'],
   'models/robot-battle/': [ALL, 'the robots\' models'],
 };
-// files no Robot Battle check depends on (no-names scans scripts/ and wild-world.html as well: see plan)
+// files no Robot Battle check depends on (no-names scans scripts/, wild-world.html and cube-cooperation.html as well: see plan)
 const NOT_ROBOT_BATTLE = [
   /^(cowboy-duel|cube-cooperation|family-knockout|neon-dash|ocean|ocean-scene-v1|wild-world)\.html$/,
   /^scripts\/(cc|fk|nd|ow|ww)-[^/]*$/, /^docs\//, /^\.claude\//, /^\.github\//, /^\.gitignore$/, /^\.mcp\.json$/, /^[^/]+\.(md|png|jpg)$/,
@@ -235,7 +235,7 @@ function plan({ changed, bump = false, same = false, checks, splitFiles, map = {
       else add(f, [check, 'move-guard', 'no-names:names'], 'a changed check runs itself, and the two that read every script');
     } else if (other) add(f, others[other][0] === ALL ? every : [...others[other][0], ...(f.startsWith('scripts/') ? ['no-names:names'] : [])], others[other][1]);
     else if (NOT_ROBOT_BATTLE.some((re) => re.test(f))) {
-      if (f.startsWith('scripts/') || f === 'wild-world.html') add(f, ['no-names:names'], 'not Robot Battle, but rb-no-names reads it for names');
+      if (f.startsWith('scripts/') || f === 'wild-world.html' || f === 'cube-cooperation.html') add(f, ['no-names:names'], 'not Robot Battle, but rb-no-names reads it for names');
       else add(f, [], 'not Robot Battle: no check reads it');
     } else add(f, every, 'not in the map');
   }
@@ -370,6 +370,7 @@ async function selfCheck() {
   ok('a changed check runs itself', every.every((c) => P([`scripts/rb-${c}.mjs`]).checks.includes(c)));
   p = P(['scripts/rb-move-guard.mjs']); ok('a changed rb-move-guard runs its self-test too', ['move-guard', 'move-guard-selftest', 'no-names:names'].every((c) => p.checks.includes(c)) && p.checks.length === 3, p.checks);
   const twice = [...splitFiles, PAGE, MANIFEST, ...Object.keys(OTHERS), ...checks.concat(ME).map((c) => `scripts/rb-${c}.mjs`)].filter((f) => P([f]).rows.some((r) => new Set(r.checks).size !== r.checks.length)); ok('no row names a check twice', twice.length === 0, twice);
+  ok('wild-world.html and cube-cooperation.html each run the names scan, and only that', ['wild-world.html', 'cube-cooperation.html'].every((f) => P([f]).checks.join() === 'no-names:names'));
   p = P(['ocean.html', 'README.md']); ok('another game\'s page picks nothing', p.checks.length === 0, p.checks);
   ok('files not run are named with why', P([G + 'world.js']).skipped.some((s) => s.check === 'rb-perf' && /left out/.test(s.why)) && P([G + 'world.js']).skipped.some((s) => s.check === 'rb-division'));
   // the ?v=N rule
