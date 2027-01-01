@@ -11,8 +11,9 @@
 // The older builds are fetched with git into memory; their seeded players are always picked by index, never by name.
 //
 //   names   - no name in the source: robot-battle.html, every file in the robot-battle/ folder next to it (#342: the game's split
-//             files), wild-world.html and every file in scripts/ (and its subfolders) are searched for the two seeded names
-//             (as a hash of every 5- and 6-letter run, so this file doesn't hold the names either).
+//             files), wild-world.html, cube-cooperation.html (#409) and every file in scripts/ (and its subfolders) are searched for
+//             the two seeded names (as a hash of every 5- and 6-letter run, so this file doesn't hold the names either). The
+//             run fails if a page named here, or a split file robot-battle.html loads, is missing or renamed.
 //   fresh   - a fresh device (empty storage): the title shows Guest and ➕ only, no profile, and nothing is written by loading.
 //   current - a device with the list made before #161 (base.html seeded it; a third profile added; both seeded children
 //             played): loading this build leaves storage byte-identical; then the same scripted play (time and randomness
@@ -236,7 +237,10 @@ async function runNames() {
   // (the hash list itself: the game's LADDER_OLD holds the same two)
   const src = gameFiles().map((f) => fs.readFileSync(f, 'utf8')).join('\n');   // (#342: the page and its split files)
   ok("the game's LADDER_OLD keys are these two hashes", [...NAME_HASHES].every((h) => src.includes(`'${h}'`)));
-  const files = [...gameFiles(), path.join(repo, 'wild-world.html'), ...walk(path.join(repo, 'scripts'))];
+  const files = [...gameFiles(), path.join(repo, 'wild-world.html'), path.join(repo, 'cube-cooperation.html'), ...walk(path.join(repo, 'scripts'))];
+  // a split file the page loads but the folder no longer holds (moved, renamed, deleted) would be left out of the search
+  const loads = [...fs.readFileSync(page, 'utf8').matchAll(/(?:src|href)="(robot-battle\/[^"?]+)/g)].map((m) => m[1]), gone = loads.filter((p) => !files.includes(path.join(pageDir, p)));
+  ok(`every split file the page loads is among the files searched (${loads.length})`, loads.length > 0 && gone.length === 0, { gone });
   for (const f of files) {
     const text = fs.readFileSync(f, 'utf8').toLowerCase(); let hits = 0;
     for (let i = 0; i < text.length; i++) for (const n of [5, 6]) if (i + n <= text.length && NAME_HASHES.has(fnv(text.slice(i, i + n)))) hits++;
