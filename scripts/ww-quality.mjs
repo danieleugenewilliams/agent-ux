@@ -373,14 +373,15 @@ const RUNS = {
   async shafts(C, url) {
     await C.open(url);
     const r = await C.ev(`(() => { ${SETUP} ${SEE} const A = Q.Air, L = Q.Light, out = {}; const j = place('jungle'), sand = place('desert'), sea = deep(), c = W.nearestCave(S.x, S.z), hall = c.at(-5);
-      const go = { jungle: () => { W.become('wolf'); W.teleport(j.x, j.z); W.settle(); const t = W.propsNear(60).filter((q) => q.t === 'jtree').sort((a, b) => a.d - b.d)[0]; W.teleport(t.x - 8, t.z - 10); W.look(Math.atan2(8, 10), 0.08); W.settle(); W.step(5); W.P.pop = 1; },
+      const under = (way) => () => { W.become('wolf'); W.teleport(j.x, j.z); W.settle(); const t = W.propsNear(60).filter((q) => q.t === 'jtree').sort((a, b) => a.d - b.d)[0]; W.teleport(t.x - 8 * way, t.z - 10 * way); W.look(Math.atan2(8 * way, 10 * way), 0.08); W.settle(); W.step(5); W.P.pop = 1; };
+      const go = { jungle: under(1), away: under(-1),   // (towards the sun, and with it behind: there a beam is end on, a smudge)
         desert: () => { W.become('wolf'); W.teleport(sand.x, sand.z); W.settle(); W.step(5); W.P.pop = 1; }, sea: () => { W.become('dolphin'); W.teleport(sea.x, sea.z); W.settle(); W.P.y = -3; W.P.under = true; W.look(0.6, 0.1); W.step(5); W.P.pop = 1; }, cave: () => { W.become('wolf'); W.teleport(hall.x, hall.z, c.y); W.look(c.inYaw, 0.2); W.step(150); } };
       for (const time of ['day', 'night']) { if (time === 'night') dusk(); for (const k in go) for (const level of ['low', 'medium', 'high']) { Q.pick(level); go[k](); W.render(); const full = grab(), o = (out[k + ' by ' + time] ||= {})[level] = { drawn: L.passes.shafts, same: apart(full, grab(), 1), day: W.state().day }, was = A.sunny; A.sunny = 0; const none = grab(); A.sunny = was;
         o.changed = apart(full, none, 2); let most = 0, less = 0; for (let i = 0; i < full.length; i++) { const d = full[i] - none[i]; if (d > most) most = d; if (d < less) less = d; } o.most = most; o.less = less;
         const parts = W.P.model.children, mats = parts.map((q) => q.material); parts.forEach((q) => { q.material = pink; }); A.sunny = 0; const spot = grab(); A.sunny = was; parts.forEach((q, i) => { q.material = mats[i]; }); let s = 0, n = 0; for (let i = 0; i < full.length; i += 4) if (isPink(spot, i)) { s += differ(full, none, i); n++; } o.own = [+(s / Math.max(1, n)).toFixed(2), n]; } }
       return out; })()`);
-    for (const [k, o] of Object.entries(r)) { const on = k === 'jungle by day' || k === 'sea by day', h = o.high;
-      ok(`${k}: ${on ? `on High the sun's shafts are in ${h.changed}% of the picture, add at most ${h.most} of 255, and change the player's own colours by ${h.own[0]}; none on Low or Medium` : 'no shafts on any level'}`, ['low', 'medium', 'high'].every((l) => o[l].same === 0 && o[l].less >= -1 && (on && l === 'high' ? o[l].drawn : !o[l].drawn && o[l].changed === 0)) && (!on || (h.changed > 5 && h.most > 8 && h.most < 90 && h.own[0] < 8 && h.own[1] > 400)), o); }
+    for (const [k, o] of Object.entries(r)) { const on = ['jungle by day', 'away by day', 'sea by day'].includes(k), h = o.high;
+      ok(`${k}: ${on ? `on High the sun's shafts are in ${h.changed}% of the picture, add at most ${h.most} of 255, and change the player's own colours by ${h.own[0]}; none on Low or Medium` : 'no shafts on any level'}`, ['low', 'medium', 'high'].every((l) => o[l].same === 0 && o[l].less >= -1 && (on && l === 'high' ? o[l].drawn : !o[l].drawn && o[l].changed === 0)) && (!on || (h.changed > 5 && h.most > 8 && h.most < (k === 'away by day' ? 45 : 90) && h.own[0] < (k === 'sea by day' ? 8 : 1) && h.own[1] > 400)), o); }
   },
 
   async grade(C, url) {
