@@ -209,7 +209,7 @@ const RUNS = {
         const model = W.P.model, mats = model.children.map((c) => c.material); model.children.forEach((c) => { c.material = pink; }); const spotted = grab(); model.children.forEach((c, i) => { c.material = mats[i]; });
         const on = new Uint8Array(full.length / 4); let n = 0; for (let i = 0; i < on.length; i++) if (spotted[i * 4] > 240 && spotted[i * 4 + 1] < 15 && spotted[i * 4 + 2] > 240) { on[i] = 1; n++; } o.animal = [apart(full, without('uShadow', grab), 1, on), n];
         // the camera stays, the player (and so the map) moves. What can move: a shadow's edge. At most a hair, for the map's own rounding
-        if (level !== 'low') { let most = 0; W.P.model.visible = false; const x = W.P.x, z = W.P.z, still = grab(); for (const [dx, dz] of [[0.013, 0.004], [0.031, -0.02], [0.05, 0.05], [0.4, 0.21], [1.37, -0.9], [3.3, 2.1]]) { W.P.x = x + dx; W.P.z = z + dz; L.view(); most = Math.max(most, apart(still, grab(), 12)); } W.P.x = x; W.P.z = z; L.view(); W.P.model.visible = true; out.steady[level] = most; }
+        if (level !== 'low') { let most = 0; W.P.model.visible = false; const x = W.P.x, z = W.P.z, still = grab(); for (const [dx, dz] of [[0.013, 0.004], [0.031, -0.02], [0.05, 0.05], [0.4, 0.21], [1.37, -0.9], [3.3, 2.1]]) { W.P.x = x + dx; W.P.z = z + dz; L.view(); most = Math.max(most, apart(still, grab(), 4)); } W.P.x = x; W.P.z = z; L.view(); W.P.model.visible = true; out.steady[level] = most; }
       }
       // knocked over (by an elephant, toward +x): the dark is where it lies now
       const at = (x, z) => { const i = Math.floor(x * 2) & 1023, j = Math.floor(z * 2) & 1023; return L.spots[j * 1024 + i]; }, foot = [at(spot.x + 4.5, spot.z)];
