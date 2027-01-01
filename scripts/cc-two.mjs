@@ -343,9 +343,11 @@ async function runPress(ok, A, B, R) {
       await A.step(24); return still(await A.state()) === was || Rules.LEVELS[n].foes ? null : { moved: 'again' };
     });
   }
-  for (const how of ['reloads', 'leaves']) await scene(`the friend's page ${how} with a press on its way and comes back: nothing moves that nobody pressed`, 1, walk, async ({ s, hand }) => {
+  for (const how of ['reloads', 'leaves', 'loses the line, then reloads,']) await scene(`the friend's page ${how} with a press not used yet, and comes back: nothing moves that nobody pressed`, 1, walk, async ({ s, hand }) => {
     const was = still(await A.state()), k = count('k'); b.hold(); await hand.down(s); await counted('k', k); await hand.up(s); b.free();
-    if (how === 'leaves') await leavePause(B); else await B.open(b.url); await must('nobody waits', A.on('wait'), A, B); await A.ev('window.__cc.step(24), true'); await join(B, code); await both('they did not meet again'); await fresh(); const f = (await A.two()).friend;
+    if (how === 'leaves') await leavePause(B); else if (how === 'reloads') await B.open(b.url);
+    else { await must('the press was not heard', A.until('window.__cc.two.friend?.tap != null'), A, B); b.cut(); await must('nobody waits', A.on('wait'), A, B); await B.send('Page.navigate', { url: 'about:blank' }); b.mend(); await B.open(b.url); }
+     await must('nobody waits', A.on('wait'), A, B); await A.ev('window.__cc.step(24), true'); await join(B, code); await both('they did not meet again'); await fresh(); const f = (await A.two()).friend;
     if (f.tap !== null || f.use) return { phantom: f }; await A.step(24); return still(await A.state()) === was ? null : { moved: true };
   });
   await scene("a player has the pause panel up when the other's line drops: the panel comes back by itself, and its Leave leaves", 1, walk, async () => {
