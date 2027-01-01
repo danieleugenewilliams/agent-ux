@@ -81,11 +81,11 @@ const FILES = {
   [G + 'title.js']: [ALL, 'every run starts through it (the pilots, the wave, mode and world picks, startGame)'],
   [G + 'combat.js']: [ALL, 'shared core: every hit, on robots, mechs and props'],
   [G + 'models.js']: [['centipede', 'razor', 'razor-world', 'boss-bar-layout', 'world-two', 'world-battle'],
-    'the .glb models load only over http (never on file://): the two that check the models themselves, and the four others that fight, lay out or play beside the robots over http. rb-no-names and rb-saves-compat serve the game over http too, but check names and saves, nothing a model changes'],
+    'the .glb models load only over http (never on file://): the two that check the models themselves, and the four others that fight, lay out or play beside the robots over http. rb-no-names and rb-saves-compat serve the game over http too, but check names and saves, nothing a model changes; rb-split-404 does, and runs with every file'],
   [G + 'squad.js']: [ALL, 'shared core: playerTick, the beams and the squad run in every frame'],
   [G + 'robots.js']: [ALL, 'shared core: the robots, their brains and the bosses are in every run'],
   [G + 'pickups.js']: [['modes', 'centipede', 'razor', 'jump-sweep', 'boss-trophy', 'wave-picker', ...WORLD],
-    'the kits, beacons and hidden parts: world.js, waves.js, robots.js and two-player.js place, drop and take them, in the world and in waves. Left: those that look at no kit, hidden part or bag'],
+    'the kits, beacons and hidden parts: world.js, waves.js, robots.js and two-player.js place, drop and take them, in the world and in waves. Left: those that check no kit, beacon or hidden part, and no part picked up (rb-wiring-lock only looks whether the bag\'s panel is up)'],
   [G + 'world.js']: [[...WORLD, 'boss-bar-layout', 'razor', 'boss-trophy', 'saves-compat'],
     'the endless world: every check that plays in it or reads what it saves. The rest play waves, where its code is behind Game.world'],
   [G + 'panels.js']: [ALL, 'FixUI: the engine\'s keys, play.js\'s pad and pause, and nearly every check fixes a robot or closes a panel through it'],
@@ -94,24 +94,25 @@ const FILES = {
     'wave-picker', 'world', 'world-ramp', 'world-harder', 'world-parts', 'world-rings', 'world-saved', 'world-squad-saved', 'world-stay-gone', 'world-two', 'world-battle'],
     'the garage, trophies and upgrades: every check that opens it, takes a robot apart, or wins or saves a part or a trophy; and mech.js reads its upgrades (jump-sweep, world-battle)'],
   [G + 'play.js']: [ALL, 'shared core: the main loop, the input and the pause menu'],
-  [G + 'two-player.js']: [[...WORLD, 'boss-bar-layout', 'boss-trophy', 'jump-sweep'],
-    'two players is in the world only (Two.may), and hooks what is taken, smashed, fixed, won and put away there: every check that plays in the world, and jump-sweep for the hits. Left: those that only play waves'],
-  [G + 'waves.js']: [but('fact-progress', 'no-names', 'jump-sweep', 'world-parts', 'world-saved'),
-    'the waves: every check that starts, picks or clears one, or fixes a robot or takes one apart (Waves.check counts it); and the world\'s robots take their health from it. Left: those that do none of that'],
+  [G + 'two-player.js']: [[...WORLD, 'boss-bar-layout', 'boss-trophy', 'razor:world', 'jump-sweep'],
+    'two players is in the world only (Two.may), and hooks what is taken, smashed, fixed, won and put away there: every check that plays in the world (rb-razor\'s world section), and jump-sweep for the hits. Left: those that only play waves'],
+  [G + 'waves.js']: [but('fact-progress', 'no-names', 'jump-sweep'),
+    'the waves: every check that picks, clears or checks a wave, or fixes a robot or takes one apart (Waves.check counts it), or plays in the world, whose robots take their health from it. Left: three that start a run at most, and check nothing about its wave'],
   [G + 'boot.js']: [ALL, 'shared core: window.__rb, which every check drives the game through, and the start of the game'],
 };
 // what a check's own source shows it uses: a check that matches must be in that file's entry, or the map has a gap (see
 // mapProblems). It finds what is written in the check, not everything it runs: the entries above name more than this does
 const SAVED = /Object\.keys\(localStorage\)|localStorage\.(?:key|getItem)\(|\bFacts\.(?:rec|peek)\b|\bR\.(?:backup|restore)\(/;
+const PLAYS_WORLD = /\bR\.World\b|\bworldGo\(|\bR\.world/;
 const USES = {
   [G + 'saves.js']: [SAVED, 'looks at the storage keys or the saved record'],
   [G + 'math.js']: [new RegExp(SAVED.source + '|\\.facts\\b|\\bFacts\\.'), 'looks at the saved record or answers a fact'],
   [G + 'models.js']: [/\bR\.models\(|\bModels\.|\bMODELS\b/, 'checks the models'],
   [G + 'pickups.js']: [/\.bag\b|\bKits\b|\bHidden\b|\.kits\b|\.hidden(?:Found)?\b/, 'looks at the kits, the hidden parts or the bag'],
-  [G + 'world.js']: [/\bR\.World\b|\bworldGo\(|\bR\.world/, 'plays in the world'],
+  [G + 'world.js']: [PLAYS_WORLD, 'plays in the world'],
   [G + 'garage.js']: [/\.bag\b|\bR\.(?:garage|upgrade|paint|plating|build)\(|\bGarage\b|\.trophies\b|\bchoose\([^)]*'parts'/, 'opens the garage, or takes a part or a trophy'],
-  [G + 'two-player.js']: [/\bR\.(?:two|net|twoStatus|twoPage)\b|\bR\.World\b|\bworldGo\(/, 'plays in the world or with two players'],
-  [G + 'waves.js']: [/\bchoose\([^)]*'(?:fix|parts)'|\bR\.(?:nextWave|waveTo|waves|waveList|bossWaves)\(|\bWaves\b|\bG\.wave\b/, 'plays a wave, or fixes a robot or takes one apart'],
+  [G + 'two-player.js']: [new RegExp(PLAYS_WORLD.source + '|\\bR\\.(?:two|net|twoStatus|twoPage)\\b'), 'plays in the world or with two players'],
+  [G + 'waves.js']: [new RegExp(PLAYS_WORLD.source + /|\bchoose\([^)]*'(?:fix|parts)'|\bR\.(?:nextWave|waveTo|waves|waveList|bossWaves)\(|\bWaves\b|\bG\.wave\b/.source), 'plays a wave or in the world, or fixes a robot or takes one apart'],
 };
 // other files the checks read (repo path, or a folder ending in /): [its checks, why]
 const OTHERS = {
@@ -205,7 +206,7 @@ function mapProblems({ files = FILES, others = OTHERS, leftOut = LEFT_OUT, alway
   // what each check's source uses (its comments and the made-up profiles' line aside)
   for (const c of checks.filter((c) => GAME.includes(c))) {
     const src = read(c).split('\n').filter((l) => !/^\s*\/\/|^const KIDS_JS = /.test(l)).join('\n');
-    for (const [f, [re, what]] of Object.entries(USES)) { const e = files[f]?.[0], m = re.exec(src); if (m && e && e !== ALL && !e.includes(c)) bad.push(`rb-${c} ${what} (${m[0]}), but ${f} doesn't run it`); }
+    for (const [f, [re, what]] of Object.entries(USES)) { const e = files[f]?.[0], m = re.exec(src); if (m && e && e !== ALL && !e.some((x) => x.split(':')[0] === c)) bad.push(`rb-${c} ${what} (${m[0]}), but ${f} doesn't run it`); }
   }
   // named by an entry (or run with every file), not only part of "everything"
   const by = new Set(always.map((c) => c.split(':')[0]));
@@ -356,9 +357,9 @@ async function selfCheck() {
   // what the checks' source uses
   const real = mapProblems(at).filter((b) => b.includes("doesn't run it")); ok(`every check whose source uses a file of the map is in its entry (${Object.keys(USES).length} files)`, real.length === 0, real);
   for (const [f, c] of [['saves.js', 'world-battle'], ['saves.js', 'world-cave'], ['saves.js', 'world-city'], ['math.js', 'world-battle'], ['math.js', 'world-cave'], ['math.js', 'world-city'], ['math.js', 'world-climb'], ['math.js', 'boss-bar-layout'],
-    ['garage.js', 'wave-picker'], ['garage.js', 'world'], ['garage.js', 'world-ramp'], ['pickups.js', 'wave-picker'], ['waves.js', 'world-battle'], ['waves.js', 'world-stay-gone'], ['two-player.js', 'world-harder'], ['two-player.js', 'boss-trophy']]) {
+    ['garage.js', 'wave-picker'], ['garage.js', 'world'], ['garage.js', 'world-ramp'], ['pickups.js', 'wave-picker'], ['waves.js', 'world-battle'], ['waves.js', 'world-stay-gone'], ['two-player.js', 'world-harder'], ['two-player.js', 'boss-trophy'], ['two-player.js', 'razor:world'], ['waves.js', 'world-parts'], ['waves.js', 'world-saved']]) {
     const files = { ...FILES, [G + f]: [FILES[G + f][0].filter((x) => x !== c), FILES[G + f][1]] }; bad = mapProblems({ ...at, files });
-    ok(`${f} runs ${c}; with it taken out the gap is caught, and everything runs`, P([G + f]).checks.includes(c) && bad.length === 1 && bad[0].startsWith(`rb-${c} `) && isAll(P([G + f], { map: { files } })), bad);
+    ok(`${f} runs ${c}; with it taken out the gap is caught, and everything runs`, P([G + f]).checks.includes(c) && bad.length === 1 && bad[0].startsWith(`rb-${c.split(':')[0]} `) && isAll(P([G + f], { map: { files } })), bad);
   }
   // what runs everything
   for (const f of [G + 'brand-new.js', 'scripts/brand-new.mjs', 'brand-new.html', 'constructor', PAGE, MANIFEST, 'scripts/ww-relay.mjs', G + 'engine.js', G + 'play.js', G + 'boot.js', G + 'style.css', 'models/robot-battle/knight-lo.glb']) ok(`${f} runs everything`, isAll(P([f])), P([f]).checks);
