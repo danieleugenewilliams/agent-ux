@@ -430,7 +430,7 @@ const RUNS = {
       for (const l of ['low', 'medium', 'high']) { Q.pick(l); out[l] = {}; for (const k in see) out[l][k] = see[k](); }
       go(farm, 'rabbit', SUN + Math.PI, 0.25); out.never['with the sun behind you'] = glows(me());
       const c = W.nearestCave(S.x, S.z), p = c.at(-5); W.become('rabbit'); W.teleport(p.x, p.z, c.y); W.look(c.inYaw, 0.2); W.step(150); out.never['in a cave'] = glows(me());
-      const sea = deep(); W.become('octopus'); W.teleport(sea.x, sea.z); W.settle(); W.P.y = -3; W.P.under = true; W.look(SUN, 0); W.step(5); out.never['under water'] = glows(me());
+      const sea = deep(); W.become('octopus'); W.teleport(sea.x, sea.z); W.settle(); W.step(150); W.P.y = -3; W.P.under = true; W.look(SUN, 0); W.step(5); out.never['under water'] = glows(me());
       dusk(); for (const k in see) out.never[k + ' by night'] = see[k](); return out; })()`);
     for (const k of ['ears', 'leaves', 'ice']) { const o = r.high[k]; ok(`high: toward the sun it glows through ${k}: ${o[0]}% of those ${o[1]} pixels are lighter, and none darker`, o[0] >= EXPECT.glow[k] && o[1] > 300 && o[2] === 0, o); }
     for (const l of ['low', 'medium']) ok(`${l}: no glow at all`, Object.values(r[l]).every((o) => o[0] === 0 && o[1] > 300 && o[3] === 0), r[l]);
@@ -449,12 +449,13 @@ const RUNS = {
       stand('human'); W.input({ x: 0, y: 1 }); W.step(90); out.walk = [drawn(), W.state().speed]; W.input({});
       dash(); out.dash = [drawn(), +Math.hypot(B.v.x, B.v.z).toFixed(1)]; out.full = textures();
       // an animal and the arrow put in view, by the side of the one that runs
-      const sheep = W.makeModel('cow'), f = W.P.yaw, arrow = W.scene.children.find((o) => o.isMesh && o.layers.mask === 17); sheep.position.set(W.P.x + Math.sin(f) * 3 + Math.cos(f) * 2.5, W.P.y, W.P.z + Math.cos(f) * 3 - Math.sin(f) * 2.5); W.scene.add(sheep); sheep.updateMatrixWorld(true);
-      out.me = smear(W.P.model.children.slice()); out.sheep = smear(sheep.children.slice()); W.scene.remove(sheep); out.same = apart(grab(), grab(), 1);
+      const cow = W.makeModel('cow'), f = W.P.yaw, arrows = W.scene.children.filter((o) => o.isMesh && !o.isInstancedMesh && o.material === W.MAT);   // (the sniff's and the race's)
+      cow.position.set(W.P.x + Math.sin(f) * 3 + Math.cos(f) * 2.5, W.P.y, W.P.z + Math.cos(f) * 3 - Math.sin(f) * 2.5); W.scene.add(cow); cow.updateMatrixWorld(true); arrows.forEach((o, i) => { o.position.set(W.P.x + Math.sin(f) * 3 - Math.cos(f) * (2.5 + i), W.P.y + 1.5, W.P.z + Math.cos(f) * 3 + Math.sin(f) * (2.5 + i)); o.scale.setScalar(1); o.updateMatrixWorld(true); });
+      out.me = smear(W.P.model.children.slice()); out.cow = smear(cow.children.slice()); out.arrows = [arrows.length, ...smear(arrows)]; W.scene.remove(cow); out.same = apart(grab(), grab(), 1);
       B.choose(false); out.off = [drawn(), textures(), B.shot]; B.choose(true); W.render(); out.back = [drawn(), textures()];
       for (const l of ['medium', 'low']) { Q.pick(l); dash(); out[l] = [drawn(), B.shot, +Math.hypot(B.v.x, B.v.z).toFixed(1)]; } return out; })()`);
     ok(`high: a cheetah's dash (${r.dash[1]} m/s) is blurred: ${r.me[1]}% of the world changes`, r.dash[0] === 2 && r.dash[1] > 15 && r.me[1] >= EXPECT.blur, r);
-    ok(`and not one pixel of the cheetah (${r.me[2]}) or of an animal it runs past (${r.sheep[2]})`, r.me[0] === 0 && r.me[2] > 500 && r.sheep[0] === 0 && r.sheep[2] > 300 && r.same === 0, r);
+    ok(`and not one pixel of the cheetah (${r.me[2]}), of an animal it runs past (${r.cow[2]}) or of the two arrows (${r.arrows[3]})`, r.arrows[0] === 2 && r.arrows[1] === 0 && r.arrows[3] > 100 && r.me[0] === 0 && r.me[2] > 500 && r.cow[0] === 0 && r.cow[2] > 300 && r.same === 0, r);
     ok(`standing, turning the camera on the spot, and walking (${r.walk[1]} m/s): no blur is drawn`, r.still === 0 && r.turn === 0 && r.walk[0] === 0 && r.walk[1] > 2, r);
     ok(`switched off, a dash draws no pass for it and its textures are let go (${r.full} to ${r.off[1]}); switched on again it is back`, r.off[0] === 0 && r.off[2] === null && r.off[1] === r.full - 2 && same(r.back, [2, r.full]), r);
     for (const l of ['medium', 'low']) ok(`${l}: none at ${r[l][2]} m/s`, r[l][0] === 0 && r[l][1] === null && r[l][2] > 15, r[l]);
