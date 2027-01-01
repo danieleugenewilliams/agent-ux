@@ -22,6 +22,7 @@
 //             server being started again. The one who stayed must have pictures that work and the same cube, and the two must end up
 //             playing it, with one leader. Then the odd ones: both showing pictures, both asleep, a server stopped politely, the friend
 //             leaving unseen, the friend hosting a new game, wrong pictures and a full game while holding a cube.
+//   focus   - while the line is down the page redraws itself every so often: a Leave button reached with Tab keeps the keyboard's focus (#408).
 //   doors   - wrong pictures, a third device, an old copy of the page (made up, and the real five-level one), another game's page, no server, and a page that isn't served
 //             over http. One screen still plays, and never opens a socket.
 //   junk    - a stand-in friend in Node sends broken, oversized, old and made-up messages, to a leader and to a follower, on a level of
@@ -54,7 +55,7 @@ for (let i = 0; i < args.length; i++) {
   else if (args[i] === '-h' || args[i] === '--help') { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\nimport ')[0]); process.exit(0); }
   else target = args[i];
 }
-if (!runs.length) runs.push('levels', 'live', 'things', 'foes', 'drop', 'alone', 'doors', 'junk', 'seat', 'touch');
+if (!runs.length) runs.push('levels', 'live', 'things', 'foes', 'drop', 'alone', 'focus', 'doors', 'junk', 'seat', 'touch');
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), page = path.resolve(target ?? path.join(repo, 'cube-cooperation.html'));
 if (path.basename(page) !== 'cube-cooperation.html') { console.error('the page must be called cube-cooperation.html: the relay serves its folder'); process.exit(2); }
 try { useRulesOf(page); } catch (e) { console.error(e.message); process.exit(2); }
@@ -560,8 +561,18 @@ async function runTouch(ok, A, B, R) {
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
+// ---- focus (#408)
+async function runFocus(ok, A, B, R) {
+  await together(A, B, R.url); await begin(A, B, 0); await stopRelayWait(R); await must('the line did not drop', A.on('back'), A, B); await must('the line did not drop', B.on('back'), A, B);
+  const at = (C) => C.ev(`document.activeElement.closest('#twoIn button')?.dataset.a ?? document.activeElement.tagName`);
+  await A.press('Tab'); ok('Tab reaches Leave while the page looks for the friend', await at(A) === 'leave', await at(A));
+  const again = (C) => C.until(`/Is the game server still running/.test(document.getElementById('twoIn').innerText)`, 60000); if (!ok('after a few tries both pages change what they say', await again(A) && await again(B), [await A.two(), await B.two()])) return;
+  ok('  and the focus is still on Leave, for the one who put it there', await at(A) === 'leave', await at(A)); ok('  and nowhere for the one who did not', await at(B) === 'BODY', await at(B));
+  await A.press('Enter'); ok('  where Enter leaves', await A.on('title'), await A.two());
+}
+
 async function main() {
-  const all = [], unfinished = [], jobs = { levels: runLevels, live: runLive, things: runThings, foes: runFoes, drop: runDrop, alone: runAlone, doors: runDoors, junk: runJunk, seat: runSeat, touch: runTouch };
+  const all = [], unfinished = [], jobs = { levels: runLevels, live: runLive, things: runThings, foes: runFoes, drop: runDrop, alone: runAlone, focus: runFocus, doors: runDoors, junk: runJunk, seat: runSeat, touch: runTouch };
   for (const run of runs) {
     if (!jobs[run]) { unfinished.push(run + ': unknown run'); continue; }
     if (run !== 'junk') for (let n = 0; n < loadRules().LEVELS.length; n++) await planFor(n);    // found first, so the time limit is only for playing

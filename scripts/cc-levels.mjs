@@ -20,6 +20,8 @@
 //   keys     - each level is played from start to finish in Chrome with real key presses for both players, no laser hits, on a clock the
 //              script winds by hand; then levels 1 and 2 again in real time. Also a laser hit, menus by keyboard, restart, saved progress,
 //              and the tips for the item keys, tick by tick.
+//   focus    - the title screen with real key presses, mouse clicks and taps: after a level is chosen by key the focus is on Play, and after a colour it is
+//              still on that colour. A key held down never starts a level. A mouse or a finger gets no focus ring, and nothing scrolls.
 //   touch    - at 8 phone and tablet sizes: two fingers steer both players at once, lifting one leaves the other going, and no control
 //              covers the floor, another control or the edge of the screen; every menu button is on screen and at least 44 px.
 //   touch-play - each level is played to the end by touch alone, on phone and tablet sizes, both ways up. Prints each level as it finishes.
@@ -29,7 +31,7 @@
 //
 // Usage:
 //   node scripts/cc-levels.mjs                    # everything (about 20 minutes, or an hour on a busy laptop)
-//   node scripts/cc-levels.mjs --run keys         # one run (repeatable): levels | cases | keys | touch | touch-play | saves
+//   node scripts/cc-levels.mjs --run keys         # one run (repeatable): levels | cases | keys | focus | touch | touch-play | saves
 //   node scripts/cc-levels.mjs path.html --shots dir
 // Chrome: CHROME=/path, else Playwright's chrome-headless-shell, else Google Chrome / Chromium. Node 22+.
 // Exit 0 only if every check in every run passes with no page errors; 1 on a failed check; 2 if a run could not finish.
@@ -43,7 +45,7 @@ import { useRulesOf, loadRules, explore, ARROWS, shortest, planFor, plans, atRes
 import { prove, gameWith, winFrom, playBeat } from './cc-foes.mjs';
 
 // touch-play goes through every level at the pace of real touches, so it gets longer; it prints as it goes, so a slow one can be seen moving
-const RUN_TIMEOUT_MS = { keys: 75, touch: 45, 'touch-play': 90, saves: 75 }, SAVE = 'cube-cooperation:v1';
+const RUN_TIMEOUT_MS = { keys: 75, focus: 10, touch: 45, 'touch-play': 90, saves: 75 }, SAVE = 'cube-cooperation:v1';
 const args = process.argv.slice(2), runs = []; let target = null, shots = null;
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--run') runs.push(args[++i]);
@@ -51,7 +53,7 @@ for (let i = 0; i < args.length; i++) {
   else if (args[i] === '-h' || args[i] === '--help') { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\nimport ')[0]); process.exit(0); }
   else target = args[i];
 }
-if (!runs.length) runs.push('levels', 'cases', 'keys', 'touch', 'touch-play', 'saves');
+if (!runs.length) runs.push('levels', 'cases', 'keys', 'focus', 'touch', 'touch-play', 'saves');
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const page = path.resolve(target ?? path.join(repo, 'cube-cooperation.html'));
 
@@ -368,8 +370,8 @@ async function connect(S) {
     throw new Error('page did not load window.__cc to the title');
   };
   C.until = async (expr, ms = 8000) => { for (const t = Date.now(); Date.now() - t < ms;) { if (await ev(expr)) return true; await sleep(30); } return false; };
-  C.key = (type, code) => { const key = { Space: ' ', Enter: 'Enter', Escape: 'Escape' }[code] ?? code.replace(/^Key/, '').replace(/^Slash$/, '/').replace(/^Period$/, '.').replace(/^Backslash$/, '\\'), vk = { Space: 32, Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Period: 190, Backslash: 220 }[code] ?? code.charCodeAt(3);
-    return send('Input.dispatchKeyEvent', { type: type === 'up' ? 'keyUp' : 'keyDown', code, key, windowsVirtualKeyCode: vk, ...(type === 'down' && code === 'Enter' ? { text: '\r' } : type === 'down' && code === 'Space' ? { text: ' ' } : {}) }); };
+  C.key = (type, code, more = {}) => { const key = { Space: ' ', Enter: 'Enter', Escape: 'Escape' }[code] ?? code.replace(/^Key/, '').replace(/^Slash$/, '/').replace(/^Period$/, '.').replace(/^Backslash$/, '\\'), vk = { Space: 32, Enter: 13, Escape: 27, Tab: 9, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Period: 190, Backslash: 220 }[code] ?? code.charCodeAt(3);
+    return send('Input.dispatchKeyEvent', { type: type === 'up' ? 'keyUp' : 'keyDown', code, key, windowsVirtualKeyCode: vk, ...(type === 'down' && code === 'Enter' ? { text: '\r' } : type === 'down' && code === 'Space' ? { text: ' ' } : {}), ...more }); };
   C.press = async (code) => { await C.key('down', code); await C.key('up', code); };
   C.touch = (type, points) => send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([id, x, y]) => ({ id, x, y })) });
   C.tap = async (sel) => { const b = await ev(`(() => { const r = document.querySelector('${sel}').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`); await C.touch('touchStart', [[9, ...b]]); await C.touch('touchEnd', []); };
@@ -504,6 +506,42 @@ async function runKeys(C) {
   return out;
 }
 
+// ---- focus (#408)
+async function runFocus(C) {
+  const [out, ok] = checker(), N = loadRules().LEVELS.length, seed = JSON.stringify({ done: Array(N).fill(true), colours: [0, 1], sound: false });
+  const fresh = async (w = 1280, h = 800, touch = false) => { await C.size(w, h, touch); await C.open(); await C.ev(`localStorage.setItem('${SAVE}', ${JSON.stringify(seed)}), true`); await C.open(); await C.ev('window.__cc.manual(true), true'); };
+  // what has the focus, whether a ring shows, and how far anything has scrolled
+  const now = () => C.ev(`(() => { const a = document.activeElement, t = document.getElementById('title'); return { on: a.id || (a.closest('#levels') ? 'level ' + a.dataset.n : a.closest('#who') ? 'colour ' + a.dataset.p + ' ' + a.dataset.i : a.tagName), ring: a.matches(':focus-visible') && a !== document.body, typing: a.matches('input, textarea, [contenteditable]'), scroll: [t.scrollTop, t.scrollLeft, scrollX, scrollY].join(), screen: window.__cc.screen, picked: +document.querySelector('#levels .on').dataset.n, colours: [0, 1].map((p) => +document.querySelector('#who .on[data-p="' + p + '"]').dataset.i).join() }; })()`);
+  const tabTo = async (sel) => { for (let i = 0; i < 60; i++) { if (await C.ev(`document.activeElement.matches(${JSON.stringify(sel)})`)) return true; await C.press('Tab'); } return false; };
+  const colour = (p, i) => `#who [data-p="${p}"][data-i="${i}"]`, level = (n) => `#levels [data-n="${n}"]`;
+
+  for (const [key, n] of [['Enter', 2], ['Space', 1]]) {
+    await fresh(); const there = await tabTo(level(n)); await C.press(key); let at = await now();
+    ok(`${key} on level ${n + 1} chooses it, and the focus goes to Play, with its ring`, there && at.screen === 'title' && at.picked === n && at.on === 'playBtn' && at.ring && at.scroll === '0,0,0,0', { there, ...at }); await C.shot(`focus-level-${key}`);
+    await C.press(key); const S = await C.state(); at = await C.ev('window.__cc.screen'); ok(`  and ${key} again starts level ${n + 1}`, at === 'play' && S.level === n, { at, level: S.level });
+  }
+  await fresh(); await tabTo(level(2)); await C.key('down', 'Enter'); for (let i = 0; i < 8; i++) await C.key('down', 'Enter', { autoRepeat: true }); let at = await now(); await C.key('up', 'Enter');
+  ok('Enter held down on a level chooses it and no more: it does not start', at.screen === 'title' && at.picked === 2, at);
+
+  for (const [key, p, i] of [['Enter', 0, 3], ['Space', 1, 4]]) {
+    await fresh(); const there = await tabTo(colour(p, i)); await C.press(key); at = await now(); const want = [0, 1]; want[p] = i;
+    ok(`${key} on a colour for player ${p + 1} chooses it, and the focus stays on it, with its ring`, there && at.colours === want.join() && at.on === `colour ${p} ${i}` && at.ring && at.scroll === '0,0,0,0', { there, ...at }); await C.shot(`focus-colour-${p + 1}`);
+    await C.size(1000, 700); await sleep(300); at = await now(); ok('  and a change of window size leaves it there', at.on === `colour ${p} ${i}`, at);
+    await C.press('Tab'); at = await now(); ok('  and Tab goes on from there', at.on === `colour ${p} ${i + 1}`, at);
+  }
+
+  // the sound button on the pause menu goes through the same redraw, but is not itself made again
+  await fresh(); await C.press('Enter'); await C.press('Escape'); await tabTo('#soundBtn'); await C.press('Enter'); at = await C.ev('[document.activeElement.id, document.activeElement.textContent].join()'); ok('Enter on the sound button leaves the focus on it', at === 'soundBtn,Sound is on', at);
+
+  // by mouse and by finger, on a small screen too, where the title could scroll. From the start, and with the keyboard's focus already on the very button that is pressed
+  const click = async (sel) => { const b = await C.ev(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`); for (const type of ['mousePressed', 'mouseReleased']) await C.send('Input.dispatchMouseEvent', { type, x: b[0], y: b[1], button: 'left', clickCount: 1 }); };
+  for (const [what, w, h, touch] of [['a mouse', 1280, 800, false], ['a finger', 844, 390, true], ['a finger', 360, 640, true]]) for (const tabbed of [false, true]) for (const [name, sel, did] of [['level 3', level(2), (a) => a.picked === 2], ['a colour', colour(0, 3), (a) => a.colours === '3,1']]) {
+    await fresh(w, h, touch); if (tabbed) await tabTo(sel); const was = await now(); await (touch ? C.tap(sel) : click(sel)); await C.until(`document.querySelector(${JSON.stringify(sel)}).matches('.on')`); await sleep(150); at = await now();
+    ok(`${what} at ${w}x${h} on ${name}${tabbed ? ', reached with Tab first' : ''}: it is chosen, with no focus ring, no scrolling and no keyboard`, did(at) && at.screen === 'title' && !at.ring && !at.typing && at.on === 'BODY' && at.scroll === was.scroll, { was, at });
+  }
+  return out;
+}
+
 // ---- touch
 const SIZES = [[667, 375], [740, 360], [844, 390], [360, 740], [390, 844], [1024, 768], [1180, 820], [820, 1180]];
 async function runTouch(C) {
@@ -598,13 +636,13 @@ async function main() {
   const all = [], unfinished = [];
   if (runs.some((r) => r !== 'levels' && r !== 'cases')) await serve();
   for (const run of runs) {
-    const job = { levels: runLevels, cases: runCases, saves: runSaves, keys: runKeys, touch: runTouch, 'touch-play': runTouchPlay }[run]; if (!job) { unfinished.push(run + ': unknown run'); continue; }
+    const job = { levels: runLevels, cases: runCases, saves: runSaves, keys: runKeys, focus: runFocus, touch: runTouch, 'touch-play': runTouchPlay }[run]; if (!job) { unfinished.push(run + ': unknown run'); continue; }
     const t0 = Date.now(); let timer, S = null;
     try {
       let res;
       if (run === 'levels' || run === 'cases') res = await job();
       else {
-        for (let n = 0; n < loadRules().LEVELS.length; n++) await planFor(n);          // found before Chrome starts, so its time limit is only for playing
+        if (run !== 'focus') for (let n = 0; n < loadRules().LEVELS.length; n++) await planFor(n);          // found before Chrome starts, so its time limit is only for playing
         S = launch(); const C = await connect(S);
         res = await Promise.race([job(C), new Promise((_, j) => { timer = setTimeout(() => j(new Error(`over ${RUN_TIMEOUT_MS[run]} min: killed`)), RUN_TIMEOUT_MS[run] * 60000); })]);
         res.push({ name: run + ': no page errors', pass: C.errs.length === 0, got: C.errs.length ? C.errs.slice(0, 10) : undefined });
