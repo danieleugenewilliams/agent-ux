@@ -120,7 +120,7 @@ const Rooms = {
   },
   sweep() { const now = Date.now(); for (const [k, r] of this.map) if (!r.peers.length && now - r.emptyAt >= ROOM_TTL_MS) this.map.delete(k); },
 };
-const Wire = { frames: [], over: 0, capped: 0, loseEv: 0 };
+const Wire = { frames: [], over: 0, capped: 0, loseEv: 0, lost: [] };
 class Peer {
   constructor(raw, shut) { this.raw = raw; this.shut = shut; this.rate = { t: 0, n: 0 }; this.events = { t: 0, n: 0 }; this.room = null; this.mute = false; }
   send(m) { if (!this.mute) this.raw(typeof m === 'string' ? m : JSON.stringify(m)); }
@@ -134,7 +134,7 @@ class Peer {
     if (now - B.t > 1000) { B.t = now; B.n = 0; } if (++B.n > (m.t === 'st' ? RATE : RATE_EVENTS)) { Wire.capped++; return; }
     if (m.t === 'host') return Rooms.host(this); if (m.t === 'join') return Rooms.join(this, m.code); if (m.t === 'leave') return Rooms.leave(this);
     if (RESERVED.has(m.t) || !this.room) return;
-    if (m.t === 'ev' && Wire.loseEv > 0) { Wire.loseEv--; return; }   // (a frame lost on the way: the page must send it again)
+    if (m.t === 'ev' && Wire.loseEv > 0) { Wire.loseEv--; Wire.lost.push(text); return; }   // (a frame lost on the way: the page must send it again)
     for (const o of this.room.peers) if (o !== this) o.send(text);
   }
   gone() { Rooms.leave(this); }
@@ -297,7 +297,26 @@ async function meet(x = 60, z = 60) {
 }
 // the world's own robots near are cleared off both pages (a quiet field), as if swept
 const QUIET = `for (const r of [...G.robots]) if (!r.net && r.state !== 'ally' && !r.ring) R.two.unlist(r), G.robots.includes(r) && R.two.away(r);`;
-async function quiet() { await A.js(QUIET + 'return 1;'); await B.js(QUIET + 'return 1;'); await run(1600); await A.js(QUIET + 'return 1;'); await B.js(QUIET + 'return 1;'); await run(1500); }
+// #415: and quiet on both pages is waited for, not given a fixed 3.1 s. Clearing a robot here tells the friend's page nothing (the game
+// always does: a fix, a hand-over), so there it's drawn till it lapses, and the lapse clock gains at most 250 ms a message heard:
+// on a loaded machine one was still drawn after the 3.1 s, and a drop then made it the friend's page's own for good. So each round
+// clears both pages again (a chunk just loaded can bring one out), till for QUIET_ROUNDS rounds in a row there was none to clear,
+// nothing said and not yet heard, and no copy on either page of a robot the other hasn't got. If that never comes, nothing after it
+// can be judged: it throws (the part did not finish, exit 2)
+const QUIET_ROUNDS = 10;
+async function quiet() {
+  let still = 0, last = null;
+  const clear = (C) => C.js(`const n = G.robots.length; ${QUIET} const P = T.peer; return { cleared: n - G.robots.length, toSay: P ? P.q.length + (P.fly ? 1 : 0) : -1, drawn: P ? [...P.robots.keys()] : [], own: G.robots.filter((r) => !r.net).map((r) => r.nid) };`);
+  const done = await wait(8000, async () => {
+    const [a, b] = last = await Promise.all([clear(A), clear(B)]), left = (x, y) => x.drawn.some((n) => !y.own.includes(n));
+    still = a.cleared || b.cleared || a.toSay || b.toSay || left(a, b) || left(b, a) ? 0 : still + 1; return still >= QUIET_ROUNDS;
+  });
+  if (!done) throw new Error("can't judge: the field never went quiet on both pages: " + JSON.stringify({ wait: WAIT.last, pages: last }).slice(0, 900));
+}
+// #415: both pages play n rounds of wait() on, however long they take ("and stays that way": run(1500) could be one round under load)
+async function playOn(n) { let k = 0; if (!(await wait(0, async () => ++k >= n))) throw new Error(`can't judge: under ${n} rounds played in ${WAIT.cap} ms`); }
+// the line that page D dropped is down on both: D on its own, the other waiting
+const parted = async (D) => { const [d, o] = await Promise.all([D.st(), (D === A ? B : A).st()]); return d.net === 'dropped' && o.net === 'waiting'; };
 const near = (a, b, d = 0.8) => Math.hypot(a.x - b.x, a.z - b.z) < d;
 
 // #311 (looks, garage): one reader for both pages and both builds (main's too): what the model shows
@@ -459,14 +478,20 @@ const RUNS = {
     await A.js(`R.leaveFix(); return 1;`);
     // the friend's squadmate is seen
     const sq = await A.js(`const r = G.robots.find((q) => q.id === ${id}); R.teleport(0, r.pos.x + 3, r.pos.z); const c = R.choose(${id}, 'fix', 'Boltz'); return c.ok && solve(${id}) && G.squad.length;`);
-    const mate = await run(3000, async () => (await B.st()).mates[0]); ok("the friend's squadmate walks on this screen too, with no name sent", sq === 1 && mate?.type === 'charger' && mate.name !== 'Boltz' && !Wire.frames.some((f) => /Boltz/.test(f)), { sq, mate });
+    const mate = await wait(3000, async () => (await B.st()).mates[0]); ok("the friend's squadmate walks on this screen too, with no name sent", sq === 1 && mate?.type === 'charger' && mate.name !== 'Boltz' && !Wire.frames.some((f) => /Boltz/.test(f)), { sq, mate, wait: WAIT.last });
     // a robot hurts the friend's mech
     await quiet(); await A.js(`const p = T.peer.m; window.__x = p; return 1;`);
     const hp0 = await B.js(`window.__hurts = true; m0().health = m0().maxHealth; return m0().health;`);
     await A.js(`T.hurtPeer(T.peer.m, 9, 'hit'); return 1;`); const hp = await run(2000, async () => { const h = await B.js(`return m0().health;`); return h < hp0 ? h : 0; }); ok("a robot's hit on the friend's mech takes their energy, on their page", hp && hp0 - hp >= 4 && hp0 - hp <= 10, { hp0, hp }); await B.js(`window.__hurts = false; return 1;`);
     // a lost event is sent again
     at = await A.js(`const p = m0().pos; return [p.x, p.z];`); await B.js(`R.worldGo(${at[0]} + 6, ${at[1]}); return 1;`); await run(300);
-    Wire.loseEv = 2; await A.js(`R.spawn('bouncer', ${at[0]} + 20, ${at[1]} + 20); return 1;`); const lost = await run(5000, async () => (await B.st()).peer.puppets.some((r) => r.type === 'bouncer')); ok('an event lost on the way is sent again', lost && Wire.loseEv === 0, lost);
+    // (#415: both lines empty first, else the two frames lost can be of something said before; then it's that robot, by its id, that is
+    // waited for; were anything else lost instead, this could not judge)
+    if (!(await wait(5000, async () => { const [a, b] = await Promise.all([A.st(), B.st()]); return a.peer.queue === 0 && b.peer.queue === 0; }))) throw new Error("can't judge: the two lines never went empty: " + JSON.stringify(WAIT.last));
+    Wire.lost.length = 0; Wire.loseEv = 2; const nl = '0:' + await A.js(`return R.spawn('bouncer', ${at[0]} + 20, ${at[1]} + 20).id;`);
+    const lost = !!(await wait(5000, async () => (await B.st()).peer.puppets.some((r) => r.nid === nl)));
+    if (!Wire.lost.length || Wire.lost.some((f) => !f.includes(`"e":"new","n":"${nl}"`))) throw new Error("can't judge: what was lost was not word of the new robot: " + JSON.stringify({ nl, lost: Wire.lost.map((f) => f.slice(0, 160)) }));
+    ok('an event lost on the way is sent again', lost && Wire.loseEv === 0, { lost, loseEv: Wire.loseEv, lostFrames: Wire.lost.length, wait: WAIT.last }); Wire.loseEv = 0;
     // one chunk's robots on both pages: one copy
     await quiet(); const cell = await A.js(`let best = null; for (const ch of W.chunks.values()) {} for (let d = 100; d < 900 && !best; d += 60) { R.worldGo(d, d); for (const [k, l] of W.live) if (!l.boss && l.length) { best = { k, x: l[0].pos.x, z: l[0].pos.z, n: l.length }; break; } } return best;`);
     if (!cell) ok('a chunk with robots', false, cell); else {
@@ -714,39 +739,39 @@ const RUNS = {
     const one = (k) => k.b[0] + k.b[1] === 1 && k.c[0] + k.c[1] === 1;
     // after a join the host's page owns both and the joiner's has both as copies (not each page its own: that sums to one too)
     const split = ([a, b]) => a.b[0] === 1 && a.b[1] === 0 && a.c[0] === 1 && a.c[1] === 0 && b.b[0] === 0 && b.b[1] === 1 && b.c[0] === 0 && b.c[1] === 1;
-    const seen = !!(await run(8000, async () => { const a = await count(A), b = await count(B); return one(a) && one(b) && a.c[1] === 1 && b.b[1] === 1; }));
+    const seen = !!(await wait(8000, async () => { const a = await count(A), b = await count(B); return one(a) && one(b) && a.c[1] === 1 && b.b[1] === 1; }));
     const log = [{ start: [await count(A), await count(B)] }]; let good = seen;
     for (let i = 0; i < 3; i++) {
       const D = i % 2 ? A : B;
-      D.drop(); await run(600);
+      D.drop(); const cut = !!(await wait(5000, () => parted(D))); await playOn(5);
       const dn = [await count(A), await count(B)];
-      const okDrop = dn.every((k) => k.b[0] === 1 && k.c[0] === 1 && k.b[1] + k.c[1] === 0);
-      await D.js(`T.join(${JSON.stringify(code)}); return 1;`); const back = !!(await run(8000, together));
+      const okDrop = cut && dn.every((k) => k.b[0] === 1 && k.c[0] === 1 && k.b[1] + k.c[1] === 0);
+      await D.js(`T.join(${JSON.stringify(code)}); return 1;`); const back = !!(await wait(8000, together));
       // (a copy a drop left goes once the friend's word of the robot is in: given 8 s, as a pulse can be late under load)
-      await run(8000, async () => split([await count(A), await count(B)]));
-      await run(1500);   // and stays that way
+      await wait(8000, async () => split([await count(A), await count(B)])); const w = WAIT.last;
+      await playOn(WAIT.rounds);   // and stays that way
       const up = [await count(A), await count(B)];
       const okUp = back && up.every(one) && split(up);
-      log.push({ drop: i % 2 ? 'host' : 'joiner', dn, okDrop, back, up, okUp }); good = good && okDrop && okUp;
+      log.push({ drop: i % 2 ? 'host' : 'joiner', cut, dn, okDrop, back, up, okUp, wait: w }); good = good && okDrop && okUp;
     }
     ok("three drops and joins again, each page dropping in turn: each robot is there once on each page after every drop and every join, never more; after each join the host's page owns both and the joiner's has both as copies", good, log);
     // copies that drifted apart: the joiner drops, and on the host's page its own bouncer goes 250 m off (out of the joiner's
     // reach, so the host never tells of it), while the joiner's copy stays by the host. On the rejoin only the joiner's copy is
     // told: the host's page has that robot already, so it says 'dup' and the joiner's copy goes; the host's page keeps its one
-    B.drop(); await run(600);
+    B.drop(); await wait(5000, () => parted(B)); await playOn(5);
     const moved = await A.js(`const r = G.robots.find((q) => q.type === 'bouncer' && !q.net && q.state === 'glitched'); if (!r) return null;
       r.air = null; r.mv = null; r.dash = null; r.push.set(0, 0, 0);   // (no hop under way: a Bouncer's lands where it set off for)
       r.pos.x += 250; r.home = { x: r.pos.x, z: r.pos.z }; r.ai.wp = null; return [r.pos.x, r.pos.z];`);
     const f0 = Wire.frames.length;
-    await B.js(`T.join(${JSON.stringify(code)}); return 1;`); const back4 = !!(await run(8000, together));
+    await B.js(`T.join(${JSON.stringify(code)}); return 1;`); const back4 = !!(await wait(8000, together));
     const want = ([a, b]) => a.b[0] === 1 && a.b[1] === 0 && a.c[0] === 1 && a.c[1] === 0 && b.b[0] === 0 && b.b[1] === 0 && b.c[0] === 0 && b.c[1] === 1;
-    await run(8000, async () => want([await count(A), await count(B)]));
-    await run(1500);   // and stays that way
+    await wait(8000, async () => want([await count(A), await count(B)])); const w4 = WAIT.last;
+    await playOn(WAIT.rounds);   // and stays that way
     const up4 = [await count(A), await count(B)];
     const farB = await A.js(`const r = G.robots.find((q) => q.type === 'bouncer' && !q.net), p = T.peer?.m?.pos; return r && p ? Math.hypot(r.pos.x - p.x, r.pos.z - p.z) : null;`);
     const dupSent = Wire.frames.slice(f0).some((f) => f.includes('"e":"dup"'));
     ok("copies drifted apart, only the joiner's in the host's reach: on the rejoin the joiner's copy goes ('dup') and the host's page still has exactly one",
-      !!moved && back4 && want(up4) && farB > 225 && dupSent, { moved, back4, up4, farB, dupSent });
+      !!moved && back4 && want(up4) && farB > 225 && dupSent, { moved, back4, up4, farB, dupSent, wait: w4 });
     // a chunk's own robot on the host's page (one robot, not a group), beaten there; the friend sees it down; the line drops
     await A.js(QUIET + 'return 1;'); await B.js(QUIET + 'return 1;'); await run(1500);
     const ck = await A.js(`const P = T.peer.m.pos, me = m0().pos;
@@ -1121,7 +1146,7 @@ async function main() {
   for (const n of names) {
     const t0 = Date.now(), res = []; const ok = (name, pass, got) => { res.push({ name: n + ': ' + name, pass: !!pass, got: pass && !json ? undefined : got }); return !!pass; };
     try {
-      A.errs.length = B.errs.length = 0; Wire.loseEv = 0;
+      A.errs.length = B.errs.length = 0; Wire.loseEv = 0; Wire.lost.length = 0;
       if (n !== 'rules' && n !== 'touch' && n !== 'wire') await Promise.all([A.open(1280, 800, false), B.open(1280, 800, false)]);
       await RUNS[n](ok);
       for (const [w, C] of [['first', A], ['second', B]]) res.push({ name: `${n}: no page errors (${w} page)`, pass: C.errs.length === 0, got: C.errs.slice(0, 6) });
