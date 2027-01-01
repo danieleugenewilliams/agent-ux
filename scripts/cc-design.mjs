@@ -427,6 +427,16 @@ async function runTwo(ok, A, B, R) {
   ok('the one who picks sees their own cubes; the friend doesn\'t have any', await A.ev(`document.querySelectorAll('#twoIn [data-a=dz]').length`) === 1 && await B.ev(`document.querySelectorAll('#twoIn .cube').length`) === 0, null);
   for (const [w, h] of [[667, 375], [360, 740]]) { await A.size(w, h, true); const b = await A.ev(buttons('#two')), y = await A.ev(`(() => { const r = document.querySelector('#twoIn [data-a=play]').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()`); ok(`  at ${w}x${h}: Play is on screen, and every button is big enough and clear of the rest`, y && !b.bad.length, [y, b]); await A.shot(`two-pick-${w}x${h}`); } await A.size(1280, 800);
   await A.tap('#twoIn [data-a=dz]'); ok('picking it shows it to the friend', await B.until(`window.__cc.two.lv === ${DESIGN} && !!document.querySelector('#twoIn .cube')`), await B.two()); await A.shot('two-pick-leader'); await B.shot('two-pick-friend');
+  // no room: the page says so and is drawn again with the button still on it. By key the focus stays there (#408); a mouse or a finger gets no ring.
+  // The friend joins afresh each time, as nothing is drawn again when the page already says it
+  const fill = `localStorage.setItem('${KEY}', JSON.stringify({ v: 1, list: Array.from({ length: 40 }, (_, i) => ({ id: 'full' + i, c: '${codeOf(OPEN)}' })) })), true`, KEEP = '#twoIn [data-a=keep]';
+  for (const how of ['Enter', 'a mouse click', 'a tap']) {
+    if (how !== 'Enter') { await B.size(1280, 800, B.touchy = how === 'a tap'); await B.open(L.url); await A.on('wait'); await join(B, pics); await must('they did not meet again', B.until(`!!document.querySelector('${KEEP}')`), A, B); }
+    await B.ev(fill); await B.ev(`window.was = document.querySelector('${KEEP}'), true`); if (how === 'Enter') { await B.ev(`was.focus(), true`); await B.press('Enter'); } else await B.tap(KEEP);
+    const told = await B.until(`/no room for more/.test(document.getElementById('twoIn').innerText) && !was.isConnected`); await sleep(150); const at = await B.ev(`[document.activeElement.dataset.a ?? document.activeElement.tagName, !!document.querySelector('#two button:focus-visible')].join()`);
+    ok(`  a friend with no room for it is told so; after ${how} ${how === 'Enter' ? 'the focus stays on Keep this cube' : 'no focus ring shows'}`, told && (how === 'Enter' ? at === 'keep,true' : /false$/.test(at)), { told, at });
+  }
+  await B.size(1280, 800, B.touchy = false); await B.ev(`localStorage.removeItem('${KEY}'), true`);
   await B.tap('#twoIn [data-a=keep]'); ok('  who can keep it: that is how a cube moves over the home Wi-Fi', JSON.parse(await raw(B, KEY)).list[0].c === code && /Kept/.test(await B.text()), await raw(B, KEY));
   await A.ev('window.__cc.manual(true), true'); await B.ev('window.__cc.manual(true), true'); await A.tap('#twoIn [data-a=play]'); await must('it did not start', A.on('play'), A, B); await must('it did not start on the other', B.on('play'), A, B);
   ok('Play starts the same cube on both', same2(await B.ev(`window.__cc.Rules.def(${DESIGN}).map`), Design.compile(d).map), null); await A.shot('two-play-leader'); await B.shot('two-play-friend');

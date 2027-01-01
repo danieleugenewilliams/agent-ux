@@ -1824,7 +1824,7 @@ const Two = {
     if (this.page === 'connecting') return this.joinPage(TWO_LOST); if (this.page !== 'joined') return;      // at the keypad there is no room to go back to
     this.away = true; this.sync(true); this.again(300);
   },
-  again(ms = TWO.retry) { clearTimeout(this.wait); this.wait = setTimeout(() => { this.tries++; Net.hangUp(); if (this.code) Net.join(this.code); else Net.host(); this.draw(); }, ms); },
+  again(ms = TWO.retry) { clearTimeout(this.wait); this.wait = setTimeout(() => { this.tries++; Net.hangUp(); if (this.code) Net.join(this.code); else Net.host(); this.draw(); this.focus(); }, ms); },
   onFail() { if (this.away) this.again(); else if (this.sid) this.joinPage(TWO_LOST); else { this.page = 'off'; this.msg = Net.reached ? TWO_LOST : TWO_WHY; this.draw(); this.focus(); } },
   onErr(why) {
     // coming back: our own old line can hold the seat for a while ('full'), and a server started again has forgotten the room
@@ -1964,7 +1964,7 @@ const Two = {
     if (a === 'host') this.host(); else if (a === 'join') this.joinPage(); else if (a === 'key') this.tapKey(i); else if (a === 'del') { this.entry.pop(); this.msg = ''; this.draw(); this.focus(); }
     else if (a === 'x') { if (this.page === 'join') this.open(); else this.leave(); } else if (a === 'leave') this.leave();
     else if (a === 'theirs') { if (this.page === 'connecting') Net.close(); this.joinPage(); } else if (a === 'mine') this.mine();
-    else if (a === 'keep') { this.keep(); this.draw(); }
+    else if (a === 'keep') { this.keep(); this.draw(); this.focus(); }
     else if (this.own && this.at === 'pick') { if (a === 'play') this.begin(this.lv); else if (a === 'lv' && (unlocked(i) || i === this.lv)) { this.lv = i; this.look(); this.draw(); this.focus(); this.pulse(); } else if (a === 'dz') { const c = this.cubes()[i]; if (c) { this.dz = c.code; Rules.setDesign(Design.compile(c.d)); this.lv = Rules.DESIGN; this.look(); this.draw(); this.focus(); this.pulse(); } } }
   },
   key(e) { const d = /^(?:Digit|Numpad)([1-8])$/.exec(e.code); if (this.page !== 'join') return; if (d) this.tapKey(+d[1] - 1); else if (e.code === 'Backspace') this.act('del'); },
@@ -2049,8 +2049,10 @@ function menu() {
   $('levels').innerHTML = Rules.LEVELS.map((L, n) => `<button class="lv ${n === picked ? 'on' : ''}" data-n="${n}" aria-label="Level ${n + 1}: ${L.name}" ${unlocked(n) ? '' : 'disabled'}>${n + 1}${Save.d.done[n] ? STAR : ''}</button>`).join('');
   $('soundBtn').textContent = Save.d.sound ? 'Sound is on' : 'Sound is off';
 }
-$('who').onclick = (e) => { const b = e.target.closest('button'); if (!b || b.disabled) return; Save.d.colours[+b.dataset.p] = +b.dataset.i; Save.write(); build(S); menu(); };
-$('levels').onclick = (e) => { const b = e.target.closest('button'); if (!b || b.disabled) return; picked = +b.dataset.n; S = Rules.start(picked); build(S); menu(); };
+// menu() makes these buttons again, so the one just pressed is gone, and the keyboard's focus with it. After a colour it goes back to that colour;
+// after a level it goes on to Play, so Enter and Enter again starts the level. detail is 0 for a key and 1 or more for a mouse or a finger, which get no focus ring
+$('who').onclick = (e) => { const b = e.target.closest('button'); if (!b || b.disabled) return; Save.d.colours[+b.dataset.p] = +b.dataset.i; Save.write(); build(S); menu(); if (!e.detail) $('who').querySelector(`[data-p="${b.dataset.p}"][data-i="${b.dataset.i}"]`).focus({ preventScroll: true }); };
+$('levels').onclick = (e) => { const b = e.target.closest('button'); if (!b || b.disabled) return; picked = +b.dataset.n; S = Rules.start(picked); build(S); menu(); if (!e.detail) $('playBtn').focus({ preventScroll: true }); };
 $('playBtn').onclick = () => startLevel(picked);
 $('pauseBtn').onclick = () => pause();
 $('resumeBtn').onclick = () => resume();
