@@ -17,6 +17,11 @@
 // machine that is busy already, two suites at once make each other reach their time limits, so there it runs one at a time.
 // The two sections that compare frame times (centipede and razor, perf) run by themselves, after the rest.
 //
+// rb-no-names' real section is left out: it checks backups of real saves, which this script never reads.
+//
+// The map is checked against the checks' own source each time (USES below): a check that looks at the saved record, fixes a
+// robot, plays in the world and so on, but isn't in the entry of the file that does it, is a gap, and then everything runs.
+//
 // Results: pass (exit 0 and a result line that says PASS, with at least one check counted;
 // rb-jump-sweep and check-html.sh print no count, so their own result lines are matched whole), FAIL, TIMED OUT, CRASHED
 // (anything else: killed, could not finish, no result line) and not run. Exit 0 only if every job picked passed; 1 if not;
@@ -52,7 +57,7 @@ const LEFT_OUT = {
 };
 // with any change to a file of the game: what is pinned about the files themselves
 const ALWAYS = ['check-html', 'move-guard', 'split-404', 'no-names:names'];
-// the check on real backups (saves-compat with its backups folder) is Daniel's: this script never runs it
+// the checks on real backups (rb-saves-compat's folder of them, rb-no-names' real section) are Daniel's: this script never runs them
 const WORLD = ['world', 'world-battle', 'world-cave', 'world-checkpoints', 'world-city', 'world-climb', 'world-crews', 'world-harder',
   'world-kits', 'world-parts', 'world-ramp', 'world-rings', 'world-saved', 'world-squad-saved', 'world-stay-gone', 'world-two', 'razor-world'];
 // every check that plays the game. A new check goes in here, or in an entry below, or in LEFT_OUT: until it does, everything runs
@@ -66,35 +71,47 @@ const FILES = {
   [G + 'touchpad.js']: [ALL, 'the touch controller is up in every touch run, and engine.js and play.js read it each frame'],
   [G + 'tuning.js']: [ALL, 'shared core: the numbers every other file reads (WEAPON, PARTS, MECH, WAVE, WORLD ...)'],
   [G + 'icons.js']: [ALL, 'every screen, sprite and table draws its icons'],
-  [G + 'saves.js']: [but('jump-sweep', 'boss-bar-layout', 'razor-world', 'world-city', 'world-cave', 'world-ramp', 'world-battle'),
-    'the store and the backups: every check that saves, reloads or restores a record. Left: the ones that look at nothing saved'],
-  [G + 'math.js']: [but('boss-bar-layout', 'razor-world', 'world-battle', 'world-city', 'world-climb', 'world-cave'),
-    'the facts, profiles and records (trophies, squad, waves, the world\'s lists), and the seeded random numbers the meadow and the props use. Left: layout, driving and boss moves, which ask no fact and save nothing'],
+  [G + 'saves.js']: [but('jump-sweep', 'boss-bar-layout', 'razor-world', 'world-ramp'),
+    'the store and the backups: every check that looks at the storage keys or the saved record, or restores a backup. Left: four that only put made-up profiles in an empty store to start from, and check nothing saved'],
+  [G + 'math.js']: [but('razor-world'),
+    'the facts, profiles and records (trophies, squad, waves, the world\'s lists), and the seeded random numbers the meadow and the props use: every check that answers a fact or looks at the saved record. Left: razor-world, Razor\'s moves and look in the world, which answers no fact and checks nothing saved'],
   [G + 'engine.js']: [ALL, 'shared core: the renderer, the camera, the keys, Game'],
   [G + 'meadow.js']: [ALL, 'shared core: groundH, the obstacles and the props are under everything that moves'],
   [G + 'mech.js']: [ALL, 'shared core: every run drives a mech'],
   [G + 'title.js']: [ALL, 'every run starts through it (the pilots, the wave, mode and world picks, startGame)'],
   [G + 'combat.js']: [ALL, 'shared core: every hit, on robots, mechs and props'],
   [G + 'models.js']: [['centipede', 'razor', 'razor-world', 'boss-bar-layout', 'world-two', 'world-battle'],
-    'the .glb models load only over http (never on file://): these are the checks that serve the game over http and play it'],
+    'the .glb models load only over http (never on file://): the two that check the models themselves, and the four others that fight, lay out or play beside the robots over http. rb-no-names and rb-saves-compat serve the game over http too, but check names and saves, nothing a model changes'],
   [G + 'squad.js']: [ALL, 'shared core: playerTick, the beams and the squad run in every frame'],
   [G + 'robots.js']: [ALL, 'shared core: the robots, their brains and the bosses are in every run'],
-  [G + 'pickups.js']: [['modes', 'centipede', 'razor', 'jump-sweep', 'boss-trophy', ...WORLD],
-    'the kits, beacons and hidden parts: world.js, waves.js, robots.js and two-player.js place, drop and take them, in the world and in waves'],
+  [G + 'pickups.js']: [['modes', 'centipede', 'razor', 'jump-sweep', 'boss-trophy', 'wave-picker', ...WORLD],
+    'the kits, beacons and hidden parts: world.js, waves.js, robots.js and two-player.js place, drop and take them, in the world and in waves. Left: those that look at no kit, hidden part or bag'],
   [G + 'world.js']: [[...WORLD, 'boss-bar-layout', 'razor', 'boss-trophy', 'saves-compat'],
     'the endless world: every check that plays in it or reads what it saves. The rest play waves, where its code is behind Game.world'],
   [G + 'panels.js']: [ALL, 'FixUI: the engine\'s keys, play.js\'s pad and pause, and nearly every check fixes a robot or closes a panel through it'],
   [G + 'progress.js']: [ALL, 'it holds the HUD (updateHud, the boss bar) as well as the progress grid, parent view and backups'],
   [G + 'garage.js']: [['boss-trophy', 'modes', 'centipede', 'razor', 'wiring-lock', 'division', 'no-names', 'saves-compat', 'jump-sweep',
-    'world-harder', 'world-parts', 'world-rings', 'world-saved', 'world-squad-saved', 'world-stay-gone', 'world-two', 'world-battle'],
-    'the garage, trophies and upgrades: every check that opens it, or wins or saves a part or a trophy; and mech.js reads its upgrades (jump-sweep, world-battle)'],
+    'wave-picker', 'world', 'world-ramp', 'world-harder', 'world-parts', 'world-rings', 'world-saved', 'world-squad-saved', 'world-stay-gone', 'world-two', 'world-battle'],
+    'the garage, trophies and upgrades: every check that opens it, takes a robot apart, or wins or saves a part or a trophy; and mech.js reads its upgrades (jump-sweep, world-battle)'],
   [G + 'play.js']: [ALL, 'shared core: the main loop, the input and the pause menu'],
-  [G + 'two-player.js']: [['world-two', 'world-battle', 'razor-world', 'boss-bar-layout', 'world', 'world-kits', 'world-parts', 'world-saved',
-    'world-squad-saved', 'world-stay-gone', 'world-checkpoints', 'world-rings', 'world-climb', 'jump-sweep'],
-    'the two-player checks, and the one-player ones on what it hooks: parts, kits, props, squad, rings and summits taken, its toasts, hits (jump-sweep)'],
-  [G + 'waves.js']: [but('fact-progress', 'no-names', 'jump-sweep', 'world-battle', 'world-parts', 'world-saved', 'world-stay-gone'),
-    'the waves: every check that starts, picks or clears one, and the world\'s robots take their health from it. Left: those that check nothing about a wave'],
+  [G + 'two-player.js']: [[...WORLD, 'boss-bar-layout', 'boss-trophy', 'jump-sweep'],
+    'two players is in the world only (Two.may), and hooks what is taken, smashed, fixed, won and put away there: every check that plays in the world, and jump-sweep for the hits. Left: those that only play waves'],
+  [G + 'waves.js']: [but('fact-progress', 'no-names', 'jump-sweep', 'world-parts', 'world-saved'),
+    'the waves: every check that starts, picks or clears one, or fixes a robot or takes one apart (Waves.check counts it); and the world\'s robots take their health from it. Left: those that do none of that'],
   [G + 'boot.js']: [ALL, 'shared core: window.__rb, which every check drives the game through, and the start of the game'],
+};
+// what a check's own source shows it uses: a check that matches must be in that file's entry, or the map has a gap (see
+// mapProblems). It finds what is written in the check, not everything it runs: the entries above name more than this does
+const SAVED = /Object\.keys\(localStorage\)|localStorage\.(?:key|getItem)\(|\bFacts\.(?:rec|peek)\b|\bR\.(?:backup|restore)\(/;
+const USES = {
+  [G + 'saves.js']: [SAVED, 'looks at the storage keys or the saved record'],
+  [G + 'math.js']: [new RegExp(SAVED.source + '|\\.facts\\b|\\bFacts\\.'), 'looks at the saved record or answers a fact'],
+  [G + 'models.js']: [/\bR\.models\(|\bModels\.|\bMODELS\b/, 'checks the models'],
+  [G + 'pickups.js']: [/\.bag\b|\bKits\b|\bHidden\b|\.kits\b|\.hidden(?:Found)?\b/, 'looks at the kits, the hidden parts or the bag'],
+  [G + 'world.js']: [/\bR\.World\b|\bworldGo\(|\bR\.world/, 'plays in the world'],
+  [G + 'garage.js']: [/\.bag\b|\bR\.(?:garage|upgrade|paint|plating|build)\(|\bGarage\b|\.trophies\b|\bchoose\([^)]*'parts'/, 'opens the garage, or takes a part or a trophy'],
+  [G + 'two-player.js']: [/\bR\.(?:two|net|twoStatus|twoPage)\b|\bR\.World\b|\bworldGo\(/, 'plays in the world or with two players'],
+  [G + 'waves.js']: [/\bchoose\([^)]*'(?:fix|parts)'|\bR\.(?:nextWave|waveTo|waves|waveList|bossWaves)\(|\bWaves\b|\bG\.wave\b/, 'plays a wave, or fixes a robot or takes one apart'],
 };
 // other files the checks read (repo path, or a folder ending in /): [its checks, why]
 const OTHERS = {
@@ -133,6 +150,9 @@ function sectionsOf(src) {
   } else return null;
   return new Set(runs).size === runs.length ? runs.map((name) => ({ name, args: arg(name) })) : null;
 }
+// sections never run, and why. rb-no-names counts its own "skipped" line here as a check that passed
+const LEFT_SECTIONS = { 'no-names:real': 'it checks backups of real saves, which this script never reads' };
+const leftSections = (checks) => Object.entries(LEFT_SECTIONS).filter(([s]) => checks.includes(s.split(':')[0])).map(([s, why]) => ({ check: 'rb-' + s, why: 'left out: ' + why }));
 const readCheck = (c) => { try { return fs.readFileSync(path.join(repo, `scripts/rb-${c}.mjs`), 'utf8'); } catch { return ''; } };
 
 // the jobs for a list of checks ('modes', or one section: 'no-names:names'): { name, cmd, args, alone }, longest first
@@ -145,9 +165,9 @@ function jobsFor(checks, base) {
     else if (suite === 'self-check') add(suite, [self, '--self-check']);
     else if (suite === 'move-guard' || suite === 'saves-compat') add(suite, [file, '--base', base]);
     else if (SPLIT.includes(suite)) {
-      const S = sectionsOf(readCheck(suite)), pick = S?.filter((s) => !only || s.name === only);
+      const S = sectionsOf(readCheck(suite)), pick = S?.filter((s) => (!only || s.name === only) && !LEFT_SECTIONS[`${suite}:${s.name}`]);
       if (pick?.length) for (const s of pick) add(`${suite}:${s.name}`, [file, ...s.args]);
-      else { notes.push(`rb-${suite}: its sections can't be read from its source any more, so it runs whole`); add(suite, [file]); }
+      else { notes.push(`rb-${suite}: its sections can't be read from its source any more, so it runs whole${leftSections([suite]).map((s) => ` (${s.check} as well, which is no check without a backup: don't count it)`).join('')}`); add(suite, [file]); }
     } else add(suite, [file]);
   }
   // a suite that runs whole covers its sections
@@ -170,7 +190,7 @@ function sameFiles(before, after) {
 }
 
 // what is wrong with a map, for the files and checks there are: [] is right
-function mapProblems({ files = FILES, others = OTHERS, leftOut = LEFT_OUT, always = ALWAYS, splitFiles, checks }) {
+function mapProblems({ files = FILES, others = OTHERS, leftOut = LEFT_OUT, always = ALWAYS, splitFiles, checks, read = readCheck }) {
   const bad = [], known = new Set([...checks, 'check-html']);
   const each = (e) => (e === ALL ? [] : e);
   for (const f of splitFiles) if (!files[f]) bad.push(`${f} is a split file with no entry in the map`);
@@ -182,6 +202,11 @@ function mapProblems({ files = FILES, others = OTHERS, leftOut = LEFT_OUT, alway
   }
   for (const c of always) if (!known.has(c.split(':')[0])) bad.push(`${c}, run with every file, isn't a check there is`);
   for (const [c, why] of Object.entries(leftOut)) { if (!checks.includes(c.slice(3))) bad.push(`${c} is left out, but isn't there`); if (!why) bad.push(`${c} is left out with no reason`); }
+  // what each check's source uses (its comments and the made-up profiles' line aside)
+  for (const c of checks.filter((c) => GAME.includes(c))) {
+    const src = read(c).split('\n').filter((l) => !/^\s*\/\/|^const KIDS_JS = /.test(l)).join('\n');
+    for (const [f, [re, what]] of Object.entries(USES)) { const e = files[f]?.[0], m = re.exec(src); if (m && e && e !== ALL && !e.includes(c)) bad.push(`rb-${c} ${what} (${m[0]}), but ${f} doesn't run it`); }
+  }
   // named by an entry (or run with every file), not only part of "everything"
   const by = new Set(always.map((c) => c.split(':')[0]));
   for (const e of [...Object.values(files), ...Object.values(others)]) for (const c of each(e[0])) by.add(c.split(':')[0]);
@@ -194,7 +219,7 @@ function mapProblems({ files = FILES, others = OTHERS, leftOut = LEFT_OUT, alway
 function plan({ changed, bump = false, same = false, checks, splitFiles, map = {} }) {
   const files = map.files ?? FILES, others = map.others ?? OTHERS, leftOut = map.leftOut ?? LEFT_OUT, always = map.always ?? ALWAYS;
   const every = [...checks.filter((c) => !leftOut['rb-' + c]), 'check-html', 'self-check'];
-  const rows = [], add = (file, list, why) => rows.push({ file, checks: list, all: list === every, why });
+  const rows = [], add = (file, list, why) => rows.push({ file, checks: [...new Set(list)], all: list === every, why });
   const give = (e) => (e === ALL ? every : [...e, ...always]);
   for (const f of changed) {
     const entry = Object.hasOwn(files, f) ? files[f] : null, check = /^scripts\/rb-(.+)\.mjs$/.exec(f)?.[1];
@@ -205,6 +230,7 @@ function plan({ changed, bump = false, same = false, checks, splitFiles, map = {
     else if (f === `scripts/${ME}.mjs`) add(f, ['self-check', 'move-guard', 'no-names:names'], 'this script: its own check, and the two that read every script');
     else if (check && checks.includes(check)) {
       if (leftOut['rb-' + check]) add(f, ['move-guard', 'no-names:names'], `left out (${leftOut['rb-' + check]}); only the two checks that read every script`);
+      else if (check === 'move-guard') add(f, ['move-guard', 'move-guard-selftest', 'no-names:names'], 'a changed check runs itself, and the two that read every script; rb-move-guard-selftest is the check on this one');
       else add(f, [check, 'move-guard', 'no-names:names'], 'a changed check runs itself, and the two that read every script');
     } else if (other) add(f, others[other][0] === ALL ? every : [...others[other][0], ...(f.startsWith('scripts/') ? ['no-names:names'] : [])], others[other][1]);
     else if (NOT_ROBOT_BATTLE.some((re) => re.test(f))) {
@@ -217,7 +243,7 @@ function plan({ changed, bump = false, same = false, checks, splitFiles, map = {
   const picked = [...new Set(rows.flatMap((r) => r.checks))], full = new Set(picked.filter((c) => !c.includes(':')));
   const list = picked.filter((c) => !c.includes(':') || !full.has(c.split(':')[0]));
   const ran = new Set(list.map((c) => c.split(':')[0]));
-  const skipped = checks.filter((c) => !ran.has(c)).map((c) => ({ check: 'rb-' + c, why: leftOut['rb-' + c] ? 'left out: ' + leftOut['rb-' + c] : 'not picked: nothing that changed needs it' }));
+  const skipped = checks.filter((c) => !ran.has(c)).map((c) => ({ check: 'rb-' + c, why: leftOut['rb-' + c] ? 'left out: ' + leftOut['rb-' + c] : 'not picked: nothing that changed needs it' })).concat(leftSections(list));
   return { rows, checks: list, everything: rows.some((r) => r.all), problems, skipped };
 }
 
@@ -327,6 +353,13 @@ async function selfCheck() {
   bad = mapProblems({ ...at, checks: checks.filter((c) => c !== 'world-kits') }); ok('an entry naming a check that is gone is caught', bad.some((b) => b.includes('world-kits')), bad);
   bad = mapProblems({ ...at, leftOut: {} }); ok('a check neither in the map nor left out (rb-perf, its reason taken out) is caught', bad.some((b) => b.includes('perf')), bad);
   let p = P([G + 'garage.js'], { map: { files: without(FILES, G + 'pickups.js') } }); ok('with the map wrong, a change that would run a few checks runs everything', isAll(p), p.checks);
+  // what the checks' source uses
+  const real = mapProblems(at).filter((b) => b.includes("doesn't run it")); ok(`every check whose source uses a file of the map is in its entry (${Object.keys(USES).length} files)`, real.length === 0, real);
+  for (const [f, c] of [['saves.js', 'world-battle'], ['saves.js', 'world-cave'], ['saves.js', 'world-city'], ['math.js', 'world-battle'], ['math.js', 'world-cave'], ['math.js', 'world-city'], ['math.js', 'world-climb'], ['math.js', 'boss-bar-layout'],
+    ['garage.js', 'wave-picker'], ['garage.js', 'world'], ['garage.js', 'world-ramp'], ['pickups.js', 'wave-picker'], ['waves.js', 'world-battle'], ['waves.js', 'world-stay-gone'], ['two-player.js', 'world-harder'], ['two-player.js', 'boss-trophy']]) {
+    const files = { ...FILES, [G + f]: [FILES[G + f][0].filter((x) => x !== c), FILES[G + f][1]] }; bad = mapProblems({ ...at, files });
+    ok(`${f} runs ${c}; with it taken out the gap is caught, and everything runs`, P([G + f]).checks.includes(c) && bad.length === 1 && bad[0].startsWith(`rb-${c} `) && isAll(P([G + f], { map: { files } })), bad);
+  }
   // what runs everything
   for (const f of [G + 'brand-new.js', 'scripts/brand-new.mjs', 'brand-new.html', 'constructor', PAGE, MANIFEST, 'scripts/ww-relay.mjs', G + 'engine.js', G + 'play.js', G + 'boot.js', G + 'style.css', 'models/robot-battle/knight-lo.glb']) ok(`${f} runs everything`, isAll(P([f])), P([f]).checks);
   ok('an unknown file with a small change still runs everything', isAll(P([G + 'garage.js', G + 'brand-new.js'])));
@@ -334,6 +367,8 @@ async function selfCheck() {
   p = P([G + 'world.js', PAGE, MANIFEST], { bump: true, same: true }); ok('world.js with its ?v=N runs the world checks, not everything', !p.everything && WORLD.every((c) => p.checks.includes(c)) && !p.checks.includes('division'), p.checks);
   ok('every split file runs the checks on the files themselves', splitFiles.every((f) => ALWAYS.every((c) => { const q = P([f]).checks; return q.includes(c) || q.includes(c.split(':')[0]); })));
   ok('a changed check runs itself', every.every((c) => P([`scripts/rb-${c}.mjs`]).checks.includes(c)));
+  p = P(['scripts/rb-move-guard.mjs']); ok('a changed rb-move-guard runs its self-test too', ['move-guard', 'move-guard-selftest', 'no-names:names'].every((c) => p.checks.includes(c)) && p.checks.length === 3, p.checks);
+  const twice = [...splitFiles, PAGE, MANIFEST, ...Object.keys(OTHERS), ...checks.concat(ME).map((c) => `scripts/rb-${c}.mjs`)].filter((f) => P([f]).rows.some((r) => new Set(r.checks).size !== r.checks.length)); ok('no row names a check twice', twice.length === 0, twice);
   p = P(['ocean.html', 'README.md']); ok('another game\'s page picks nothing', p.checks.length === 0, p.checks);
   ok('files not run are named with why', P([G + 'world.js']).skipped.some((s) => s.check === 'rb-perf' && /left out/.test(s.why)) && P([G + 'world.js']).skipped.some((s) => s.check === 'rb-division'));
   // the ?v=N rule
@@ -346,7 +381,9 @@ async function selfCheck() {
   for (const s of SPLIT) { const S = sectionsOf(readCheck(s)); ok(`rb-${s}'s sections are read from its source (${S?.length ?? 0})`, S?.length > 1, S); }
   ok('a suite that picks its runs another way isn\'t split', sectionsOf(readCheck('modes').replace('const runs = logicOnly', 'const runs = extra.length ? extra : logicOnly')) === null && sectionsOf(readCheck('division').replace("'logic', ...SIZES", "'logic', ...MORE, ...SIZES")) === null);
   const J = jobsFor(every, 'origin/main'); ok(`everything is ${J.jobs.length} jobs, every check in it, the frame-time sections alone and last`, every.every((c) => J.jobs.some((j) => j.name.split(':')[0] === c)) && J.jobs.slice(-2).every((j) => j.alone) && J.notes.length === 0, J.notes);
-  ok('no job is given a backups folder', !J.jobs.some((j) => j.args.includes('--backups')));
+  ok('no job is given a backup, or a folder of them', !J.jobs.some((j) => j.args.some((a) => /^--backups?\b/.test(a))));
+  ok('rb-no-names\' real section is there but never a job (not even by name), and is named as left out', sectionsOf(readCheck('no-names')).some((s) => s.name === 'real') && !J.jobs.some((j) => j.name === 'no-names' || j.name === 'no-names:real') && !P([G + 'saves.js']).checks.includes('no-names:real')
+    && P([G + 'saves.js']).skipped.some((s) => s.check === 'rb-no-names:real' && /left out/.test(s.why)) && /left out/.test(spawnSync(process.execPath, [self, '--checks', 'no-names:real', '--dry-run'], { encoding: 'utf8' }).stderr));
   // the runner, on made-up jobs
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-changed-self-'));
   try {
@@ -410,9 +447,10 @@ async function main() {
   if (o.checks) {
     const all = checks.filter((c) => !LEFT_OUT['rb-' + c]); list = o.checks.includes('all') ? [...all, 'check-html', 'self-check'] : o.checks.map((c) => c.replace(/^rb-/, ''));
     const no = list.filter((c) => ![...all, 'check-html', 'self-check'].includes(c.split(':')[0]) || (c.includes(':') && !sectionsOf(readCheck(c.split(':')[0]))?.some((s) => s.name === c.split(':').slice(1).join(':'))));
+    const real = list.filter((c) => LEFT_SECTIONS[c]); if (real.length) return usage(`${real.map((c) => `${c} is left out: ${LEFT_SECTIONS[c]}`).join('; ')}`);
     if (no.length) return usage(`no such check to run: ${no.join(', ')}`);
     console.log(`Checks asked for by name (not picked from what changed): ${o.checks.join(', ')}`);
-    skipped = checks.filter((c) => !list.some((x) => x.split(':')[0] === c)).map((c) => ({ check: 'rb-' + c, why: LEFT_OUT['rb-' + c] ? 'left out: ' + LEFT_OUT['rb-' + c] : 'not asked for' }));
+    skipped = checks.filter((c) => !list.some((x) => x.split(':')[0] === c)).map((c) => ({ check: 'rb-' + c, why: LEFT_OUT['rb-' + c] ? 'left out: ' + LEFT_OUT['rb-' + c] : 'not asked for' })).concat(leftSections(list));
   } else {
     let from, changed;
     try {
