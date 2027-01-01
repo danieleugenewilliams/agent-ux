@@ -71,11 +71,12 @@
   #lname { font-size: clamp(16px, 4.2vmin, 24px); font-weight: 900; white-space: nowrap; text-shadow: 0 2px 6px rgba(0,0,0,.45); }
   #keysHeld { display: flex; gap: 4px; min-width: 30px; } #keysHeld svg { width: 32px; height: 32px; filter: drop-shadow(0 2px 3px rgba(0,0,0,.5)); }
   #pauseBtn, #hintBtn { flex: none; pointer-events: auto; width: 48px; height: 48px; padding: 0; border-radius: 14px; background: rgba(20,33,58,.6); display: grid; place-items: center; }
-  #hintBtn svg { width: 28px; height: 28px; } #hintBtn.on { background: var(--ink, #14213a); box-shadow: inset 0 0 0 3px #ffc83d; }
+  #hintBtn { margin-left: auto; } #hintBtn svg { width: 28px; height: 28px; } #hintBtn.on { background: var(--ink, #14213a); box-shadow: inset 0 0 0 3px #ffc83d; }
   #pauseBtn svg { width: 24px; height: 24px; }
   /* the hint sits in the top bar, never over the room; where the bar is narrow it stands in for the level's name for a few seconds */
   #hint { position: fixed; z-index: 11; transform: translate(-50%, -50%); width: max-content; line-height: 1.2; text-wrap: balance; background: var(--paper); color: var(--ink); border-radius: 14px; padding: 9px 16px; text-align: center; pointer-events: none; opacity: 0; transition: opacity .35s; }
   #hint.on { opacity: 1; } #hint.tight { font-size: 15px; padding: 6px 12px; }
+  #hint.long { font-size: 15px; line-height: 1.15; padding: 6px 14px; } #hint.tight.long { font-size: 13px; line-height: 1.15; padding: 3px 10px; } #hint.tight.long.up { transform: translate(-50%, 0); margin-top: -25px; }      /* held upright there is wall below the bar for one more line */
   #lname { transition: opacity .35s; } #hud:has(+ #hint.on.tight) #lname { opacity: 0; }
 
   /* on a keyboard: each player's grab key, in their corner, only while they are beside a block */
@@ -305,8 +306,8 @@ const Rules = (() => {
       lasers: [{ x: 5, y: 0, dir: 1 }, { x: -1, y: 4, dir: 1, on: 8, off: 6, at: 0 }, { x: 3, y: 2, dir: 1, on: 6, off: 6, at: 3 }] },
     { name: 'Ice Friends', hint: 'You slide on ice. Stand still to stop a sliding friend!',
       map: ['EE..#....',
-            '....B....',
-            'ba..#..a.',
+            'ba..B..a.',
+            '....#....',
             '#A###.###',
             '.....~~~.',
             '########.',
@@ -1818,6 +1819,8 @@ const probe = document.createElement('div'); probe.style.cssText = 'position:fix
 const pads = TwoPads.create();
 const view = { state: 'title', touch: matchMedia('(pointer: coarse)').matches, rect: null, wonAt: 0, swoop: 0, dist: 20, off: [0, 0] };
 const LOOK = new THREE.Vector3(0, Math.sin(1.05), Math.cos(1.05));      // from the open side, high up: pushing the stick up always walks away
+const fitText = () => { const c = $('hint').classList; c.remove('long'); c.toggle('long', $('hint').offsetHeight > 50); };      // smaller letters for more than two lines
+const topText = (t) => { $('hint').textContent = t; fitText(); };
 function layout() {
   const W = innerWidth, H = innerHeight, cs = getComputedStyle(probe), [st, sr, sb, sl] = ['Top', 'Right', 'Bottom', 'Left'].map((k) => parseFloat(cs['padding' + k]) || 0);
   document.documentElement.classList.toggle('touch', view.touch);
@@ -1837,8 +1840,8 @@ function layout() {
   pads.place(playing ? zones : null);
   Object.assign($('hud').style, { left: hud.x + 'px', width: hud.w + 'px', top: st + 3 + 'px', height: bar - 3 + 'px' });
   const tight = hud.w < 860, room4 = hud.w - 112;           // the hint and pause buttons keep their places
-  $('hint').classList.toggle('tight', tight);
-  Object.assign($('hint').style, { left: hud.x + (tight ? room4 : hud.w) / 2 + 'px', top: st + bar / 2 + 1 + 'px', maxWidth: (tight ? room4 : hud.w - 480) + 'px' });
+  $('hint').classList.toggle('tight', tight); $('hint').classList.toggle('up', W <= H);
+  Object.assign($('hint').style, { left: hud.x + (tight ? room4 : hud.w) / 2 + 'px', top: st + bar / 2 + 1 + 'px', maxWidth: (tight ? room4 : hud.w - 480) + 'px' }); fitText();
   renderer.setSize(W, H, false); camera.clearViewOffset(); camera.aspect = W / H;
   view.rect = R; if (!room) return;
   // the nearest distance at which the floor and the foot of the back wall fit
@@ -2283,7 +2286,7 @@ function show(state) {
 function startLevel(n) { if (Two.sid) Two.begin(n); else enter(n, Rules.start(n)); }
 function enter(n, state) {
   Hint.clear(); clearTimeout(doneTimer); choose(n); S = state; view.wonAt = 0; acc = 0; build(S); view.swoop = now;
-  $('lname').textContent = (n === Rules.DESIGN ? '' : n + 1 + '. ') + Rules.def(n).name; $('hint').textContent = Rules.def(n).hint; showKeys();
+  $('lname').textContent = (n === Rules.DESIGN ? '' : n + 1 + '. ') + Rules.def(n).name; topText(Rules.def(n).hint); showKeys();
   if (Two.sid) Two.sync(true); else show('play');
   $('hint').classList.toggle('on', view.state === 'play'); hintUntil = now + 7;
 }
@@ -2626,12 +2629,13 @@ $('board').onpointerdown = (e) => Make.down(e); $('board').onpointermove = (e) =
 // ---- the hint button (#452): the next step from where the players are now. Each device works it out for itself, from the state it has, so nothing is sent.
 // The search is in a Worker and the game goes on meanwhile. It only ever shows something: one player's next leg, with dots to follow and a ring where it ends
 const Hint = {
-  LIMIT: 1.5e6, TIME: 20000,                                  // where it gives up: positions and ms
+  LIMIT: 1.5e6, TIME: 30000,                                  // where it gives up: positions and ms
   id: 0, on: null, at: 0, want: false, tries: 0, worker: null, busy: false, guard: 0, until: 0, text: '', g: null, asked: 0, took: 0, got: null,
   get live() { return this.want || !!this.on || (!!this.text && $('hint').textContent === this.text && hintUntil > 0); },
   // what it says stays up until clear(), or for `secs`
-  say(text, secs = 0) { this.text = text; $('hint').textContent = text; $('hint').classList.add('on'); hintUntil = secs ? now + secs : Infinity; $('hintBtn').classList.toggle('on', this.want || !!this.on); },
+  say(text, secs = 0) { this.text = text; topText(text); $('hint').classList.add('on'); hintUntil = secs ? now + secs : Infinity; $('hintBtn').classList.toggle('on', this.want || !!this.on); },
   clear() {
+    if (this.busy && this.want) this.stop();
     if (this.text) { if ($('hint').textContent === this.text) { $('hint').classList.remove('on'); hintUntil = 0; } this.text = ''; }
     this.want = false; this.on = this.got = null; this.id++; this.unmark(); $('hintBtn').classList.remove('on');
   },
@@ -2656,9 +2660,12 @@ const charts = []; onmessage = async ({ data: d }) => { let a; try { if (d.def) 
     } catch { fail(); }
   },
   no(why) {
-    this.want = false; this.got = null; const again = Two.sid && !Two.own ? 'Ask your friend to restart the level.' : 'Tap Pause, then Restart level.';
-    if (why === 'move') this.say('Stand still, then ask again.', 5); else if (why === 'won') this.clear(); else this.say((why === 'dead' ? 'No way out from here. ' : "I can't work this one out. ") + again, 12);
+    this.want = false; this.got = null;
+    if (why === 'move') this.say('Stand still, then ask again.', 5); else if (why === 'won') this.clear(); else this.say(this.sorry(why), 12);
   },
+  sorry: (why) => (why === 'dead' ? 'No way out from here. ' : "I can't work this one out. ") + (Two.sid && !Two.own ? 'Ask your friend to restart the level.' : 'Tap Pause, then Restart level.'),
+  // every long thing it can say, to see that there is room for it
+  long() { const a = { p: 1, by: 0, path: [[0, 0]], laser: true }; return [{ what: 'cross', item: 1, again: true, by: 1, foe: 'chaser' }, { what: 'cross', item: 2, again: true, foe: 'chaser' }, { what: 'cross', item: 0, keep: true, foe: 'chaser' }, { what: 'cross', item: 3 }, { what: 'pull' }, { what: 'go', over: 'ring' }, { what: 'free' }].map((m) => this.words({ ...a, ...m })).concat(this.sorry('dead'), this.sorry('unsure')).flatMap((t) => (/Player/.test(t) ? [t, t.replaceAll('Player 2', 'Your friend').replaceAll('Player 1', 'You')] : [t])); },
   // called on every frame: takes the answer, if it still fits, and sees when the players have moved on
   look() {
     if (view.state !== 'play' || S.won) { if (this.live) this.clear(); return; }
@@ -2678,7 +2685,7 @@ const charts = []; onmessage = async ({ data: d }) => { let a; try { if (d.def) 
     if (k > this.at) { this.at = k; if (k === a.spots.length - 1 && a.spots.length > 1) { if (!help) this.clear(); return; } this.mark(); return; }
     if (k === this.at) return;
     const to = JSON.parse(a.spots[this.at]), P = S.players[a.p], F = S.players[1 - a.p], alone = F.x === to[0][1 - a.p][0] && F.y === to[0][1 - a.p][1];
-    if (!alone) this.clear(); else if (still || (P.m > 0 && !P.how)) this.ask();        // the one who was named took another way: from there, then
+    if (!alone) this.clear(); else if (still || (P.m > 0 && !P.how && !a.path.some(([x, y]) => x === P.x && y === P.y))) this.ask();        // the one who was named took another way: from there, then. (On an arrow switch the room is still to turn)
   },
   words(a) {
     const two = Two.at === 'play', who = (p) => (two ? (p === Two.me ? 'You' : 'Your friend') : 'Player ' + (p + 1)), [x, y] = a.path[a.path.length - 1], L = Rules.level(S.level), i = y * L.w + x, t = L.tile[i], me = who(a.p) + ': ';
@@ -2686,7 +2693,7 @@ const charts = []; onmessage = async ({ data: d }) => { let a; try { if (d.def) 
     if (a.what === 'stay') return a.both ? 'Wait a moment. You both go free.' : me + 'stay there to free your friend.';
     if (a.what === 'free') return me + 'go to the ring to free your friend.';
     if (a.what === 'off') return me + 'walk on to the ring, off this floor.';
-    if (a.what === 'cross') return a.item === 3 ? me + 'go to the ring. Your shield helps you.' : a.item ? `${who(a.by)}: ${a.item === 1 ? 'put ' + foe + ' in a bubble' : 'turn ' + foe + ' to ice'}${a.again ? ', then pick up another ' + (a.item === 1 ? 'bubble blaster' : 'freeze ball') : ''}. ${a.by === a.p ? 'Then' : who(a.p) + ':'} go to the ring.` : me + `go to the ring when ${foe} is away.${a.keep ? ' Keep what you hold for later!' : ''}`;
+    if (a.what === 'cross') return a.item === 3 ? me + 'go to the ring. Your shield helps you.' : a.item ? `${who(a.by)}: ${a.item === 1 ? 'bubble ' + foe : 'freeze ' + foe}${a.again ? ', then get a new ' + (a.item === 1 ? 'blaster' : 'ball') : ''}. ${a.by === a.p ? 'Then' : who(a.p) + ':'} go to the ring.` : me + `go to the ring when ${foe} is away.${a.keep ? ' Keep what you hold for later!' : ''}`;
     if (a.what === 'push') return me + 'push the block to the ring.' + wait;
     if (a.what === 'pull') return me + 'hold GRAB and pull the block back.' + wait;
     const end = { ice: 'slide on the ice to the ring.', spring: 'jump on the spring.', ring: 'step on the teleporter.', arrow: 'step on the gravity arrow.' }[a.over]; if (end) return me + end + wait;
@@ -2708,7 +2715,7 @@ const charts = []; onmessage = async ({ data: d }) => { let a; try { if (d.def) 
     const k = calm ? 1 : 1 + 0.09 * Math.sin(t * 5), b = room.buddies[this.on.p]; for (const m of g.userData.ends) m.scale.setScalar(k); for (const m of g.userData.me) m.position.set(b.position.x, 0.1 + b.position.y, b.position.z);
   },
   // for the tests: read only
-  status() { const a = this.on; return { live: this.live, want: this.want, took: Math.round(this.took), text: this.text, drawn: !!this.g?.parent, leg: a && JSON.parse(JSON.stringify(a)), at: this.at }; },
+  status() { const a = this.on; return { live: this.live, want: this.want, took: Math.round(this.took), text: this.text, drawn: !!this.g?.parent, leg: a && JSON.parse(JSON.stringify(a)), at: this.at, workers: +!!this.worker }; },
 };
 
 function frame(t) {
@@ -2718,7 +2725,7 @@ function frame(t) {
   // while one player is caught, the hint says how to free them (#432)
   if (S?.foes && !Hint.live && view.state === 'play' && !S.won && S.players[0].caught !== S.players[1].caught) {
     const how = Rules.level(S.level).bells.length ? 'Stuck! Stand beside your friend, or on a bell.' : 'Stuck! Stand beside your friend.';
-    if ($('hint').textContent !== how) $('hint').textContent = how; $('hint').classList.add('on'); hintUntil = now + 1;
+    if ($('hint').textContent !== how) topText(how); $('hint').classList.add('on'); hintUntil = now + 1;
   }
   if (hintUntil && now > hintUntil) { hintUntil = 0; $('hint').classList.remove('on'); }
   if (Two.follows()) Two.watch(dt);
@@ -2733,7 +2740,7 @@ title(); $('loading').remove(); requestAnimationFrame(frame);
 // checkLimits and hintLimits only make the designer's Check and the hints give up sooner.
 window.__cc = {
   Rules, start: startLevel, title, manual(on) { manual = on; acc = 0; }, step(n = 1) { for (let i = 0; i < n; i++) tick(); },
-  get state() { return JSON.parse(JSON.stringify(S)); }, get two() { return Two.status(); }, get screen() { return view.state; }, get make() { return Make.status(); }, checkLimits(positions, ms) { Make.LIMIT = positions; Make.TIME = ms; }, hintLimits(positions, ms) { Hint.LIMIT = positions; Hint.TIME = ms; }, get hint() { return Hint.status(); }, get pads() { return pads.state; }, get touch() { return view.touch; }, get swooping() { return now - view.swoop < 1.2; },
+  get state() { return JSON.parse(JSON.stringify(S)); }, get two() { return Two.status(); }, get screen() { return view.state; }, get make() { return Make.status(); }, checkLimits(positions, ms) { Make.LIMIT = positions; Make.TIME = ms; }, hintLimits(positions, ms) { Hint.stop(); Hint.LIMIT = positions; Hint.TIME = ms; }, get hint() { return Hint.status(); }, get hintTexts() { return Hint.long(); }, hintSay(text) { Hint.say(text, 1); }, get pads() { return pads.state; }, get touch() { return view.touch; }, get swooping() { return now - view.swoop < 1.2; },
   get floor() { aim(view.swoop + 9); const b = box(corners()); aim(now); return b; },   // where the floor and the way out are on screen, once the camera has flown in
 };
 </script>

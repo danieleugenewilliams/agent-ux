@@ -26,12 +26,15 @@
 //             playing it, with one leader. Then the odd ones: both showing pictures, both asleep, a server stopped politely, the friend
 //             leaving unseen, the friend hosting a new game, wrong pictures and a full game while holding a cube.
 //   focus   - while the line is down the page redraws itself every so often: a Leave button reached with Tab keeps the keyboard's focus (#408).
-//   doors   - wrong pictures, a third device, an old copy of the page (made up, and the real five-level one), another game's page, no server, and a page that isn't served
+//   doors   - wrong pictures, a third device, an old copy of the page (made up, and the real ones with five, ten and fifteen levels), another game's page, no server, and a page that isn't served
 //             over http. One screen still plays, and never opens a socket.
 //   junk    - a stand-in friend in Node sends broken, oversized, old and made-up messages, to a leader and to a follower, on a level of
 //             every kind. And no real state is ever taken for junk (random play, in Node, with the page's own check).
 //   seat    - a page whose line drops finds its seat taken: it keeps trying, keeps the puzzle, and gets back in when the seat is free.
-//   touch   - at 8 phone and tablet sizes: every panel fits, and each device in play has one stick, clear of the room, for its own
+//   hints   - either device asks for the next step (#452), with the button and with the H key: it is the right one from where the two are, says who moves from
+//             where that device's player sits, shows on that device alone, moves nobody and sends nothing. Two levels to the end doing just what
+//             the hints say, each device asking in turn. What each is told when there is no answer. And a save from the page with fifteen levels on the leader.
+//   touch   - at 8 phone and tablet sizes: every panel fits, and each device in play has one stick, clear of the room and the hint button, for its own
 //             player. Then levels 1, 4 and all from 6 on by touch alone, a tablet and a phone together. The panel to pick a cube on also fits
 //             with at least 15 levels.
 // It waits for things to happen, not for fixed times; if it can't tell what became of a press, the run counts as not finished. A run is stopped after 90 minutes, and the long ones say how far they are. Emulated touch and two browsers on one computer, not two real devices.
@@ -46,9 +49,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { useRulesOf, loadRules, explore, planFor, proofFor, atRest, withLevels, oldPage, TEN } from './cc-solver.mjs';
+import { useRulesOf, loadRules, explore, planFor, proofFor, atRest, withLevels, oldPage, TEN, FIFTEEN } from './cc-solver.mjs';
+import { ask, doLeg, wanders, stuckOnSlip } from './cc-hints.mjs';
 import { gameWith } from './cc-foes.mjs';
-import { useDevices, sleep, checker, relays, startRelay, lineTo, stopRelayWait, killAll, device, must, host, enter, join, together, stand, begin, pick, same, ARROW, play, cells, WASD, byKeys, press, said, leavePause, CantJudge } from './cc-device.mjs';
+import { useDevices, sleep, checker, relays, startRelay, lineTo, stopRelayWait, killAll, device, must, host, enter, join, together, stand, begin, pick, same, ARROW, play, beat, cells, WASD, byKeys, press, said, leavePause, CantJudge } from './cc-device.mjs';
 
 const RUN_TIMEOUT_MS = 90 * 60000, SAVE = 'cube-cooperation:v1';
 const args = process.argv.slice(2), runs = []; let target = null, shots = null;
@@ -58,7 +62,7 @@ for (let i = 0; i < args.length; i++) {
   else if (args[i] === '-h' || args[i] === '--help') { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\nimport ')[0]); process.exit(0); }
   else target = args[i];
 }
-if (!runs.length) runs.push('levels', 'live', 'things', 'foes', 'drop', 'press', 'alone', 'focus', 'doors', 'junk', 'seat', 'touch');
+if (!runs.length) runs.push('levels', 'live', 'things', 'foes', 'drop', 'press', 'alone', 'focus', 'doors', 'junk', 'seat', 'hints', 'touch');
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), page = path.resolve(target ?? path.join(repo, 'cube-cooperation.html'));
 if (path.basename(page) !== 'cube-cooperation.html') { console.error('the page must be called cube-cooperation.html: the relay serves its folder'); process.exit(2); }
 try { useRulesOf(page); } catch (e) { console.error(e.message); process.exit(2); }
@@ -460,11 +464,11 @@ async function runDoors(ok, A, B, R) {
   }
   ok('and a friend can still join the one waiting', await (async () => { for (let i = 0; i < 20; i++) { await join(B, code); if (await B.on('pick', 2000)) return true; await B.press('Escape'); await B.press('Escape'); await B.on('title'); } return false; })(), [await A.two(), await B.two()]);
 
-  // the real page as it was with five levels, and with ten, against this one, each way round
+  // the real page as it was with five, ten and fifteen levels, against this one, each way round
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-two-old-'));
   try {
     fs.copyFileSync(page, path.join(dir, 'cube-cooperation.html')); const Q = await startRelay(0, [], dir), old = Q.url.replace('cube-cooperation', 'old'), says = (C) => C.until(`/different copies of the game. Refresh the page on both/.test(document.getElementById('twoIn').innerText)`);
-    for (const [is, at] of [['five', undefined], ['ten', TEN]]) for (const [what, u1, u2] of [['joins', Q.url, old], ['is waiting', old, Q.url]]) { fs.writeFileSync(path.join(dir, 'old.html'), oldPage(at)); await A.open(u1); await B.open(u2); await join(B, await host(A)); ok(`a device still on the ${is}-level page ${what}: both are told to refresh, and nothing starts`, await says(A) && await says(B) && !(await B.two()).sid, [await A.text(), await B.text()]); }
+    for (const [is, at] of [['five', undefined], ['ten', TEN], ['fifteen', FIFTEEN]]) for (const [what, u1, u2] of [['joins', Q.url, old], ['is waiting', old, Q.url]]) { fs.writeFileSync(path.join(dir, 'old.html'), oldPage(at)); await A.open(u1); await B.open(u2); await join(B, await host(A)); ok(`a device still on the ${is}-level page ${what}: both are told to refresh, and nothing starts`, await says(A) && await says(B) && !(await B.two()).sid, [await A.text(), await B.text()]); }
     await stopRelayWait(Q);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 
@@ -595,10 +599,11 @@ async function runTouch(ok, A, B, R) {
   for (let n = 0; n < N; n++) { await begin(A, B, n);
     for (const [C, me] of [[A, 0], [B, 1]]) { const bad = [];
       for (const [w, h] of SIZES) { await C.size(w, h, true); await settle(C); const at = `${w}x${h}`;
-        const g = await C.ev(`(() => { const box = (e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; }; return { f: window.__cc.floor, pads: window.__cc.pads, hint: box(document.getElementById('hint')), pause: box(document.getElementById('pauseBtn')) }; })()`), F = { x: g.f.x0, y: g.f.y0, w: g.f.x1 - g.f.x0, h: g.f.y1 - g.f.y0 };
-        const mine = g.pads[me]?.zone, friends = g.pads[1 - me]?.zone, bits = [F, mine, g.pause, g.hint], inside = (b) => b && b.x >= -0.5 && b.y >= -0.5 && b.x + b.w <= w + 0.5 && b.y + b.h <= h + 0.5;
-        if (friends?.w || !bits.every(inside) || bits.some((a, i) => bits.slice(i + 1).some((b) => !apart(a, b))) || Math.min(g.pause.w, g.pause.h) < 44 || F.w < 250) bad.push({ at, F, g }); if (KIND[at] && (n === 0 || n === 3 || n >= 5)) await C.shot(`${KIND[at]}-${C.name}-level-${n + 1}`); }
-      ok(`level ${n + 1} (${C.name}): one stick, for its own player, clear of the room, the hint and pause, at all ${SIZES.length} sizes`, !bad.length, bad.slice(0, 2)); }
+        const g = await C.ev(`(() => { const box = (e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; }; return { f: window.__cc.floor, pads: window.__cc.pads, hint: box(document.getElementById('hint')), pause: box(document.getElementById('pauseBtn')), ask: box(document.getElementById('hintBtn')) }; })()`), F = { x: g.f.x0, y: g.f.y0, w: g.f.x1 - g.f.x0, h: g.f.y1 - g.f.y0 };
+        const mine = g.pads[me]?.zone, friends = g.pads[1 - me]?.zone, bits = [F, mine, g.pause, g.hint, g.ask], inside = (b) => b && b.x >= -0.5 && b.y >= -0.5 && b.x + b.w <= w + 0.5 && b.y + b.h <= h + 0.5;
+        if (friends?.w || !bits.every(inside) || bits.some((a, i) => bits.slice(i + 1).some((b) => !apart(a, b))) || Math.min(g.pause.w, g.pause.h, g.ask.w, g.ask.h) < 44 || F.w < 250) bad.push({ at, F, g }); if (KIND[at] && (n === 0 || n === 3 || n >= 5)) await C.shot(`${KIND[at]}-${C.name}-level-${n + 1}`);
+        if (n === 5) { const long = await C.ev(`window.__cc.hintTexts.map((text) => { window.__cc.hintSay(text); const r = document.getElementById('hint').getBoundingClientRect(); return { text, x: r.x, y: r.y, w: r.width, h: r.height }; })`), over = long.filter((b) => !inside(b) || [F, mine, g.pause, g.ask].some((q) => !apart(b, q))); if (long.length < 5 || over.length) bad.push({ at, over: over.slice(0, 2) }); } }      // and the longest things the hint button can say
+      ok(`level ${n + 1} (${C.name}): one stick, for its own player, clear of the room, the hint, its button and pause, at all ${SIZES.length} sizes`, !bad.length, bad.slice(0, 2)); }
   }
   for (const [C, D] of [[A, B], [B, A]]) { await C.tap('#pauseBtn'); await C.on('pause'); await D.on('rest'); await each('pause', [C], ['pause'], '#pause'); await each('resting', [D], ['rest'], '#two'); await C.tap('#resumeBtn'); await A.on('play'); await B.on('play'); }
 
@@ -624,6 +629,56 @@ async function runTouch(ok, A, B, R) {
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
+// ---- hints (#452)
+async function runHints(ok, A, B, R) {
+  const Rules = loadRules(), at = (name) => Rules.LEVELS.findIndex((L) => L.name === name), copy = (x) => JSON.parse(JSON.stringify(x)), gist = (h) => h && JSON.stringify([h.p, h.what, h.path]);
+  const now = (C) => C.ev('window.__cc.hint'), shown = (C) => C.ev(`document.getElementById('hint').classList.contains('on') ? document.getElementById('hint').textContent : ''`);
+  const askOn = async (C, how) => { if (how === 'key') await C.press('KeyH'); else await C.tap('#hintBtn'); await C.until('!window.__cc.hint.want && !!window.__cc.hint.text', 90000); return now(C); };
+  // an old save on the device that leads: what is open there is open to both
+  await A.open(R.url); await A.ev(`localStorage.setItem('${SAVE}', ${JSON.stringify(JSON.stringify({ done: Array.from({ length: 15 }, (_, n) => n === 5), colours: [0, 1], sound: false }))}), true`);
+  await together(A, B, R.url); const open = await A.ev(`[...document.querySelectorAll('#twoIn .lv')].map((b) => (b.disabled ? '-' : b.querySelector('svg') ? '*' : 'o')).join('')`);
+  ok('a save from before, with only Slip and Slide finished: it is finished in its new place, and what was open is open', open === 'o-----o--*o-----', open);
+
+  const shots = { [at('Ice Friends')]: 'hint-level-6', [at('Bubble Trouble')]: 'hint-enemies' };
+  for (const n of [0, 2, at('Ice Friends'), at('Slip and Slide'), at('Bubble Trouble'), at('Cube Masters')]) {
+    const beats = n === at('Slip and Slide') ? (await stuckOnSlip(Rules, n)).beats : wanders(Rules, n, 1, 5 + n, 90, true)[0].beats, wrong = [];
+    for (const [k, way] of [[], beats].entries()) {
+      await begin(A, B, n); const lost = way.length ? await play(A, B, [A, B], n, { beats: way, to: way.length, hands: (C) => byKeys(C, 1), mishaps: true }) : null; if (lost) { wrong.push(['the way there', lost]); continue; }
+      let S = await A.state(); for (let t = 0; t < 90 && !S.won && !(atRest(Rules, S) && S.players.every((P) => !P.zap)); t++) { await A.step(1); S = await A.state(); } await same(A, B);
+      const want = await ask(Rules, S), before = [pick(S), await A.save(), await B.save()], sent = [A, B].map((C) => C.sent.filter((m) => /hint/i.test(m)).length);
+      for (const [C, me, how] of [[A, 0, k ? 'key' : 'tap'], [B, 1, k ? 'tap' : 'key']]) {
+        const D = C === A ? B : A, h = await askOn(C, how); if (shots[n] && !k) await C.shot(`${shots[n]}-${C.name}`);
+        if (!h.leg || gist(h.leg) !== gist(want) || !h.drawn) wrong.push([C.name, k, 'not the next step from here', h, want]);
+        else if (!(h.leg.p === me ? /^You\b/ : /^Your friend\b/).test(h.text) || await shown(C) !== h.text) wrong.push([C.name, k, 'does not say who', h.text, await shown(C)]);
+        if (D === B && (await now(D)).live) wrong.push([C.name, k, 'shown on the other device too']);
+      }
+      const after = [pick(await A.state()), await A.save(), await B.save()]; if (JSON.stringify(after) !== JSON.stringify(before) || await same(A, B)) wrong.push([k, 'asking changed something', before, after]);
+      if ([A, B].some((C, i) => C.sent.filter((m) => /hint/i.test(m)).length !== sent[i])) wrong.push([k, 'asking sent something']);
+    }
+    ok(`level ${n + 1}: the leader and the friend each get the right next step, from the start and from ${n === at('Slip and Slide') ? 'where somebody got stuck' : 'the middle'}; each in their own words; nothing moved, saved or sent`, !wrong.length, wrong.slice(0, 2));
+  }
+  for (const n of [at('Ice Friends'), at('Shields Up')]) {
+    await begin(A, B, n); const M = Rules.start(n); let bad = null, count = 0;
+    while (!bad && !M.won && count < 60) {
+      const C = count % 2 ? B : A, h = await askOn(C, count % 4 < 2 ? 'key' : 'tap'); count++; if (!h.leg) { bad = h; break; }
+      const way = doLeg(Rules, copy(M), h.leg); if (typeof way === 'string') { bad = way; break; }
+      for (const [i, s] of way.entries()) { if (s) bad ??= await beat(A, B, [A, B][s.p], byKeys([A, B][s.p], i), s); else await A.step(12); for (let t = 0; t < 12; t++) Rules.step(M, [0, 1].map((p) => (s?.p === p ? (s.use ? { use: !t } : { dir: t ? null : s.dir, grab: s.grab }) : {}))); if (bad) break; }
+      for (let t = 0; t < 60 && !M.won && !atRest(Rules, M); t++) { Rules.step(M, [{}, {}]); await A.step(1); }
+      bad ??= await same(A, B); if (!bad && cells(await A.state()) !== cells(M)) bad = { page: await A.state(), M };
+      if (!bad && !M.won && !(await C.until('!window.__cc.hint.leg', 3000))) bad = { asked: gist(h.leg), stays: await now(C), cells: cells(M) };
+    }
+    if (M.won) await A.step(2); ok(`level ${n + 1}: doing just what the hints say, each device asking in turn (${count}), gets both out, and each hint goes once it is done`, !bad && M.won && await A.on('done') && await B.on('done'), bad);
+  }
+  // nothing to say: each is told what they can do. (Without the known ways out, or it has the answer at once. The search is made from the page's own text)
+  for (const C of [A, B]) await C.ev(`(() => { const e = document.getElementById('cube-hints'); e.textContent = e.textContent.replace('const ROUTES = {', 'const ROUTES = {}, OLD_ROUTES = {'); return true; })()`);
+  await begin(A, B, 0); for (const [C, re] of [[A, /can't work this one out.*Tap Pause, then Restart level/], [B, /can't work this one out.*Ask your friend to restart/]]) { await C.ev('window.__cc.hintLimits(1, 1), true'); const h = await askOn(C, 'tap'); ok(`${C.name}: when there is no answer it says so, and what this player can do`, !h.leg && re.test(h.text), h); await C.ev('window.__cc.hintLimits(1.5e6, 20000), true'); }
+  // a hint on one device goes when the other's player moves
+  await begin(A, B, 0); const h = await askOn(B, 'key'), C = h.leg?.p ? A : B, S0 = await A.state(), other = 1 - h.leg.p, dir = [0, 1, 2, 3].find((d) => { const T = copy(S0); for (let t = 0; t < 12; t++) Rules.step(T, [0, 1].map((p) => (p === other ? { dir: t ? null : d } : {}))); return cells(T) !== cells(S0); });
+  const moved = await beat(A, B, [A, B][other], byKeys([A, B][other], 1), { p: other, dir, grab: false }); ok('a hint goes when the other player walks off', !moved && !!h.leg && await B.until('!window.__cc.hint.leg', 5000), [moved, await now(B), C.name]);
+  // in real time, asked while a friend pauses: gone, and nothing is stuck
+  await begin(A, B, 1, false); await askOn(B, 'key'); await A.press('Escape'); await B.on('rest'); ok('a pause on the other device takes it away', await B.until('!window.__cc.hint.live', 5000), await now(B)); await A.press('Escape'); ok('... and after it the friend can ask again', await A.on('play') && await B.on('play') && !!(await askOn(B, 'tap')).leg, await now(B));
+}
+
 // ---- focus (#408)
 async function runFocus(ok, A, B, R) {
   await together(A, B, R.url); await begin(A, B, 0); await stopRelayWait(R); await must('the line did not drop', A.on('back'), A, B); await must('the line did not drop', B.on('back'), A, B);
@@ -635,7 +690,7 @@ async function runFocus(ok, A, B, R) {
 }
 
 async function main() {
-  const all = [], unfinished = [], jobs = { levels: runLevels, live: runLive, things: runThings, foes: runFoes, drop: runDrop, press: runPress, alone: runAlone, focus: runFocus, doors: runDoors, junk: runJunk, seat: runSeat, touch: runTouch };
+  const all = [], unfinished = [], jobs = { levels: runLevels, live: runLive, things: runThings, foes: runFoes, drop: runDrop, press: runPress, alone: runAlone, focus: runFocus, doors: runDoors, junk: runJunk, seat: runSeat, hints: runHints, touch: runTouch };
   for (const run of runs) {
     if (!jobs[run]) { unfinished.push(run + ': unknown run'); continue; }
     if (run !== 'junk') for (let n = 0; n < loadRules().LEVELS.length; n++) await planFor(n);    // found first, so the time limit is only for playing

@@ -57,13 +57,24 @@ export async function followHints(Rules, from, { max = 120, asked = ask, charts 
   return { won: true, legs, beats, S, ms };
 }
 
-// n places somebody might be in the middle of: wandering about from the start with any presses at all, always the same ones
-export function places(Rules, n, count, seed = 7) {
+// places somebody might be in the middle of: wandering about from the start with any presses at all, always the same ones. beats: how they got there
+export const places = (Rules, n, count, seed = 7) => wanders(Rules, n, count, seed).map((w) => w.S);
+// keys: only presses by somebody who stands still, that do something, and do the same when the key is held for the whole beat, as real ones are. (The page remembers
+// a press that can't be used yet, and the rules on their own don't)
+export function wanders(Rules, n, count, seed = 7, longest = 440, keys = false) {
+  const held = (S, s) => { const P = S.players[s.p]; if (P.m > 0 || P.zap || P.caught) return false; const T = copy(S), U = playBeat(Rules, copy(S), s); for (let t = 0; t < 12; t++) Rules.step(T, [0, 1].map((p) => (s.p !== p ? {} : s.use ? { use: !t } : { dir: s.dir, grab: s.grab }))); return JSON.stringify([T.players, T.blocks]) === JSON.stringify([U.players, U.blocks]) && (s.use ? !!P.item : U.players[s.p].x !== P.x || U.players[s.p].y !== P.y); };
   const rnd = () => ((seed = Math.imul(seed ^ seed >>> 15, 2246822519) + 0x9e3779b9 | 0) >>> 0) / 2 ** 32, out = [];
   for (let g = 0; g < count; g++) {
-    const S = Rules.start(n), long = 40 + Math.floor(rnd() * 400); let p = 0, dir = 0;
-    for (let b = 0; b < long && !S.won; b++) { if (rnd() < 0.15) p = 1 - p; if (rnd() < 0.5) dir = Math.floor(rnd() * 4); playBeat(Rules, S, rnd() < 0.1 ? { p, use: true } : { p, dir, grab: rnd() < 0.3 }); }
-    if (S.won) g--; else out.push(S);
+    const S = Rules.start(n), long = 40 + Math.floor(rnd() * (longest - 40)), beats = []; let p = 0, dir = 0;
+    for (let b = 0; b < long && !S.won; b++) { if (rnd() < 0.15) p = 1 - p; if (rnd() < 0.5) dir = Math.floor(rnd() * 4); beats.push(rnd() < 0.1 ? { p, use: true } : { p, dir, grab: rnd() < 0.3 }); if (keys && !held(S, beats[b])) beats[b] = null; playBeat(Rules, S, beats[b]); }
+    if (S.won) g--; else out.push({ S, beats });
   }
   return out;
+}
+
+// Slip and Slide as it was played when somebody got stuck on it (#452): player 2 already on the way out, player 1 on the ice at 3,6, the key used. Player 1 has to go back
+// to the green button, and then player 2 has to leave the way out again. Found by the search; beats: how to get there
+export async function stuckOnSlip(Rules, n) {
+  const { plan } = await Solver.explore(Rules, n, [0, 1], 'real', true, { pause, goal: (S) => S.players[0].x === 3 && S.players[0].y === 6 && S.players[1].x === 1 && S.players[1].y === 0 && S.opened.length === 1 });
+  const beats = Solver.schedule(Rules, n, plan), S = Rules.start(n); for (const s of await beats) playBeat(Rules, S, s); return { S, beats: await beats };
 }
