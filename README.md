@@ -161,7 +161,9 @@ The same game server does Robot Battle's endless world. Open `http://<mac-name>.
 
 **Bookmark `http://<mac-name>.local:8160/wild-world.html` on each iPad as the home copy.** The game server's copy keeps its own saves, separate from the Pages copy, and the `.local` name stays the same even when the Mac's IP address changes, so the saves stay put. For a rare move between copies, open the parent view (hold the lock on the title screen), tap the save arrow, then load that file on the other copy.
 
-For tests, `window.__ww` exposes the game, and `node scripts/ww-world.mjs`, `node scripts/ww-spelling.mjs` and `node scripts/ww-two.mjs` check it.
+To see how smoothly Wild World runs, add `?perf` to its address: `wild-world.html?perf`. A small box on the left of the screen shows the frames a second, the median, 95th percentile (p95) and worst time between frames in milliseconds, and how many frames took over 20 ms and over 50 ms, all for the last 10 seconds. Its last line is the graphics level in use (low, medium or high, with "(auto)" if the game is choosing it) and the size in pixels the 3D picture is drawn at.
+
+For tests, `window.__ww` exposes the game, and `node scripts/ww-world.mjs`, `node scripts/ww-spelling.mjs` and `node scripts/ww-two.mjs` check it. `node scripts/ww-quality.mjs` checks the graphics levels: what Low, Medium and High each turn on, how Auto picks one, and that each device keeps its own. It takes about 6 minutes, longer on a busy laptop, and stops itself after 10; `--run menu` and the like run one part.
 
 ## Cube Cooperation (cube-cooperation.html)
 
