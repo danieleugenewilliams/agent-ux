@@ -299,7 +299,7 @@ async function runDrop(ok, A, B, R) {
 
 // ---- press (#425)
 async function runPress(ok, A, B, R) {
-  const Rules = loadRules(), a = await lineTo(R), b = await lineTo(R), still = (S) => JSON.stringify([S.players.map((P) => [P.x, P.y, P.item, P.caught]), S.blocks.map((b) => [b.x, b.y]), S.foes?.map((F) => F.how)]); let code, run = 0;
+  await A.size(640, 400); await B.size(640, 400); const Rules = loadRules(), a = await lineTo(R), b = await lineTo(R), still = (S) => JSON.stringify([S.players.map((P) => [P.x, P.y, P.item, P.caught]), S.blocks.map((b) => [b.x, b.y]), S.foes?.map((F) => F.how)]); let code, run = 0;
   // each page's own sockets, so that one can be lost in the same instant as a key goes down
   for (const C of [A, B]) await C.send('Page.addScriptToEvaluateOnNewDocument', { source: `{ const W = window.WebSocket; window.__socks = []; window.WebSocket = class extends W { constructor(...a) { super(...a); window.__socks.push(this); } }; }` });
   const both = async (what) => { for (const C of [A, B]) await must(what, C.on('play', 120000), A, B); };
