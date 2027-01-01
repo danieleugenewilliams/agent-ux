@@ -674,6 +674,8 @@ carry, arrive, sendBack). Pure, like the rules. scripts/cc-levels.mjs checks the
 checks the ones people make, in a Worker.
 =========================================================================== */
 const Solver = (() => {
+  // how many beats until all of these lasers are back where they began: the least common multiple of their periods. (One that never blinks has none)
+  const gcd = (a, b) => (b ? gcd(b, a % b) : a), cycleOf = (lasers) => lasers.reduce((c, z) => (z.on ? c / gcd(c, z.on + z.off) * (z.on + z.off) : c), 1);
   // ---- the search: every position the players can bring about, found with the game's own Rules.move, land, carry, arrive and sendBack
   // who: the players that may move. lasers 'harmless': a beam never has to stop anybody, so this allows more than the real game does;
   // 'real': a beam that never blinks always hits, and a blinking one may hit or may be waited out. avoid: only moves without a hit,
@@ -873,9 +875,8 @@ const Solver = (() => {
     //   dead:  positions they really can get into, with no way out left whatever they do and however quick they are
     //   doubt: positions at rest from which no way out is certain. When there are none, nobody can ever get stuck
     // null: stopped by pause()
-    const gcd = (a, b) => (b ? gcd(b, a % b) : a);
     async function ends() {
-      const m = size, E = edges.n / 2, cycle = blinks.reduce((c, z) => c / gcd(c, z.on + z.off) * (z.on + z.off), 1), lit = Uint8Array.from({ length: cycle }, (_, t) => blinks.reduce((k, z, b) => k | (Rules.lit(z, t * Rules.MOVE) ? 2 << b : 0), 1));
+      const m = size, E = edges.n / 2, cycle = cycleOf(blinks), lit = Uint8Array.from({ length: cycle }, (_, t) => blinks.reduce((k, z, b) => k | (Rules.lit(z, t * Rules.MOVE) ? 2 << b : 0), 1));
       // when nothing can ever get in the way of a beam, even two very quick players need it to be off; otherwise that is left open
       const fixed = !nb && L.tile.every((t, i) => !danger[i] || !(Rules.isDoor(t) || t === 'v' || t === '^')), open = new Uint8Array(m), won = new Set(wins), late = async () => (pause ? await pause() === false : false);
       // back: from the wins, everything that leads to them; otherwise from the start, everything it leads to. certain: only steps that are sure
@@ -947,7 +948,7 @@ const Solver = (() => {
     const clone = (S) => JSON.parse(JSON.stringify(S));
     const beat = (S, s) => { let hit = false; for (let t = 0; t < Rules.MOVE; t++) { Rules.step(S, [0, 1].map((p) => (s && s.p === p ? { dir: t ? null : s.dir, grab: s.grab } : {}))); hit ||= S.events.some((e) => e.t === 'zap'); } return hit; };
     // the same step at the same point of the lasers' cycle always goes the same way, so each is only tried once
-    const cycle = Rules.level(n).lasers.reduce((c, z) => (z.on ? c * (z.on + z.off) : c), 1), failed = new Set();
+    const cycle = cycleOf(Rules.level(n).lasers), failed = new Set();
     const go = async (S, i) => {
       if (i === plan.length) return [];
       const id = i * cycle + (S.tick / Rules.MOVE) % cycle; if (failed.has(id)) return null; failed.add(id);
