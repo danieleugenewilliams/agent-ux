@@ -486,11 +486,12 @@ const RUNS = {
     // a lost event is sent again
     at = await A.js(`const p = m0().pos; return [p.x, p.z];`); await B.js(`R.worldGo(${at[0]} + 6, ${at[1]}); return 1;`); await run(300);
     // (#415: both lines empty first, else the two frames lost can be of something said before; then it's that robot, by its id, that is
-    // waited for, and word of it must be what was lost)
+    // waited for; were anything else lost instead, this could not judge)
     if (!(await wait(5000, async () => { const [a, b] = await Promise.all([A.st(), B.st()]); return a.peer.queue === 0 && b.peer.queue === 0; }))) throw new Error("can't judge: the two lines never went empty: " + JSON.stringify(WAIT.last));
     Wire.lost.length = 0; Wire.loseEv = 2; const nl = '0:' + await A.js(`return R.spawn('bouncer', ${at[0]} + 20, ${at[1]} + 20).id;`);
-    const lost = !!(await wait(5000, async () => (await B.st()).peer.puppets.some((r) => r.nid === nl))), lostNew = Wire.lost.filter((f) => f.includes(`"e":"new","n":"${nl}"`)).length;
-    ok('an event lost on the way is sent again', lost && Wire.loseEv === 0 && lostNew === 2, { lost, loseEv: Wire.loseEv, lostNew, wait: WAIT.last }); Wire.loseEv = 0;
+    const lost = !!(await wait(5000, async () => (await B.st()).peer.puppets.some((r) => r.nid === nl)));
+    if (!Wire.lost.length || Wire.lost.some((f) => !f.includes(`"e":"new","n":"${nl}"`))) throw new Error("can't judge: what was lost was not word of the new robot: " + JSON.stringify({ nl, lost: Wire.lost.map((f) => f.slice(0, 160)) }));
+    ok('an event lost on the way is sent again', lost && Wire.loseEv === 0, { lost, loseEv: Wire.loseEv, lostFrames: Wire.lost.length, wait: WAIT.last }); Wire.loseEv = 0;
     // one chunk's robots on both pages: one copy
     await quiet(); const cell = await A.js(`let best = null; for (const ch of W.chunks.values()) {} for (let d = 100; d < 900 && !best; d += 60) { R.worldGo(d, d); for (const [k, l] of W.live) if (!l.boss && l.length) { best = { k, x: l[0].pos.x, z: l[0].pos.z, n: l.length }; break; } } return best;`);
     if (!cell) ok('a chunk with robots', false, cell); else {
