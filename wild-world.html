@@ -862,6 +862,11 @@ const EFFECTS = [
   { id: 'noise', low: true, medium: true, high: true, set(v) { Surf.set('uNoise', v); } },
   { id: 'normals', low: false, medium: true, high: true, set(v) { Surf.set('uNormal', v); } },
   { id: 'roughness', low: false, medium: true, high: true, set(v) { Surf.set('uRough', v); } },
+  // the light (Light, below): the sky's light and its reflections, the sun's shadows (the shadow map's side in pixels), and the soft dark
+  // where things meet (baked: drawn once into the shapes and the ground; screen: that, and worked out from the picture's depth each frame)
+  { id: 'skyLight', low: false, medium: true, high: true, set(v) { Light.sky = v ? 1 : 0; } },
+  { id: 'shadows', low: 0, medium: 1024, high: 2048, set(v) { Light.setShadows(v); } },
+  { id: 'occlusion', low: 'none', medium: 'baked', high: 'screen', set(v) { Light.setOcclusion(v); } },
   { id: 'grade', low: true, medium: true, high: true, set(v) { Quality.graded = v; if (!v) { sun.color.set(0xfff2d6); hemi.color.set(0xffffff); hemi.groundColor.set(0x6a8f4a); } } },
   // sharpness: the 3D picture's pixels for each screen pixel: the screen's own up to cap, times scale (the buttons and words stay sharp).
   // Medium is what every device had before the levels; Low has 28% fewer pixels than that on any screen
@@ -938,10 +943,12 @@ const radialFog = (sh) => { sh.vertexShader = sh.vertexShader.replace('#include 
 // before #400's surfaces) all of it counted as 240 m away, and it was drawn as plain fog, close up too.
 const waterFog = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <fog_fragment>', THREE.ShaderChunk.fog_fragment.replace(/vFogDepth/g, 'length( vViewPosition )')); };
 MAT.onBeforeCompile = radialFog;
+// #400: what the light's own passes draw: 1, what casts a shadow; 2, what darkens the corners around it. The picture itself is layer 0
+const CASTS = 1, CORNERS = 2, LAYERS = 1 | 1 << CASTS | 1 << CORNERS;
 // W4 (#166): the octopus in its ink, see-through (its shader is warmed up with the thumbnails, so the first ink doesn't stall)
 const INK_MAT = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, transparent: true, opacity: 0.35, depthWrite: false });
 INK_MAT.onBeforeCompile = radialFog;
-function inked(g, on) { const m = on ? INK_MAT : MAT; for (const c of g.children) if (c.material !== m) c.material = m; }
+function inked(g, on) { const m = on ? INK_MAT : MAT; for (const c of g.children) if (c.material !== m) { c.material = m; c.layers.mask = on ? 1 : LAYERS; } }   // (#400: ink casts no shadow)
 
 // ---------- #400: the surfaces: noise, normal and roughness maps on the ground, the props (rock, bark, leaves, snow) and the water.
 // The animals keep MAT, plain and smooth, so they stand out from what is behind them.
@@ -1001,7 +1008,12 @@ function makeMaps() {
 }
 const MAPS = makeMaps();
 // how much of each effect is on, shared by every surface's shader; EFFECTS (above) sets them
-const SURF_U = { uNoise: { value: 0 }, uNormal: { value: 0 }, uRough: { value: 0 }, uTime: { value: 0 }, mWave: { value: MAPS.nW } };
+const SHADOW_FADE = 38, SHADOW_FAR = 52, SHADOW_HALF = 56, SHADOW_DEEP = 90;   // shadows fade out between these two (m from the player); half the map's side, and how far it reaches toward and away from the sun
+const SOIL_M = 512, SOIL_N = 1024;   // the ground's baked dark spots: a map of this many metres, over and over (the loaded world is never as wide), and its side in pixels
+const SURF_U = { uNoise: { value: 0 }, uNormal: { value: 0 }, uRough: { value: 0 }, uTime: { value: 0 }, mWave: { value: MAPS.nW },
+  // the light: how much of each there is, the sky's colours now, and the maps
+  uSky: { value: 0 }, uShadow: { value: 0 }, uBaked: { value: 0 }, uScreen: { value: 0 }, uHorizon: { value: new THREE.Color() }, uZenith: { value: new THREE.Color() }, uLand: { value: new THREE.Color() }, uGlow: { value: new THREE.Color() },
+  uSunTo: { value: new THREE.Vector3() }, uSunM: { value: new THREE.Matrix3() }, uSunAt: { value: new THREE.Vector3() }, uSoilAt: { value: new THREE.Vector2() }, uTexel: { value: 1 }, mShadow: { value: null }, mSoil: { value: null }, mScreen: { value: null } };
 const SURF_VERT = `
 #ifdef WW_WATER
 	varying highp vec2 vAt;
@@ -1009,6 +1021,9 @@ const SURF_VERT = `
 	attribute vec4 surf; varying vec4 vSurf; varying highp vec3 vAt; varying float vPatch;
 	#ifdef WW_GROUND
 		attribute vec3 at;
+	#endif
+	#ifdef WW_RICH
+		attribute float hid; varying float vHid; varying highp vec3 vRel; uniform highp vec3 uSunAt;
 	#endif
 #endif
 #include <common>
@@ -1031,6 +1046,15 @@ const SURF_VERT_AT = `#include <begin_vertex>
 #elif defined( WW_WATER )
 	vAt = ( modelMatrix * vec4( position, 1.0 ) ).xz;
 #endif
+#if defined( WW_RICH ) && ! defined( WW_WATER )
+	// where this is, from the middle of the shadow map (small numbers, however far the world goes)
+	#ifdef USE_INSTANCING
+		vRel = ( instanceMatrix * vec4( position, 1.0 ) ).xyz - uSunAt;
+	#else
+		vRel = position - uSunAt;
+	#endif
+	vHid = hid;
+#endif
 #ifndef WW_RICH
 	// Low works its light out at the corners, not at every pixel: the same sum as MeshLambertMaterial's, for the two lights there are
 	vLit = RECIPROCAL_PI * ( getHemisphereLightIrradiance( hemisphereLights[ 0 ], transformedNormal ) + directionalLights[ 0 ].color * max( 0.0, dot( transformedNormal, directionalLights[ 0 ].direction ) ) );
@@ -1046,7 +1070,72 @@ uniform float uNoise, uNormal, uRough, uTime;
 #else
 	varying vec4 vSurf; varying highp vec3 vAt; varying float vPatch; uniform sampler2D mHigh, mLeanA, mLeanB;
 #endif
-#include <common>`;
+#include <common>
+#ifdef WW_RICH
+	uniform float uSky; uniform vec3 uHorizon, uZenith, uLand, uGlow, uSunTo;
+	// the sky as light: the place's own sky low down, deeper overhead, the land below it, and a glow round the sun (or the moon).
+	// The rougher the surface, the more they run together
+	vec3 skyAt( vec3 d, float rough ) {
+		vec3 c = mix( uHorizon, uZenith, smoothstep( 0.0, 0.9, d.y ) ); float soft = 0.06 + 0.6 * rough;
+		c = mix( uLand, c, smoothstep( -soft, soft, d.y ) );
+		return c + uGlow * pow( max( 0.0, dot( d, uSunTo ) ), mix( 48.0, 3.0, rough ) ) * mix( 0.5, 0.08, rough );
+	}
+	#ifndef WW_WATER
+		varying float vHid; varying highp vec3 vRel; uniform highp vec3 uSunAt; uniform highp mat3 uSunM; uniform highp vec2 uSoilAt; uniform highp float uTexel;
+		uniform float uShadow, uBaked, uScreen; uniform highp sampler2DShadow mShadow; uniform sampler2D mSoil; uniform highp sampler2D mScreen;
+		// how much of the sun gets here: four soft reads of the shadow map, fading out toward its edge. The sea's floor has no shadows
+		// (from above, one would look like something swimming there)
+		float sunlit() {
+			float much = uShadow * smoothstep( ${SHADOW_FAR.toFixed(1)}, ${SHADOW_FADE.toFixed(1)}, length( vRel.xz ) ) * smoothstep( -0.5, 0.15, vRel.y + uSunAt.y );
+			if ( much <= 0.0 ) return 1.0;
+			highp vec3 c = uSunM * vRel + 0.5; c.z -= 0.0005; highp float t = uTexel * 0.85;
+			float lit = texture( mShadow, c + vec3( -t, -t, 0.0 ) ) + texture( mShadow, c + vec3( t, -t, 0.0 ) ) + texture( mShadow, c + vec3( -t, t, 0.0 ) ) + texture( mShadow, c + vec3( t, t, 0.0 ) );
+			return 1.0 - much * ( 1.0 - lit * 0.25 );
+		}
+		// how open this spot is to the light from all round
+		float openness() {
+			float open = 1.0;
+			if ( uBaked > 0.0 ) {
+				float hidden = vHid;
+				#ifdef WW_GROUND
+					hidden = texture2D( mSoil, ( vRel.xz + uSoilAt ) / ${SOIL_M.toFixed(1)} ).r;
+				#endif
+				open = 1.0 - uBaked * hidden;
+			}
+			if ( uScreen > 0.0 ) {   // (made at half size: of the four nearest spots, only those as far away as this one count)
+				highp vec2 at = gl_FragCoord.xy * 0.5 - 0.5; ivec2 i = ivec2( floor( at ) ), last = textureSize( mScreen, 0 ) - 1; vec2 f = at - floor( at ); float far = vViewPosition.z, sum = 0.0, all = 0.0;
+				for ( int k = 0; k < 4; k ++ ) { ivec2 o = ivec2( k & 1, k >> 1 ); vec2 s = texelFetch( mScreen, clamp( i + o, ivec2( 0 ), last ), 0 ).rg;
+					float w = ( 0.02 + ( o.x == 1 ? f.x : 1.0 - f.x ) * ( o.y == 1 ? f.y : 1.0 - f.y ) ) * max( 0.0, 1.0 - abs( s.g - far ) / ( 0.15 + 0.04 * far ) ); sum += w * s.r; all += w; }
+				if ( all > 0.001 ) open = min( open, mix( 1.0, sum / all, uScreen ) );
+			}
+			#ifdef WW_GROUND
+				open = mix( 1.0, open, smoothstep( -0.5, 0.15, vAt.z ) );
+			#endif
+			return open;
+		}
+	#endif
+#endif`;
+// the light's part of a surface: the shadow on the sun's own light, then the sky and the dark corners on the light from all round
+const SURF_LIGHT = THREE.ShaderChunk.lights_fragment_begin.replace('getDirectionalLightInfo( directionalLight, directLight );', `getDirectionalLightInfo( directionalLight, directLight );
+		#ifndef WW_WATER
+			directLight.color *= sunlit();
+		#endif`);
+const SURF_LIGHT_END = `
+#ifdef WW_WATER
+	// the water gives the sky back further off, where you look along it. Near you it stays clear, and it never takes the ripples' shape: you
+	// look through it for swimmers (#421)
+	if ( uSky > 0.0 ) { vec3 out1 = inverseTransformDirection( reflect( - geometryViewDir, normalize( ( viewMatrix * vec4( lean.x * 0.15, 1.0, lean.y * 0.15, 0.0 ) ).xyz ) ), viewMatrix );
+		radiance += uSky * see * smoothstep( 14.0, 45.0, length( vViewPosition ) ) * 1.6 * skyAt( out1, 0.1 ); }
+#else
+	if ( uSky > 0.0 ) {
+		vec3 up1 = inverseTransformDirection( geometryNormal, viewMatrix );
+		radiance += uSky * 0.5 * skyAt( inverseTransformDirection( reflect( - geometryViewDir, geometryNormal ), viewMatrix ), material.roughness );
+		// the side toward the sun gets warmer light from the sky, the side away from it cooler; level ground is as it was
+		irradiance *= 1.0 + uSky * dot( up1.xz, uSunTo.xz ) * vec3( 0.42, 0.3, 0.1 );
+	}
+	float open = openness(); irradiance *= open; radiance *= open; reflectedLight.directDiffuse *= mix( 1.0, open, 0.5 );
+#endif
+#include <lights_fragment_end>`;
 const ABOVE = `step( ${SEA.toFixed(1)}, cameraPosition.y )`;   // 1 with the camera above the water, however low (the default view is 1.7 m up), 0 in it
 const SURF_FRAG_COLOR = `#include <color_fragment>
 #ifdef WW_WATER
@@ -1112,6 +1201,7 @@ const surfShader = (maps, low) => (sh) => {
   sh.fragmentShader = sh.fragmentShader.replace('#include <common>', SURF_FRAG).replace('#include <color_fragment>', SURF_FRAG_COLOR).replace('#include <roughnessmap_fragment>', SURF_FRAG_ROUGH).replace('#include <normal_fragment_maps>', SURF_FRAG_NORMAL)
     // wet sand, ice and water give back more of the sun than dry things do
     .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n\tmaterial.specularColor *= 0.3 + shine * 4.0;');
+  if (!low) sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_begin>', SURF_LIGHT).replace('#include <lights_fragment_end>', SURF_LIGHT_END);
   if (low) for (const c of LOW_LIGHT) sh.fragmentShader = sh.fragmentShader.replace(`#include <${c}>`, c === 'lights_fragment_begin' ? 'reflectedLight.directDiffuse = diffuseColor.rgb * vLit;' : '');
 };
 const Surf = {
@@ -1128,14 +1218,147 @@ const Surf = {
     }
   },
   wear(kind, mesh, rich) { mesh.material = this.mats[kind][rich ? 'rich' : 'low']; if (mesh.userData.shapes) mesh.geometry = mesh.userData.shapes[rich ? 1 : 0]; },
-  add(kind, mesh) { this.meshes[kind].add(mesh); this.wear(kind, mesh, this.rich); return mesh; },
+  add(kind, mesh) { if (kind === 'ground') mesh.layers.enable(CORNERS); this.meshes[kind].add(mesh); this.wear(kind, mesh, this.rich); return mesh; },
   drop(kind, mesh) { this.meshes[kind].delete(mesh); },
   // an effect's row sets its own amount; the material that catches the light is only there for the levels that use it
   set(u, v) { SURF_U[u].value = v ? 1 : 0; const rich = SURF_U.uNormal.value + SURF_U.uRough.value > 0; if (rich !== this.rich) { this.rich = rich; for (const k in this.meshes) for (const m of this.meshes[k]) this.wear(k, m, rich); } },
   // both sets of shaders are made while the page opens, so a change of level in play never waits for one
-  warm() { const was = this.rich; for (const r of [!was, was]) { for (const k in this.meshes) for (const m of this.meshes[k]) this.wear(k, m, r); renderer.compile(scene, camera); } },
+  warm() { Light.warm(); const was = this.rich; for (const r of [!was, was]) { for (const k in this.meshes) for (const m of this.meshes[k]) this.wear(k, m, r); renderer.compile(scene, camera); } },
 };
 Surf.init();
+
+// ---------- #400: the light. Three effects, all in the surfaces' own richer material, so Low has none of them and nothing to pay for:
+//   the sky's light: no picture of a sky, just its colours now (GRADE's, so they go with the place and the time of day), read by direction
+//   the sun's shadows: what casts one is drawn from the sun's side into a map, which the ground and the props read. None at night, in a
+//     cave or under water. The animals cast them but are never in one, so an animal under a tree is as easy to see as in the open
+//   the dark where things meet: worked out once for each kind of prop and drawn onto a map of the ground as it loads (Medium), and from
+//     the depth of the picture, at half its size (High)
+// The passes are drawn before the picture, by Light.draw(). A picture drawn any other way has no screen part (uScreen is 0 outside it).
+const SUN_TO = sun.position.clone().normalize(), SUN_X = new V3().crossVectors(new V3(0, 1, 0), SUN_TO).normalize(), SUN_Y = new V3().crossVectors(SUN_TO, SUN_X);
+const Light = {
+  sky: 0, strength: 0, size: 0, mode: 'none', passes: { shadow: 0, screen: 0 }, dirty: [], stale: true, spots: null, shadowRT: null, depthRT: null, aoRT: null, blurRT: null,
+  init() {
+    const U = SURF_U; U.uSunTo.value.copy(SUN_TO);
+    U.uSunM.value.set(...SUN_X.clone().multiplyScalar(0.5 / SHADOW_HALF).toArray(), ...SUN_Y.clone().multiplyScalar(0.5 / SHADOW_HALF).toArray(), ...SUN_TO.clone().multiplyScalar(-0.5 / SHADOW_DEEP).toArray());
+    this.sunCam = new THREE.OrthographicCamera(-SHADOW_HALF, SHADOW_HALF, SHADOW_HALF, -SHADOW_HALF, 0, SHADOW_DEEP * 2); this.sunCam.layers.set(CASTS);
+    this.eye = new THREE.PerspectiveCamera(); this.eye.matrixAutoUpdate = false; this.eye.layers.set(CORNERS);
+    for (const l of [hemi, sun]) { l.layers.enable(CASTS); l.layers.enable(CORNERS); }   // (the same lights in every pass, or three.js looks all the materials up again)
+    const target = (o, depth) => { const T = new THREE.WebGLRenderTarget(4, 4, { format: THREE.RedFormat, magFilter: THREE.NearestFilter, minFilter: THREE.NearestFilter, generateMipmaps: false, depthBuffer: !!depth, ...o }); if (depth) T.depthTexture = depth; return T; };
+    const d1 = new THREE.DepthTexture(4, 4, THREE.UnsignedShortType); d1.compareFunction = THREE.LessEqualCompare; d1.magFilter = d1.minFilter = THREE.LinearFilter;
+    this.shadowRT = target({}, d1); U.mShadow.value = d1;
+    this.depthRT = target({}, new THREE.DepthTexture(4, 4, THREE.UnsignedIntType)); const half = { format: THREE.RGFormat, type: THREE.HalfFloatType }; this.aoRT = target(half); this.blurRT = target(half); U.mScreen.value = this.blurRT.texture;
+    // only the depth is wanted: no colour. For shadows, the far side of each thing, so its near side is never in its own shadow
+    const depth = (side) => new THREE.ShaderMaterial({ side, colorWrite: false, vertexShader: 'void main() {\nvec4 p = vec4( position, 1.0 );\n#ifdef USE_INSTANCING\np = instanceMatrix * p;\n#endif\ngl_Position = projectionMatrix * modelViewMatrix * p; }', fragmentShader: 'void main() { gl_FragColor = vec4( 1.0 ); }' });
+    this.caster = depth(THREE.BackSide); this.corner = depth(THREE.FrontSide);
+    const flat = (uniforms, fragmentShader) => new THREE.ShaderMaterial({ uniforms, depthTest: false, depthWrite: false, toneMapped: false, vertexShader: 'void main() { gl_Position = vec4( position.xy, 0.0, 1.0 ); }', fragmentShader });
+    // for each spot, how much of what is near it (up to a metre or so) stands up in front of its surface
+    this.aoMat = flat({ mDepth: { value: this.depthRT.depthTexture }, uInv: { value: new THREE.Vector4() }, uNear: { value: new THREE.Vector2() } }, `
+      uniform highp sampler2D mDepth; uniform highp vec4 uInv; uniform highp vec2 uNear; ivec2 last;
+      highp vec3 at( ivec2 p ) { p = clamp( p, ivec2( 0 ), last ); highp float d = texelFetch( mDepth, p, 0 ).r, z = uNear.x * uNear.y / ( uNear.y - d * ( uNear.y - uNear.x ) ); return vec3( ( ( vec2( p ) + 0.5 ) * uInv.zw * 2.0 - 1.0 ) * uInv.xy * z, - z ); }
+      void main() {
+        last = textureSize( mDepth, 0 ) - 1; ivec2 p = ivec2( gl_FragCoord.xy ); highp vec3 c = at( p ); float z = - c.z;
+        if ( z > 60.0 ) { gl_FragColor = vec4( 1.0, z, 0.0, 1.0 ); return; }
+        highp vec3 l = c - at( p - ivec2( 1, 0 ) ), r = at( p + ivec2( 1, 0 ) ) - c, b = c - at( p - ivec2( 0, 1 ) ), t = at( p + ivec2( 0, 1 ) ) - c;
+        vec3 n = normalize( cross( abs( l.z ) < abs( r.z ) ? l : r, abs( b.z ) < abs( t.z ) ? b : t ) );
+        float R = 1.3, size = min( R / ( z * uInv.y * 2.0 * uInv.w ), 90.0 ); ivec2 q = p & 3;
+        float turn = float( ( q.x * 4 + q.y * 7 + ( q.x ^ q.y ) * 5 ) & 15 ) * 0.3927, sum = 0.0;
+        for ( int i = 0; i < 12; i ++ ) { float k = ( float( i ) + 0.5 ) / 12.0, a = float( i ) * 2.4 + turn; vec3 v = at( p + ivec2( vec2( cos( a ), sin( a ) ) * k * size ) ) - c; float d = dot( v, v ), f = max( 0.0, 1.0 - d / ( R * R ) ); sum += f * max( 0.0, dot( v, n ) - 0.02 - 0.004 * z ) / ( sqrt( d ) + 0.05 ); }
+        gl_FragColor = vec4( mix( 1.0, clamp( 1.0 - sum / 12.0 * 2.2, 0.25, 1.0 ), smoothstep( 60.0, 35.0, z ) ), z, 0.0, 1.0 );
+      }`);
+    // the sixteen turns above, averaged, among spots as far away as each other
+    this.blurMat = flat({ mAo: { value: this.aoRT.texture } }, `
+      uniform highp sampler2D mAo;
+      void main() { ivec2 p = ivec2( gl_FragCoord.xy ), last = textureSize( mAo, 0 ) - 1; highp vec2 c = texelFetch( mAo, p, 0 ).rg; float sum = 0.0, all = 0.0;
+        for ( int y = -2; y < 2; y ++ ) for ( int x = -2; x < 2; x ++ ) { highp vec2 s = texelFetch( mAo, clamp( p + ivec2( x, y ), ivec2( 0 ), last ), 0 ).rg; float w = max( 0.001, 1.0 - abs( s.g - c.g ) / ( 0.1 + 0.05 * c.g ) ); sum += w * s.r; all += w; }
+        gl_FragColor = vec4( sum / all, c.g, 0.0, 1.0 ); }`);
+    this.sheet = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.aoMat); this.sheet.frustumCulled = false; this.sheetScene = new THREE.Scene(); this.sheetScene.add(this.sheet); this.sheetCam = new THREE.Camera();
+    // the ground's dark spots: one map, the world laid over and over it
+    this.spots = new Uint8Array(SOIL_N * SOIL_N); const S = new THREE.DataTexture(this.spots, SOIL_N, SOIL_N, THREE.RedFormat); S.wrapS = S.wrapT = THREE.RepeatWrapping; S.magFilter = S.minFilter = THREE.LinearFilter; S.unpackAlignment = 1; S.needsUpdate = true; U.mSoil.value = S;
+  },
+  setShadows(n) { this.size = n; if (!n) { this.strength = SURF_U.uShadow.value = 0; this.shadowRT.dispose(); } else { this.shadowRT.setSize(n, n); SURF_U.uTexel.value = 1 / n; } },
+  setOcclusion(v) { this.mode = v; SURF_U.uBaked.value = v === 'none' ? 0 : 1; if (v !== 'screen') for (const T of [this.depthRT, this.aoRT, this.blurRT]) T.dispose(); },
+  // once a frame, with the light: the sky's colours, how strong the shadows are, and where their map is
+  view() {
+    const U = SURF_U, sky = scene.background, wet = camera.position.y < SEA;
+    U.uHorizon.value.copy(sky); U.uZenith.value.setRGB(sky.r * 0.42, sky.g * 0.62, sky.b * 0.95); U.uLand.value.copy(hemi.groundColor).multiplyScalar(hemi.intensity * 0.22); U.uGlow.value.copy(sun.color).multiplyScalar(sun.intensity * 0.5);
+    U.uSky.value = this.sky * (1 - P.dark);   // (a cave has no sky)
+    this.strength = U.uShadow.value = this.size && !wet ? SHADOW_MOST * smooth(clamp((day - 0.3) / 0.6, 0, 1)) * clamp(1 - P.dark * 1.5, 0, 1) : 0;
+    // the ground's dark spots: none worked out on Low, so all of them when it is left
+    if (this.mode === 'none') { this.dirty.length = 0; this.stale = true; }
+    else { if (this.stale) { this.stale = false; this.dirty = [...chunks.keys()].map((k) => { const [x, z] = k.split(',').map(Number); return [x * CHUNK, z * CHUNK, CHUNK]; }); } if (this.dirty.length) this.soil(); }
+    // the map moves with the player, but only by whole pixels of it, so a shadow's edge never crawls
+    const w = SHADOW_HALF * 2 / (this.size || 1024), a = Math.round((P.x * SUN_X.x + P.y * SUN_X.y + P.z * SUN_X.z) / w) * w, b = Math.round((P.x * SUN_Y.x + P.y * SUN_Y.y + P.z * SUN_Y.z) / w) * w, c = Math.round(P.x * SUN_TO.x + P.y * SUN_TO.y + P.z * SUN_TO.z);
+    U.uSunAt.value.set(0, 0, 0).addScaledVector(SUN_X, a).addScaledVector(SUN_Y, b).addScaledVector(SUN_TO, c);
+    U.uSoilAt.value.set(((U.uSunAt.value.x % SOIL_M) + SOIL_M) % SOIL_M, ((U.uSunAt.value.z % SOIL_M) + SOIL_M) % SOIL_M);
+  },
+  pass(rt, s, c, over) { s.overrideMaterial = over; renderer.setRenderTarget(rt); renderer.render(s, c); s.overrideMaterial = null; scene.matrixWorldAutoUpdate = false; },
+  // the picture: its passes, then itself
+  draw() {
+    const U = SURF_U; this.passes.shadow = this.passes.screen = 0;
+    if (this.strength > 0) { const c = this.sunCam; c.position.copy(U.uSunAt.value).addScaledVector(SUN_TO, SHADOW_DEEP); c.lookAt(U.uSunAt.value); this.pass(this.shadowRT, scene, c, this.caster); this.passes.shadow = renderer.info.render.calls; }
+    if (this.mode === 'screen') {
+      const w = Math.ceil(renderer.domElement.width / 2), h = Math.ceil(renderer.domElement.height / 2), e = this.eye, A = this.aoMat.uniforms;
+      if (this.depthRT.width !== w || this.depthRT.height !== h) for (const T of [this.depthRT, this.aoRT, this.blurRT]) T.setSize(w, h);
+      camera.updateMatrixWorld(); e.matrix.copy(camera.matrixWorld); e.matrixWorld.copy(camera.matrixWorld); e.near = camera.near; e.far = camera.far; e.fov = camera.fov; e.aspect = camera.aspect; e.updateProjectionMatrix();
+      this.pass(this.depthRT, scene, e, this.corner); this.passes.screen = renderer.info.render.calls;
+      A.uInv.value.set(e.projectionMatrixInverse.elements[0], e.projectionMatrixInverse.elements[5], 1 / w, 1 / h); A.uNear.value.set(e.near, e.far);
+      this.sheet.material = this.aoMat; this.pass(this.aoRT, this.sheetScene, this.sheetCam, null); this.sheet.material = this.blurMat; this.pass(this.blurRT, this.sheetScene, this.sheetCam, null);
+      U.uScreen.value = 1;
+    }
+    renderer.setRenderTarget(null); renderer.render(scene, camera); U.uScreen.value = 0; scene.matrixWorldAutoUpdate = true;
+  },
+  // every shader the passes use is made while the page opens, whatever the level
+  warm() {
+    const was = [this.size, this.mode], m = makeModel('human'); m.position.copy(camera.position); scene.add(m); for (const c of m.children) c.frustumCulled = false; m.children[0].material = INK_MAT;   // (one part as the octopus's ink, which would otherwise be made at its first use)
+    this.setShadows(was[0] || 1024); this.mode = 'screen'; this.strength = 1; this.draw(); scene.remove(m);
+    this.setShadows(was[0]); this.setOcclusion(was[1]);
+  },
+  // the ground's dark spots under what has loaded, been cleared away or been knocked over, redrawn a square at a time
+  soil() {
+    for (const [x, z, w] of this.dirty.splice(0)) {
+      const k = SOIL_N / SOIL_M, i0 = Math.floor(x * k), j0 = Math.floor(z * k), n = Math.ceil(w * k), M = SOIL_N - 1, D = this.spots;
+      for (let j = j0; j < j0 + n; j++) for (let i = i0; i < i0 + n; i++) D[(j & M) * SOIL_N + (i & M)] = 0;
+      for (const p of propsNear(x + w / 2, z + w / 2, w / 2)) {
+        const H = HIDES[p.t]; if (!H) continue; let [hx, hz, r, most] = H, px = p.x, pz = p.z, ca = Math.cos(p.ry), sa = Math.sin(p.ry); hx *= p.s; hz *= p.s; r *= p.s;
+        if (p.fallen) { const L = PROP_DEFS[p.t].h * p.s * 0.45, l = Math.hypot(p.fx, p.fz) || 1; sa = p.fx / l; ca = p.fz / l; if (p.t !== 'rock') { px += sa * L; pz += ca * L; hz = L; } }   // (lying along the way it fell)
+        const reach = Math.hypot(hx, hz) + r, a0 = Math.max(i0, Math.floor((px - reach) * k)), a1 = Math.min(i0 + n - 1, Math.ceil((px + reach) * k)), b0 = Math.max(j0, Math.floor((pz - reach) * k)), b1 = Math.min(j0 + n - 1, Math.ceil((pz + reach) * k));
+        for (let j = b0; j <= b1; j++) for (let i = a0; i <= a1; i++) {
+          const dx = (i + 0.5) / k - px, dz = (j + 0.5) / k - pz, u = Math.max(0, Math.abs(dx * ca - dz * sa) - hx), v = Math.max(0, Math.abs(dx * sa + dz * ca) - hz), d = 1 - Math.hypot(u, v) / r; if (d <= 0) continue;
+          const at = (j & M) * SOIL_N + (i & M), h = 255 * most * d * d * (3 - 2 * d); if (h > D[at]) D[at] = h;
+        }
+      }
+      SURF_U.mSoil.value.needsUpdate = true;
+    }
+  },
+};
+const SHADOW_MOST = 0.72;   // (darker than this, a dark animal under a tree is harder to spot)
+// what darkens the ground round its foot, and casts a shadow: half its width and depth (m), how far past that it reaches, and how dark it is
+const HIDES = { pine: [0.2, 0.2, 2.3, 0.6], snowpine: [0.2, 0.2, 2.3, 0.5], oak: [0.25, 0.25, 2.4, 0.5], jtree: [0.3, 0.3, 3, 0.5], acacia: [0.15, 0.15, 1.8, 0.4], rock: [0.7, 0.6, 1, 0.6], bush: [0.6, 0.5, 0.8, 0.55], drift: [1.2, 0.8, 1, 0.4], hay: [0.6, 0.6, 0.8, 0.55], fence: [2.1, 0.05, 0.45, 0.35], barn: [4, 5, 2, 0.65], cactus: [0.3, 0.3, 0.9, 0.5], cave: [0, 0, 0.1, 0] };   // (a cave is big and dark already: none)
+// how hidden each corner of a prop is from the light all round: lines sent out from it, and how many soon meet the prop itself or the ground
+const RAYS = Array.from({ length: 14 }, (_, i) => { const y = 1 - (i + 0.5) / 7, r = Math.sqrt(1 - y * y), a = i * 2.39996; return [Math.cos(a) * r, y, Math.sin(a) * r]; });
+function hideCorners(g) {
+  const p = g.attributes.position.array, n = g.attributes.normal.array, N = p.length / 3, hid = new Uint8Array(N), seen = new Map(), FAR = 1.5;
+  const T = []; for (let i = 0; i < p.length; i += 9) { const c = [(p[i] + p[i + 3] + p[i + 6]) / 3, (p[i + 1] + p[i + 4] + p[i + 7]) / 3, (p[i + 2] + p[i + 5] + p[i + 8]) / 3]; T.push([...c, Math.max(...[0, 3, 6].map((k) => Math.hypot(p[i + k] - c[0], p[i + k + 1] - c[1], p[i + k + 2] - c[2]))), i]); }
+  for (let v = 0; v < N; v++) {
+    const k = v * 3, key = [p[k], p[k + 1], p[k + 2], n[k], n[k + 1], n[k + 2]].map((q) => Math.round(q * 50)).join(); if (seen.has(key)) { hid[v] = seen.get(key); continue; }
+    const ox = p[k] + n[k] * 0.03, oy = p[k + 1] + n[k + 1] * 0.03, oz = p[k + 2] + n[k + 2] * 0.03, near = T.filter((t) => Math.hypot(t[0] - ox, t[1] - oy, t[2] - oz) < t[3] + FAR); let all = 0, hit = 0, inside = 0, rays = 0;
+    for (const [dx, dy, dz] of RAYS) {
+      const w = dx * n[k] + dy * n[k + 1] + dz * n[k + 2]; if (w <= 0.05) continue; all += w; rays++; let back = false; let d = dy < 0 ? Math.max(0, oy) / -dy : 9;
+      for (const t of near) { const i = t[4], e1x = p[i + 3] - p[i], e1y = p[i + 4] - p[i + 1], e1z = p[i + 5] - p[i + 2], e2x = p[i + 6] - p[i], e2y = p[i + 7] - p[i + 1], e2z = p[i + 8] - p[i + 2];
+        const hx = dy * e2z - dz * e2y, hy = dz * e2x - dx * e2z, hz = dx * e2y - dy * e2x, det = e1x * hx + e1y * hy + e1z * hz; if (Math.abs(det) < 1e-7) continue;
+        const sx = ox - p[i], sy = oy - p[i + 1], sz = oz - p[i + 2], u = (sx * hx + sy * hy + sz * hz) / det; if (u < 0 || u > 1) continue;
+        const qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x, q = (dx * qx + dy * qy + dz * qz) / det; if (q < 0 || u + q > 1) continue;
+        const far = (e2x * qx + e2y * qy + e2z * qz) / det; if (far > 0 && far < d) { d = far; back = det < 0; } }
+      if (back) inside++;
+      hit += w * Math.max(0, 1 - d / FAR);
+    }
+    hid[v] = inside > rays / 2 ? 0 : Math.round(255 * Math.min(0.75, hit / all)); seen.set(key, hid[v]);   // (a corner that is inside another part isn't seen: its dark mustn't spread along the part)
+  }
+  // a big face has only its corners to go by, so less of their dark
+  for (let v = 0; v < N; v += 3) { const k = v * 3, side = (a, b) => Math.hypot(p[k + a] - p[k + b], p[k + a + 1] - p[k + b + 1], p[k + a + 2] - p[k + b + 2]), s = Math.min(1, 1.2 / Math.max(side(0, 3), side(3, 6), side(6, 0))); for (let i = 0; i < 3; i++) hid[v + i] *= s; }
+  g.setAttribute('hid', new THREE.BufferAttribute(hid, 1, true));
+}
+Light.init();
 
 // ---------- Parts: build a vertex-coloured, merged geometry from boxes, cones and balls ----------
 const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _c = new THREE.Color();
@@ -1591,8 +1814,8 @@ const MODEL_GEO = {};
 for (const id of Object.keys(MODELS)) { const m = MODELS[id](); MODEL_GEO[id] = { body: m.P.build(), limbs: m.limbs }; }
 function makeModel(id) {
   const g = new THREE.Group(), M = MODEL_GEO[id];
-  g.add(new THREE.Mesh(M.body, MAT));
-  g.userData.limbs = M.limbs.map((l) => { const m = new THREE.Mesh(l.geo, MAT); m.position.set(...l.at); if (l.ry != null) { m.rotation.order = 'YXZ'; m.rotation.y = l.ry; } if (l.kind === 'mem') m.visible = false; m.userData = l; g.add(m); return m; });
+  g.add(new THREE.Mesh(M.body, MAT)); g.children[0].layers.mask = LAYERS;
+  g.userData.limbs = M.limbs.map((l) => { const m = new THREE.Mesh(l.geo, MAT); m.position.set(...l.at); if (l.ry != null) { m.rotation.order = 'YXZ'; m.rotation.y = l.ry; } if (l.kind === 'mem') m.visible = false; m.userData = l; m.layers.mask = LAYERS; g.add(m); return m; });
   return g;
 }
 // swing the limbs: phase advances with speed; mode 'fly' flaps wings, 'fold' tucks them
@@ -1666,8 +1889,8 @@ const PROP_KINDS = Object.keys(PROP_DEFS);
 const PROPS = {};
 const _pm = new THREE.Matrix4(), _pq = new THREE.Quaternion(), _pv = new V3(), _ps = new V3(), ZERO_M = new THREE.Matrix4().makeScale(0, 0, 0);
 for (const k of PROP_KINDS) {
-  const d = PROP_DEFS[k], shapes = [0, 1].map((r) => { Parts.round = r; return d.build().build(true); }), im = new THREE.InstancedMesh(shapes[0], undefined, d.cap * SLOTS);
-  im.userData.shapes = shapes; Surf.add('prop', im);
+  const d = PROP_DEFS[k], shapes = [0, 1].map((r) => { Parts.round = r; return d.build().build(true); }); if (HIDES[k]?.[3]) hideCorners(shapes[1]); const im = new THREE.InstancedMesh(shapes[0], undefined, d.cap * SLOTS);
+  im.userData.shapes = shapes; Surf.add('prop', im); if (HIDES[k]) im.layers.mask = LAYERS;   // (grass, ferns and flowers are too small to cast anything worth its cost)
   im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   for (let i = 0; i < im.count; i++) im.setMatrixAt(i, ZERO_M);
   im.userData.capacity = im.count; im.count = 0;
@@ -1819,7 +2042,7 @@ function loadChunk(cx, cz) {
   const key = cx + ',' + cz; if (chunks.has(key)) return;
   const slot = freeSlots.pop(); if (slot === undefined) return;
   const mesh = buildTerrain(cx, cz); scene.add(mesh);
-  const props = chunkProps(cx, cz); propsDirty = true;
+  const props = chunkProps(cx, cz); propsDirty = true; Light.dirty.push([cx * CHUNK - 4, cz * CHUNK - 4, CHUNK + 8]);
   chunks.set(key, { cx, cz, key, mesh, props, slot, gen: ++chunkGen, spawns: chunkSpawns(cx, cz) });
 }
 function unloadChunk(c) {
@@ -2114,7 +2337,7 @@ function setModel(id) {
 // ---------- powers ----------
 // knock one prop over, falling away along (fx, fz): the smashes and the rhino's ram. #319: in two players it falls on the
 // friend's page too (sent by Two.fell); one the friend knocked over (friend set) isn't sent back
-function knockProp(p, fx, fz, friend) { p.fallen = true; p.fx = fx; p.fz = fz; writeProp(p, 0); if (!friend) Two.fell(p); }
+function knockProp(p, fx, fz, friend) { p.fallen = true; p.fx = fx; p.fz = fz; writeProp(p, 0); Light.dirty.push([p.x - 12, p.z - 12, 24]); if (!friend) Two.fell(p); }
 // #315: what the charging rhino knocks over when it runs into it: the small things a smash takes (not big trees or rocks, not drifts)
 const rammable = (p) => !!PROP_DEFS[p.t].knock && !p.big && !PROP_DEFS[p.t].ice;
 // one thing rammed: counted, a puff and a thud (what: a prop's kind, a fence, an animal or the friend)
@@ -2886,6 +3109,7 @@ function updateView() {
   }
   const g = groundAt(P.x, P.z);
   blob.position.set(P.x, Math.max(g, SEA) + 0.04, P.z); blob.scale.setScalar(F.r * 1.6 * clamp(1 - (P.y - Math.max(g, SEA)) / 12, 0.2, 1)); blob.visible = !P.fp && !P.swimming;
+  blob.material.opacity = 0.22 * (1 - 0.7 * Light.strength * clamp(1.5 - (P.y - g), 0, 1));   // #400: on the ground the sun's own shadow does most of this; in the air it still shows where you'll land
   // the arrow (dog's sniff)
   if (P.sniff > 0 && P.sniffTarget) { const t = P.sniffTarget; arrow.position.set(P.x, P.y + F.camH * 0.75 + 0.9, P.z); arrow.rotation.y = Math.atan2(t.x - P.x, t.z - P.z); arrow.scale.setScalar(1 + 0.08 * Math.sin(time * 6)); }
   else arrow.scale.setScalar(0);
@@ -2920,6 +3144,7 @@ function updateView() {
   const cf = fogD.far + 30; if (camera.far !== cf) { camera.far = cf; camera.updateProjectionMatrix(); }
   // W4: a cave dims the day (or the night) it's in; outside again, the light is what it was
   hemi.intensity = (0.4 + 0.7 * day) * (1 - 0.75 * P.dark); sun.intensity = (0.25 + 1.25 * day) * (1 - 0.9 * P.dark);
+  Light.view();   // #400
 }
 
 // ===========================================================================
@@ -3987,7 +4212,7 @@ function frame(now) {
   if (toastT > 0) { toastT -= dt; if (toastT <= 0) $('toast').classList.remove('on'); }
   Two.frame(now);
   updateView();
-  renderer.render(scene, camera); frames++;
+  Light.draw(); frames++;
 }
 requestAnimationFrame(frame);
 
@@ -4017,9 +4242,9 @@ window.__ww = {
   manual(on = true) { manual = !!on; return manual; },
   start() { startPlay(); return screen; },
   step(n = 1) { for (let i = 0; i < n; i++) { if (overlay) break; tick(); } Two.frame(); updateView(); return ticks; },
-  render() { updateView(); renderer.render(scene, camera); return { calls: renderer.info.render.calls, tris: renderer.info.render.triangles }; },
+  render() { updateView(); Light.draw(); return { calls: renderer.info.render.calls, tris: renderer.info.render.triangles }; },
   // a render looking four ways round, so everything loaded has been on the GPU (info.memory only counts what has been drawn)
-  renderAround() { const y0 = cam.yaw; for (let k = 0; k < 4; k++) { cam.yaw = y0 + k * Math.PI / 2; updateView(); renderer.render(scene, camera); } cam.yaw = y0; return this.render(); },
+  renderAround() { const y0 = cam.yaw; for (let k = 0; k < 4; k++) { cam.yaw = y0 + k * Math.PI / 2; updateView(); Light.draw(); } cam.yaw = y0; return this.render(); },
   teleport(x, z, y) {
     placeAt(x, z, y);
     return this.state();
@@ -4163,7 +4388,7 @@ window.__ww = {
   startGame(kind, secs) { return Two.startGame(kind, secs); },
   // ---- #400: the quality levels. status: what is picked and what the renderer and lights really have now (not what the table says)
   quality: {
-    LEVELS, EFFECTS, PICKS, AUTO, GRADE, Surf, SURF_U, KEY: 'wildworld.graphics',
+    LEVELS, EFFECTS, PICKS, AUTO, GRADE, Surf, SURF_U, Light, KEY: 'wildworld.graphics',
     pick(p) { Quality.choose(p); return this.status(); },
     status() { const c = (x) => x.toArray().map((v) => +v.toFixed(4)); return { pick: Quality.pick, level: Quality.level, auto: Quality.auto, tooSlow: Quality.tooSlow, changes: Quality.changes, toneMapping: renderer.toneMapping === THREE.CustomToneMapping ? 'film' : renderer.toneMapping === THREE.NoToneMapping ? 'none' : renderer.toneMapping, exposure: renderer.toneMappingExposure,
       pixelRatio: renderer.getPixelRatio(), width: renderer.domElement.width, height: renderer.domElement.height, sky: c(scene.background), fog: c(scene.fog.color), sun: c(sun.color), fill: c(hemi.color), bounce: c(hemi.groundColor) }; },

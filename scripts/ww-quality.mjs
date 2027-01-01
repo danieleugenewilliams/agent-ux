@@ -7,6 +7,11 @@
 //   surfaces - the ground (grass, sand, the wet shore, snow), rock, bark, leaves and the water, each drawn alone at each level with the game's own mesh:
 //             the noise, normal and roughness maps are each switched off in turn, and the pixels must change where that effect should
 //             be on (EXPECT.surfaces) and nowhere else; on Low, without its noise, a surface is the plain one it always was
+//   light   - the sky's light, the sun's shadows and the dark where things meet, in the game's own view: each is switched off in turn, and
+//             the picture must change where that effect should be on (EXPECT.light) and nowhere else, and the passes drawn before the
+//             picture are only those the level needs; no shadow by night, in a cave or under water; a shadow never changes an
+//             animal's own colours; with the camera still, moving the shadows' map (as walking does) doesn't move a shadow's edge;
+//             a tree knocked over darkens the ground where it lies; the first octopus in its ink compiles nothing
 //   swimmers - a shark, an octopus and a dolphin under the water, seen by a swimming player through the game's own default camera (by day and by
 //             night), from just over the water, and from 3, 8 and 12 m up: on Medium and High each stands out from the water around it
 //             (how much darker it makes it, against how much the water's own brightness varies there) nearly as well as on Low, and as
@@ -42,12 +47,18 @@ const EXPECT = {
     noise: { low: true, medium: true, high: true },
     normals: { low: false, medium: true, high: true },
     roughness: { low: false, medium: true, high: true },
+    skyLight: { low: false, medium: true, high: true },
+    shadows: { low: 0, medium: 1024, high: 2048 },
+    occlusion: { low: 'none', medium: 'baked', high: 'screen' },
     grade: { low: true, medium: true, high: true },
     sharpness: { low: { cap: 1.5, scale: 0.85 }, medium: { cap: 1.5, scale: 1 }, high: { cap: 2, scale: 1 } },
   },
   // the least each effect changes a surface where it is on, in steps of 255 for a pixel, on average (0: that surface hasn't got it).
   // Low's water is plain, with no ripples. Shore is the wet sand at the water's edge; roughness shows most there
   surfaces: { grass: [4, 2, 0.15], sand: [4, 2, 0.15], shore: [3, 2, 1], snow: [2, 1, 0.4], rock: [4, 2, 0.15], bark: [4, 2, 0.15], leaf: [4, 2, 0.15], water: [4, 2, 0.4] },
+  // the least of the picture (in hundredths) each part of the light changes by 3 steps of 255 or more where it is on (0: it must change
+  // nothing), and the passes drawn before the picture
+  light: { sky: [0, 20, 20], shadows: [0, 1, 1], baked: [0, 1, 1], screen: [0, 0, 1], passes: [[], ['shadow'], ['shadow', 'depth', 'corners', 'blur']] },
   // a swimmer seen through the water, against Low's (#421): how much darker it makes the water, that over how much the water varies, and
   // whole: how much of its shape is darker than all but the darkest twentieth of the water around it
   swimmers: { dark: 0.9, clear: 0.5, whole: 0.8 },
@@ -174,6 +185,53 @@ const RUNS = {
       else if (round.includes(k)) ok(`${k} on low has the plain material`, o.kind === 'MeshLambertMaterial', o);
       else ok(`${k} on low is otherwise the plain surface it was (at most ${o.plain[1]} of 255 apart)`, o.kind === 'MeshLambertMaterial' && o.plain[1] <= 2, o);
     }
+  },
+
+  async light(C, url) {
+    await C.open(url);
+    const r = await C.ev(`(() => { ${SETUP} const T = W.THREE, Q = W.quality, U = Q.SURF_U, L = Q.Light, S = W.SPAWN, gl = W.renderer.getContext(), out = { on: {}, never: {}, steady: {} };
+      const grab = () => { L.draw(); const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, b = new Uint8Array(w * h * 4); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, b); return b; };
+      // how much of the picture (of on, if given) is at least least apart, in hundredths
+      const apart = (a, b, least = 3, on) => { let n = 0, all = 0; for (let i = 0; i < a.length; i += 4) if (!on || on[i / 4]) { all++; if (Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) >= least) n++; } return +(100 * n / Math.max(1, all)).toFixed(3); };
+      const without = (u, f) => { const v = U[u].value; U[u].value = 0; const x = f(); U[u].value = v; return x; };
+      // which passes a frame draws, by what each is drawn into
+      const passes = () => { const names = new Map([[L.shadowRT, 'shadow'], [L.depthRT, 'depth'], [L.aoRT, 'corners'], [L.blurRT, 'blur'], [null, 'picture']]), o = [], real = W.renderer.render; W.renderer.render = function (...a) { o.push(names.get(W.renderer.getRenderTarget()) || '?'); return real.apply(this, a); }; L.draw(); W.renderer.render = real; return o; };
+      // an oak on open ground, with a horse by it in its shade
+      let spot = null; for (let q = 0; q < 900 && !spot; q += 30) for (let k = 0, n = Math.max(1, q / 20); k < n && !spot; k++) { const a = k / n * 6.2832, x = S.x + Math.cos(a) * q, z = S.z + Math.sin(a) * q; if (W.heightAt(x, z) < 2 || W.biomeAt(x, z) !== 'farm') continue; W.teleport(x, z); W.settle(); const t = W.propsNear(25).find((p) => p.t === 'oak' && W.propsNear(25).filter((o) => Math.hypot(o.x - p.x, o.z - p.z) < 6).length === 1); if (t) spot = t; }
+      const sun = W.scene.children.find((o) => o.isDirectionalLight), sx = -sun.position.x, sz = -sun.position.z, l = Math.hypot(sx, sz), stand = () => { W.become('horse'); W.teleport(spot.x + sx / l * 2.6, spot.z + sz / l * 2.6); W.look(Math.atan2(sx, sz) + 2.4, 0.5); W.settle(); W.P.pop = 1; W.step(1); W.P.pop = 1; W.render(); };
+      stand(); out.day = W.state().day; const pink = new T.MeshBasicMaterial({ color: 0xff00ff, fog: false, toneMapped: false }), dot = new T.Mesh(new T.PlaneGeometry(), pink); dot.frustumCulled = false; W.scene.add(dot); W.render(); W.scene.remove(dot);   // (this check's own)
+      const known = new Set(W.renderer.info.programs);
+      for (const level of ['low', 'medium', 'high']) { Q.pick(level); W.render(); const full = grab();
+        out.on[level] = { same: apart(full, grab(), 1), passes: passes(), sky: apart(full, without('uSky', grab)), shadows: apart(full, without('uShadow', grab)), baked: apart(full, without('uBaked', grab)), forced: 0 }; const m = L.mode, o = out.on[level];
+        L.mode = m === 'screen' ? 'baked' : m; o.screen = apart(full, grab()); L.mode = m;
+        if (level === 'low') { const was = ['uSky', 'uShadow', 'uBaked'].map((u) => U[u].value); for (const u of ['uSky', 'uShadow', 'uBaked']) U[u].value = 1; o.forced = apart(full, grab(), 1); ['uSky', 'uShadow', 'uBaked'].forEach((u, i) => { U[u].value = was[i]; }); }
+        // the animal's own pixels, with the shadows and without
+        const model = W.P.model, mats = model.children.map((c) => c.material); model.children.forEach((c) => { c.material = pink; }); const spotted = grab(); model.children.forEach((c, i) => { c.material = mats[i]; });
+        const on = new Uint8Array(full.length / 4); let n = 0; for (let i = 0; i < on.length; i++) if (spotted[i * 4] > 240 && spotted[i * 4 + 1] < 15 && spotted[i * 4 + 2] > 240) { on[i] = 1; n++; } o.animal = [apart(full, without('uShadow', grab), 1, on), n];
+        // the camera stays, the player (and so the map) moves. What can move: a shadow's edge. At most a hair, for the map's own rounding
+        if (level !== 'low') { let most = 0; W.P.model.visible = false; const x = W.P.x, z = W.P.z, still = grab(); for (const [dx, dz] of [[0.013, 0.004], [0.031, -0.02], [0.05, 0.05], [0.4, 0.21], [1.37, -0.9], [3.3, 2.1]]) { W.P.x = x + dx; W.P.z = z + dz; L.view(); most = Math.max(most, apart(still, grab(), 12)); } W.P.x = x; W.P.z = z; L.view(); W.P.model.visible = true; out.steady[level] = most; }
+      }
+      // knocked over (by an elephant, toward +x): the dark is where it lies now
+      const at = (x, z) => { const i = Math.floor(x * 2) & 1023, j = Math.floor(z * 2) & 1023; return L.spots[j * 1024 + i]; }, foot = [at(spot.x + 4.5, spot.z)];
+      W.become('elephant'); W.teleport(spot.x - 3, spot.z); W.face(Math.PI / 2); W.step(3); W.power(); W.step(5); foot.push(at(spot.x + 4.5, spot.z), W.propsNear(8).some((p) => p.t === 'oak' && p.fallen)); out.foot = foot;
+      // where there is no sun
+      const no = (name) => { for (const level of ['medium', 'high']) { Q.pick(level); W.render(); const full = grab(); (out.never[name] ||= {})[level] = { shadows: apart(full, without('uShadow', grab), 1), passes: passes() }; } };
+      const c = W.nearestCave(S.x, S.z), p = c.at(-5); W.become('wolf'); W.teleport(p.x, p.z, c.y); W.look(c.inYaw, 0.2); W.step(150); no('in a cave, by day'); out.dark = W.state().dark;
+      let sea = null; for (let q = 0; q < 2600 && !sea; q += 10) for (let k = 0, n = Math.max(1, q / 8); k < n && !sea; k++) { const a = k / n * 6.2832, x = S.x + Math.cos(a) * q, z = S.z + Math.sin(a) * q; if (W.heightAt(x, z) < -5) sea = { x, z }; }
+      W.become('octopus'); W.teleport(sea.x, sea.z); W.settle(); W.P.y = -3; W.P.under = true; W.step(5); no('under water, by day'); out.under = W.camera.position.y < W.SEA; W.power(); W.step(5); W.render(); out.ink = W.P.ink > 0;
+      W.become('wolf'); W.teleport(S.x, S.z); W.settle(); W.step(130); W.power(); W.step(150); stand(); out.night = W.state().day; no('by night');
+      out.compiled = W.renderer.info.programs.filter((q) => !known.has(q)).map((q) => q.name + ' ' + q.cacheKey.slice(0, 60)); return out; })()`);
+    ok('by day an oak was found with a horse in its shade, then a cave, then the sea, then night', r.day === 1 && r.night === 0 && r.dark > 0.9 && r.under && r.on.medium.animal[1] > 400, r);
+    for (const [i, level] of ['low', 'medium', 'high'].entries()) { const o = r.on[level], E = EXPECT.light, bad = ['sky', 'shadows', 'baked', 'screen'].filter((k) => (E[k][i] ? !(o[k] >= E[k][i]) : o[k] > 0));
+      ok(`${level}: switching it off changes this much of the picture: the sky's light ${o.sky}%, shadows ${o.shadows}%, baked dark corners ${o.baked}%, from the screen ${o.screen}%`, !bad.length && o.same === 0, { bad, ...o });
+      ok(`${level} draws ${o.passes.length - 1} passes before the picture${o.passes.length > 1 ? ' (' + o.passes.slice(0, -1).join(', ') + ')' : ''}`, same(o.passes, [...E.passes[i], 'picture']), o.passes);
+      ok(`${level}: the horse in the shade has its own full colours (${o.animal[1]} pixels)`, o.animal[0] === 0, o.animal);
+    }
+    ok('on Low the light is not in the shaders at all: turning it up changes nothing', r.on.low.forced === 0, r.on.low);
+    for (const [where, o] of Object.entries(r.never)) ok(`${where}: no shadow on Medium or High, and its pass isn't drawn`, ['medium', 'high'].every((l) => o[l].shadows === 0 && !o[l].passes.includes('shadow')), o);
+    for (const [level, v] of Object.entries(r.steady)) ok(`${level}: with the camera still, the shadows hold still as their map moves with the player (${v}% of the picture changes)`, v < 0.3, v);
+    ok(`a tree knocked over darkens the ground where it lies (4.5 m from its foot: ${r.foot[0]} standing, ${r.foot[1]} fallen)`, r.foot[0] < 10 && r.foot[1] > 60 && r.foot[2], r.foot);
+    ok('no level, animal, ink or place compiled a shader', !r.compiled.length && r.ink, [r.compiled, r.ink]);
   },
 
   async swimmers(C, url) {
