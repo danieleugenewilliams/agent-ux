@@ -70,7 +70,8 @@
   #hud.on { display: flex; }
   #lname { font-size: clamp(16px, 4.2vmin, 24px); font-weight: 900; white-space: nowrap; text-shadow: 0 2px 6px rgba(0,0,0,.45); }
   #keysHeld { display: flex; gap: 4px; min-width: 30px; } #keysHeld svg { width: 32px; height: 32px; filter: drop-shadow(0 2px 3px rgba(0,0,0,.5)); }
-  #pauseBtn { pointer-events: auto; width: 48px; height: 48px; padding: 0; border-radius: 14px; background: rgba(20,33,58,.6); display: grid; place-items: center; }
+  #pauseBtn, #hintBtn { flex: none; pointer-events: auto; width: 48px; height: 48px; padding: 0; border-radius: 14px; background: rgba(20,33,58,.6); display: grid; place-items: center; }
+  #hintBtn svg { width: 28px; height: 28px; } #hintBtn.on { background: var(--ink, #14213a); box-shadow: inset 0 0 0 3px #ffc83d; }
   #pauseBtn svg { width: 24px; height: 24px; }
   /* the hint sits in the top bar, never over the room; where the bar is narrow it stands in for the level's name for a few seconds */
   #hint { position: fixed; z-index: 11; transform: translate(-50%, -50%); width: max-content; line-height: 1.2; text-wrap: balance; background: var(--paper); color: var(--ink); border-radius: 14px; padding: 9px 16px; text-align: center; pointer-events: none; opacity: 0; transition: opacity .35s; }
@@ -164,6 +165,7 @@
 
 <div id="hud">
   <div id="lname"></div><div id="keysHeld"></div>
+  <button id="hintBtn" aria-label="Hint: what to do next" aria-keyshortcuts="H"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"><path d="M9 17.500c0-2-3-3.300-3-7.500a6 6 0 0 1 12 0c0 4.200-3 5.500-3 7.500z" fill="#ffc83d"/><path d="M10 21h4"/></svg></button>
   <button id="pauseBtn" aria-label="Pause"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="4" width="5" height="16" rx="1.5"/><rect x="14" y="4" width="5" height="16" rx="1.5"/></svg></button>
 </div>
 <div id="hint" role="status"></div>
@@ -175,8 +177,8 @@
 <div id="pause" class="screen"><div class="in">
   <h2>Paused</h2>
   <div id="pauseHint"></div>
-  <div class="keys" id="keysTwo"><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> or arrows to move, <kbd>Space</kbd> or <kbd>Enter</kbd> to grab, <kbd>Q</kbd> or <kbd>.</kbd> to use what you hold</div>
-  <div class="keys" id="keysOne"><b>Player 1</b> <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> grab <kbd>Space</kbd> use <kbd>Q</kbd> &nbsp; <b>Player 2</b> <kbd>↑</kbd> <kbd>←</kbd> <kbd>↓</kbd> <kbd>→</kbd> grab <kbd>Enter</kbd> use <kbd>.</kbd></div>
+  <div class="keys" id="keysTwo"><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> or arrows to move, <kbd>Space</kbd> or <kbd>Enter</kbd> to grab, <kbd>Q</kbd> or <kbd>.</kbd> to use what you hold, <kbd>H</kbd> for a hint</div>
+  <div class="keys" id="keysOne"><b>Player 1</b> <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> grab <kbd>Space</kbd> use <kbd>Q</kbd> &nbsp; <b>Player 2</b> <kbd>↑</kbd> <kbd>←</kbd> <kbd>↓</kbd> <kbd>→</kbd> grab <kbd>Enter</kbd> use <kbd>.</kbd> &nbsp; <b>Both</b> hint <kbd>H</kbd></div>
   <button class="big" id="resumeBtn">Keep playing</button>
   <div class="row"><button class="btn" id="againBtn">Restart level</button><button class="btn" id="soundBtn"></button><button class="btn" id="homeBtn">All levels</button><button class="btn" id="leaveBtn">Leave</button></div>
 </div></div>
@@ -1123,7 +1125,7 @@ const Hints = (() => {
   }
 
   // what the players would have to change for a hint to be out of date: who and what is where
-  const spot = (S) => JSON.stringify([S.players.map((P) => [P.x, P.y]), S.blocks.map((b) => [b.x, b.y]), S.taken, S.opened, S.up]);
+  const spot = (S) => JSON.stringify([S.players.map((P) => [P.x, P.y]), S.blocks.map((b) => [b.x, b.y]), S.taken.slice().sort(), S.opened.slice().sort(), S.up]);
   // S once everything that still moves by itself has come to rest, as nobody presses anything. null: that never happens
   function settled(Rules, Solver, S0) {
     const S = copy(S0); for (const P of S.players) P.use = false;
@@ -1186,8 +1188,12 @@ const Hints = (() => {
     const go = next(i, held); if (!go) return { no: 'unsure' };
     if (go.p !== undefined) {
       const r = alone(go.p, (v) => v === go.to); if (!r) return { no: 'unsure' };
-      const after = [go.a, go.b], lost = [0, 1].map((p) => (go.had[p] && !after[p] && !L.stands[cells(p, i)] ? go.had[p] : 0)), by = lost[go.p] ? go.p : lost[1 - go.p] ? 1 - go.p : null;
-      return walk(go.p, 'cross', r, { foe: L.foes[go.k].chase ? 'chaser' : 'beetle', item: by === null ? 0 : lost[by], by });
+      // who has to use what: nobody, if the right moment is enough; or else the one who goes, if what they hold does it; or else the friend.
+      // (on a stand the trial run picks the item up again, so there it can't show that the moment alone is enough.) keep: they need it further on, so
+      // from a stand they use it there and take another one (again), and otherwise they don't use it
+      const has = [0, 1].map((p) => L.stands[cells(p, i)] || held[p] || 0), does = (a, b) => !!C.cross(X.state(i), go.p, go.k, a, b).get(go.g)?.any, keep = (has[go.p] === 1 || has[go.p] === 2) && (go.p ? go.b : go.a) === has[go.p] && !L.stands[cells(go.p, go.to)], again = keep && !!L.stands[cells(go.p, i)],
+        by = again ? go.p : keep || !L.stands[cells(go.p, i)] && does(0, 0) ? null : has[go.p] && does(has[go.p], 0) ? go.p : 1 - go.p;
+      return walk(go.p, 'cross', r, { foe: L.foes[go.k].chase ? 'chaser' : 'beetle', item: by === null ? 0 : has[by], by, keep, again });
     }
     // plain steps: follow the chart for as long as the same player goes on
     const ids = [i]; let hold = held, w = go; while (w && w.p === undefined && ids.length < 200) { ids.push(w.to); hold = [w.a, w.b]; w = next(w.to, hold); }
@@ -1201,7 +1207,7 @@ const Hints = (() => {
       const R = T.won ? T : settled(Rules, Solver, T); if (R && find(R) === to) return { p, dir, grab }; }
     return null;
   }
-  return { ROUTES, steps, foeStates, chart, ask, spot };
+  return { ROUTES, steps, foeStates, chart, ask, spot, settled };
 })();
 </script>
 <script id="cube-design">
@@ -1453,23 +1459,31 @@ const $ = (id) => document.getElementById(id);
 const TICK = 1 / 60;
 const COLOURS = ['#ff6b4a', '#2f9bff', '#2fbf71', '#ffc02e', '#a86bff', '#ff6fb0'];
 const HUES = ['#2f9f97', '#7a62d6', '#3f74d8', '#c4568c', '#cf7436', '#3d86b8', '#9a55c4', '#4a9a5c', '#5a6fae', '#b8504a'];           // each cube has its own walls (after the last, round again)
-const MORE = ['#4b7f8c', '#8f5fae', '#4f8f7a', '#b0628a', '#5f6fc0'];      // and of the cubes with enemies (the designer keeps its ten)
+const MORE = ['#4b7f8c', '#8f5fae', '#4f8f7a', '#b0628a', '#5f6fc0', '#4f9dbf'];      // and of the cubes with enemies, and of Ice Friends (the designer keeps its ten)
 // the new things (#429). Twins share a colour and a shape; a pillar and the switch that raises it share an arrow, one dark and one light
 const TWIN = { t: '#00b4cc', s: '#e05ad0' }, PILLAR = { v: ['#26355c', '#dfe8ff'], '^': ['#fff1cf', '#8a5526'] }, SPRING = '#8fce2c';
 const SIGN = { a: '#ffab1a', b: '#9a5cff', c: '#17b26f', d: '#ff4f9a', k: '#e23c3c', m: '#1a9fd0' };   // buttons, doors, keys and locks: colour and shape
 
 // ---- saved progress: this game's own key, and only that key
+// `done` goes by each level's own place in the save, which never changes, and not by its number (#452). Places 0 to 14 are the order the levels had before
+// "Ice Friends" came in as level 6 and "Slip and Slide" moved on to 10, so an old save needs no changing, and a page from before then can still read and write
+// this one. All it loses is what it doesn't know: the tick of Ice Friends, and `keep`. A level added at the end needs nothing; one put in
+// between needs the next free place in this list.
+const SLOT = [0, 1, 2, 3, 4, 15, 6, 7, 8, 5, 9, 10, 11, 12, 13, 14], slot = (n) => SLOT[n] ?? n;
 const Save = (() => {
-  const KEY = 'cube-cooperation:v1', d = { done: Rules.LEVELS.map(() => false), colours: [0, 1], sound: true };
+  const KEY = 'cube-cooperation:v1', d = { done: Rules.LEVELS.map(() => false), colours: [0, 1], sound: true, keep: null };
   try {
     const v = JSON.parse(localStorage.getItem(KEY)) || {};
     if (Array.isArray(v.done)) d.done = d.done.map((_, i) => v.done[i] === true);
     if (Array.isArray(v.colours) && v.colours.length === 2 && v.colours.every((c) => Number.isInteger(c) && COLOURS[c]) && v.colours[0] !== v.colours[1]) d.colours = v.colours;
     if (v.sound === false) d.sound = false;
+    if (Array.isArray(v.keep) && v.keep.every((k) => Number.isInteger(k) && k >= 0)) d.keep = [...new Set(v.keep)];
   } catch {}
+  // keep: the places that were open in the old order when this save first came here. They stay open, whatever comes before them now
+  d.keep ??= d.done.map((_, k) => k).filter((k) => k < 15 && (k === 0 || d.done[k] || d.done[k - 1]));
   return { d, write() { try { localStorage.setItem(KEY, JSON.stringify(d)); } catch {} } };
 })();
-const unlocked = (n) => n === 0 || Save.d.done[n] || Save.d.done[n - 1];
+const finished = (n) => Save.d.done[slot(n)] === true, unlocked = (n) => n === 0 || finished(n) || finished(n - 1) || Save.d.keep.includes(slot(n));
 
 // ---- sounds, made in the browser
 const Sound = (() => {
@@ -1585,7 +1599,7 @@ let room = null;                                              // everything buil
 const WALL = 0.6;                                             // inner walls are low, so nobody gets lost behind one
 function build(S) {
   if (room) { scene.remove(room.g); room.g.traverse((o) => { if (o.isMesh || o.isPoints) { o.geometry.dispose(); for (const m of [].concat(o.material)) m.dispose(); } }); for (const b of room.buddies) b.userData.num.material.map.dispose(); room.you?.material.map.dispose(); room.floorTex.dispose(); room.wallTex.dispose(); }
-  const L = Rules.level(S.level), N = L.w, g = new THREE.Group(), hue = Rules.def(S.level).hue === undefined && MORE[S.level - HUES.length] || HUES[Rules.def(S.level).hue ?? S.level % HUES.length], X = (i) => i % N - (N - 1) / 2, Z = (i) => Math.floor(i / N) - (N - 1) / 2;
+  const L = Rules.level(S.level), N = L.w, g = new THREE.Group(), hue = Rules.def(S.level).hue === undefined ? [...HUES, ...MORE][slot(S.level) % (HUES.length + MORE.length)] : HUES[Rules.def(S.level).hue], X = (i) => i % N - (N - 1) / 2, Z = (i) => Math.floor(i / N) - (N - 1) / 2;
   scene.background = new THREE.Color(hue).multiplyScalar(0.16);
   const floorTex = tileTex.clone(); floorTex.wrapS = floorTex.wrapT = THREE.RepeatWrapping; floorTex.repeat.set(N, N);
   const wallTex = tileTex.clone(); wallTex.wrapS = wallTex.wrapT = THREE.RepeatWrapping; wallTex.repeat.set(N / 2, N / 2);
@@ -1822,7 +1836,7 @@ function layout() {
   if (zones) zones.use = !!S.foes;
   pads.place(playing ? zones : null);
   Object.assign($('hud').style, { left: hud.x + 'px', width: hud.w + 'px', top: st + 3 + 'px', height: bar - 3 + 'px' });
-  const tight = hud.w < 860, room4 = hud.w - 56;            // the pause button keeps its place
+  const tight = hud.w < 860, room4 = hud.w - 112;           // the hint and pause buttons keep their places
   $('hint').classList.toggle('tight', tight);
   Object.assign($('hint').style, { left: hud.x + (tight ? room4 : hud.w) / 2 + 'px', top: st + bar / 2 + 1 + 'px', maxWidth: (tight ? room4 : hud.w - 480) + 'px' });
   renderer.setSize(W, H, false); camera.clearViewOffset(); camera.aspect = W / H;
@@ -2176,7 +2190,7 @@ const Two = {
       connecting: () => `<h2>Finding the game…</h2>${this.sid && this.page === 'joined' ? b('leave', 'Leave') : b(this.sid ? 'theirs' : 'leave', 'Cancel')}`,
       wait: () => `<h2>${this.at !== 'play' ? 'Waiting for your friend' : this.left ? 'Your friend left' : 'Your friend dropped out'}</h2>${note(this.at === 'play' ? 'Your cube is safe. To come back to it, they tap On two devices, Join, then these pictures:' : 'On the other device tap On two devices, Join, then these pictures:')}${code()}${msg}${this.met ? note('Does your friend have pictures too? One of you taps Join.') : ''}<div class="row">${this.met ? b('theirs', 'Join') : ''}${b('leave', 'Leave')}</div>`,
       back: () => `<h2>Getting back together…</h2>${note(this.tries > 4 ? 'Is the game server still running? Your cube is safe.' : 'Your cube is safe.')}${b('leave', 'Leave')}`,
-      pick: () => `<h2>You're together!</h2>${who()}<div class="levels">${Rules.LEVELS.map((L, n) => `<button class="lv ${n === this.lv ? 'on' : ''}" data-a="lv" data-i="${n}" aria-label="Level ${n + 1}: ${L.name}" ${this.own && (unlocked(n) || n === this.lv) ? '' : 'disabled'}>${n + 1}${this.own && Save.d.done[n] ? STAR : ''}</button>`).join('')}</div>${this.own ? '' : this.lv === Rules.DESIGN ? `<div class="row">${cubeButton({ d: Design.decode(this.dz).d }, 0, 'none', true, true)}${this.keeps === this.dz ? note('Kept in My cubes.') : b('keep', 'Keep this cube')}</div>` : ''}${this.own ? `<div class="row">${b('play', 'Play', 'big')}${b('leave', 'Leave')}</div>${this.mineToo()}` : note('Your friend picks the cube.') + b('leave', 'Leave')}${this.msg ? msg : ''}`,
+      pick: () => `<h2>You're together!</h2>${who()}<div class="levels">${Rules.LEVELS.map((L, n) => `<button class="lv ${n === this.lv ? 'on' : ''}" data-a="lv" data-i="${n}" aria-label="Level ${n + 1}: ${L.name}" ${this.own && (unlocked(n) || n === this.lv) ? '' : 'disabled'}>${n + 1}${this.own && finished(n) ? STAR : ''}</button>`).join('')}</div>${this.own ? '' : this.lv === Rules.DESIGN ? `<div class="row">${cubeButton({ d: Design.decode(this.dz).d }, 0, 'none', true, true)}${this.keeps === this.dz ? note('Kept in My cubes.') : b('keep', 'Keep this cube')}</div>` : ''}${this.own ? `<div class="row">${b('play', 'Play', 'big')}${b('leave', 'Leave')}</div>${this.mineToo()}` : note('Your friend picks the cube.') + b('leave', 'Leave')}${this.msg ? msg : ''}`,
       rest: () => `<h2>Your friend paused</h2>${note('The game goes on when they come back.')}${b('leave', 'Leave')}`,
     }[sub]();
     if (html === this.html) return;
@@ -2212,7 +2226,7 @@ const Two = {
 $('two').onclick = (e) => { const b = e.target.closest('button'); if (b && !b.disabled) Two.act(b.dataset.a, +b.dataset.i); };
 
 // ---- the game: one state, moved on by Rules.step at 60 ticks a second
-let S = Rules.start(0), manual = false, acc = 0, last = 0, now = 0, picked = Math.max(0, Save.d.done.findIndex((d, n) => !d && unlocked(n))),      // the first cube not finished yet
+let S = Rules.start(0), manual = false, acc = 0, last = 0, now = 0, picked = Math.max(0, Rules.LEVELS.findIndex((_, n) => !finished(n) && unlocked(n))),      // the first cube not finished yet
   hintUntil = 0, doneTimer = 0;
 const choose = (n) => { if (n < Rules.LEVELS.length) picked = n; };      // a cube somebody made is never the one chosen on the title screen
 const offer = (p) => { const on = view.state === 'play' && !S.won && (Two.at !== 'play' || p === Two.me) && Rules.blockBeside(S, p) >= 0; pads.offerGrab(p, on); $('tip' + p).classList.toggle('on', on); offerUse(p); };
@@ -2241,7 +2255,7 @@ function tick() {
 const KEY_SVG = (id) => `<svg viewBox="0 0 24 24" fill="none" stroke="${SIGN[id]}" stroke-width="3.4" stroke-linecap="round"><circle cx="8" cy="8" r="4.500"/><path d="M11.500 11.500 20 20m-3.500-3.500 2.500-2.500"/></svg>`;
 const showKeys = () => { $('keysHeld').innerHTML = S.taken.filter((id) => !S.opened.includes(id)).map(KEY_SVG).join(''); };
 function show(state) {
-  view.state = state; Input.clear();
+  view.state = state; Input.clear(); if (state !== 'play') Hint.clear();
   for (const id of ['title', 'pause', 'done', 'two', 'make', 'edit']) $(id).classList.toggle('on', id === state);
   $('hud').classList.toggle('on', state === 'play'); if (state !== 'play') $('hint').classList.remove('on');
   layout(); [0, 1].forEach(offer);
@@ -2256,13 +2270,13 @@ function show(state) {
 }
 function startLevel(n) { if (Two.sid) Two.begin(n); else enter(n, Rules.start(n)); }
 function enter(n, state) {
-  clearTimeout(doneTimer); choose(n); S = state; view.wonAt = 0; acc = 0; build(S); view.swoop = now;
+  Hint.clear(); clearTimeout(doneTimer); choose(n); S = state; view.wonAt = 0; acc = 0; build(S); view.swoop = now;
   $('lname').textContent = (n === Rules.DESIGN ? '' : n + 1 + '. ') + Rules.def(n).name; $('hint').textContent = Rules.def(n).hint; showKeys();
   if (Two.sid) Two.sync(true); else show('play');
   $('hint').classList.toggle('on', view.state === 'play'); hintUntil = now + 7;
 }
 function win(save = true) {
-  view.wonAt = now || 0.001; if (save && S.level !== Rules.DESIGN) { Save.d.done[S.level] = true; Save.write(); }
+  view.wonAt = now || 0.001; if (save && S.level !== Rules.DESIGN) { Save.d.done[slot(S.level)] = true; Save.write(); }
   const n = S.level; doneTimer = setTimeout(() => {
     const lastOne = n === Rules.LEVELS.length - 1, made = n === Rules.DESIGN;
     $('doneT').textContent = lastOne ? 'You escaped every cube!' : 'You got out!'; $('nextBtn').textContent = made ? (Two.sid ? 'All levels' : 'Change it') : lastOne ? 'All levels' : 'Next cube'; $('levelsBtn').style.display = lastOne ? 'none' : ''; if (Two.sid) { Two.over = true; Two.sync(); } else show('done');
@@ -2280,7 +2294,7 @@ function menu() {
   const NAMES = ['orange', 'blue', 'green', 'yellow', 'purple', 'pink'];
   $('who').innerHTML = [0, 1].map((p) => `<div class="pl"><b>Player ${p + 1}</b><div class="sw">${COLOURS.map((c, i) => `<button data-p="${p}" data-i="${i}" aria-label="Player ${p + 1}: ${NAMES[i]}" class="${Save.d.colours[p] === i ? 'on' : ''}" ${Save.d.colours[1 - p] === i ? 'disabled' : ''} style="--c:${c}"><i></i></button>`).join('')}</div>
     <div class="keys">${p ? '<kbd>↑</kbd> <kbd>←</kbd> <kbd>↓</kbd> <kbd>→</kbd> grab <kbd>Enter</kbd>' : '<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> grab <kbd>Space</kbd>'}</div></div>`).join('');
-  $('levels').innerHTML = Rules.LEVELS.map((L, n) => `<button class="lv ${n === picked ? 'on' : ''}" data-n="${n}" aria-label="Level ${n + 1}: ${L.name}" ${unlocked(n) ? '' : 'disabled'}>${n + 1}${Save.d.done[n] ? STAR : ''}</button>`).join('');
+  $('levels').innerHTML = Rules.LEVELS.map((L, n) => `<button class="lv ${n === picked ? 'on' : ''}" data-n="${n}" aria-label="Level ${n + 1}: ${L.name}" ${unlocked(n) ? '' : 'disabled'}>${n + 1}${finished(n) ? STAR : ''}</button>`).join('');
   $('soundBtn').textContent = Save.d.sound ? 'Sound is on' : 'Sound is off';
 }
 // menu() makes these buttons again, so the one just pressed is gone, and the keyboard's focus with it. After a colour it goes back to that colour;
@@ -2289,6 +2303,7 @@ $('who').onclick = (e) => { const b = e.target.closest('button'); if (!b || b.di
 $('levels').onclick = (e) => { const b = e.target.closest('button'); if (!b || b.disabled) return; picked = +b.dataset.n; S = Rules.start(picked); build(S); menu(); if (!e.detail) $('playBtn').focus({ preventScroll: true }); };
 $('playBtn').onclick = () => startLevel(picked);
 $('pauseBtn').onclick = () => pause();
+$('hintBtn').onclick = () => { $('hintBtn').blur(); Hint.ask(); };
 $('resumeBtn').onclick = () => resume();
 $('twoBtn').onclick = () => Two.open();
 $('leaveBtn').onclick = $('doneLeaveBtn').onclick = () => Two.leave();
@@ -2306,6 +2321,7 @@ addEventListener('keydown', (e) => {
   if (view.state === 'make' || view.state === 'edit') Make.key(e);
   else if (e.code === 'Escape') { if (!e.repeat) { if (view.state === 'pause') resume(); else if (view.state === 'two') Two.back(); else pause(); } return; }
   if (view.state === 'two') Two.key(e);
+  if (view.state === 'play' && e.code === 'KeyH' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) { Hint.ask(); return; }
   if (view.state !== 'play') { if (e.repeat && (e.code === 'Enter' || e.code === 'Space')) e.preventDefault(); return; }   // a held grab key never presses a menu button
   KEYS.forEach((K, q) => {
     const k = K[e.code], p = whose(q); if (k === undefined) return; e.preventDefault();
@@ -2595,28 +2611,117 @@ $('makeIn').onclick = (e) => { const b = e.target.closest('button'); if (b && !b
 $('tools').onclick = $('popIn').onclick = (e) => { const b = e.target.closest('button'); if (b && !b.disabled) Make.tap(b.dataset.a, +b.dataset.i); };
 $('board').onpointerdown = (e) => Make.down(e); $('board').onpointermove = (e) => Make.move(e); $('board').onpointerup = (e) => Make.up(e); $('board').onpointercancel = () => Make.cancel();
 
+// ---- the hint button (#452): the next step from where the players are now. Each device works it out for itself, from the state it has, so nothing is sent.
+// The search is in a Worker and the game goes on meanwhile. It only ever shows something: one player's next leg, with dots to follow and a ring where it ends
+const Hint = {
+  LIMIT: 1.5e6, TIME: 20000,                                  // where it gives up: positions and ms
+  id: 0, on: null, at: 0, want: false, tries: 0, worker: null, busy: false, guard: 0, until: 0, text: '', g: null, asked: 0, took: 0, got: null,
+  get live() { return this.want || !!this.on || (!!this.text && $('hint').textContent === this.text && hintUntil > 0); },
+  // what it says stays up until clear(), or for `secs`
+  say(text, secs = 0) { this.text = text; $('hint').textContent = text; $('hint').classList.add('on'); hintUntil = secs ? now + secs : Infinity; $('hintBtn').classList.toggle('on', this.want || !!this.on); },
+  clear() {
+    if (this.text) { if ($('hint').textContent === this.text) { $('hint').classList.remove('on'); hintUntil = 0; } this.text = ''; }
+    this.want = false; this.on = this.got = null; this.id++; this.unmark(); $('hintBtn').classList.remove('on');
+  },
+  unmark() { if (this.g) { this.g.removeFromParent(); this.g.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } }); this.g = null; } },
+  stop() { clearTimeout(this.guard); this.worker?.terminate(); this.worker = null; this.busy = false; },
+  ask(again = false) {
+    if (view.state !== 'play' || S.won) return;
+    this.clear(); this.want = true; if (!again) this.tries = 0; this.say('Thinking…');
+    if (this.busy) this.stop();                               // it is still at an older question
+    const id = this.id, fail = () => { this.stop(); if (id === this.id) this.no('unsure'); };
+    try {
+      if (!this.worker) {
+        const url = URL.createObjectURL(new Blob([['cube-rules', 'cube-solver', 'cube-hints'].map((k) => $(k).textContent).join('\n') + `
+const charts = []; onmessage = async ({ data: d }) => { let a; try { if (d.def) Rules.setDesign(d.def); const end = performance.now() + d.time;
+  a = await Hints.ask(Rules, Solver, d.S, { charts, limit: d.limit, pause: () => performance.now() < end }); } catch { a = { no: 'unsure' }; } if (a.no) a.spot = Hints.spot(Hints.settled(Rules, Solver, d.S) || d.S); postMessage({ id: d.id, a }); };`], { type: 'text/javascript' }));
+        this.worker = new Worker(url); URL.revokeObjectURL(url);
+      }
+      this.worker.onmessage = ({ data: d }) => { clearTimeout(this.guard); this.busy = false; if (d.id === this.id && this.want) { this.took = performance.now() - this.asked; this.got = d.a; } };
+      this.worker.onerror = (e) => { e.preventDefault?.(); fail(); };
+      this.busy = true; this.asked = performance.now(); this.guard = setTimeout(fail, this.TIME + 4000);
+      this.worker.postMessage({ id, S: JSON.parse(JSON.stringify(S)), def: S.level === Rules.DESIGN ? Rules.def(S.level) : null, limit: this.LIMIT, time: this.TIME });
+    } catch { fail(); }
+  },
+  no(why) {
+    this.want = false; this.got = null; const again = Two.sid && !Two.own ? 'Ask your friend to restart the level.' : 'Tap Pause, then Restart level.';
+    if (why === 'move') this.say('Stand still, then ask again.', 5); else if (why === 'won') this.clear(); else this.say((why === 'dead' ? 'No way out from here. ' : "I can't work this one out. ") + again, 12);
+  },
+  // called on every frame: takes the answer, if it still fits, and sees when the players have moved on
+  look() {
+    if (view.state !== 'play' || S.won) { if (this.live) this.clear(); return; }
+    if (!this.want && !this.on) return;
+    const here = Hints.spot(S), still = Solver.atRest(Rules, S) && S.players.every((P) => !P.zap);
+    if (this.got) {
+      const a = this.got, k = a.spots ? a.spots.indexOf(here) : -1;
+      if (a.no && a.spot === undefined) { this.no(a.no); return; }
+      if (a.no ? a.spot === here : k >= 0 && (a.spots.length === 1 || k < a.spots.length - 1)) { if (a.no) { this.no(a.no); return; } this.got = null; this.want = false; this.on = a; this.at = k; this.until = now + 40; this.mark(); this.say(this.words(a)); return; }
+      if (!still && now - (this.since ??= now) < 3) return;   // something is still moving: see where it ends up
+      this.since = undefined; if (++this.tries > 6) this.no('move'); else this.ask(true); return;
+    }
+    const a = this.on; if (!a) return;
+    const caught = S.players.some((P) => P.caught), help = a.what === 'free' || a.what === 'stay';
+    if (now > this.until || caught !== help) { this.clear(); return; }
+    const k = a.spots.indexOf(here, this.at);
+    if (k > this.at) { this.at = k; if (k === a.spots.length - 1 && a.spots.length > 1) { if (!help) this.clear(); return; } this.mark(); return; }
+    if (k === this.at) return;
+    const to = JSON.parse(a.spots[this.at]), P = S.players[a.p], F = S.players[1 - a.p], alone = F.x === to[0][1 - a.p][0] && F.y === to[0][1 - a.p][1];
+    if (!alone) this.clear(); else if (still || (P.m > 0 && !P.how)) this.ask();        // the one who was named took another way: from there, then
+  },
+  words(a) {
+    const two = Two.at === 'play', who = (p) => (two ? (p === Two.me ? 'You' : 'Your friend') : 'Player ' + (p + 1)), [x, y] = a.path[a.path.length - 1], L = Rules.level(S.level), i = y * L.w + x, t = L.tile[i], me = who(a.p) + ': ';
+    const foe = a.foe === 'chaser' ? 'the fluffy one' : 'the beetle', wait = a.laser ? ' Mind the laser!' : '';
+    if (a.what === 'stay') return a.both ? 'Wait a moment. You both go free.' : me + 'stay there to free your friend.';
+    if (a.what === 'free') return me + 'go to the ring to free your friend.';
+    if (a.what === 'off') return me + 'walk on to the ring, off this floor.';
+    if (a.what === 'cross') return a.item === 3 ? me + 'go to the ring. Your shield helps you.' : a.item ? `${who(a.by)}: ${a.item === 1 ? 'put ' + foe + ' in a bubble' : 'turn ' + foe + ' to ice'}${a.again ? ', then pick up another ' + (a.item === 1 ? 'bubble blaster' : 'freeze ball') : ''}. ${a.by === a.p ? 'Then' : who(a.p) + ':'} go to the ring.` : me + `go to the ring when ${foe} is away.${a.keep ? ' Keep what you hold for later!' : ''}`;
+    if (a.what === 'push') return me + 'push the block to the ring.' + wait;
+    if (a.what === 'pull') return me + 'hold GRAB and pull the block back.' + wait;
+    const end = { ice: 'slide on the ice to the ring.', spring: 'jump on the spring.', ring: 'step on the teleporter.', arrow: 'step on the gravity arrow.' }[a.over]; if (end) return me + end + wait;
+    if (L.keys.some((k) => k.i === i && !S.taken.includes(k.id))) return me + 'get the key.' + wait;
+    if (L.stands[i]) return me + `pick up the ${['', 'bubble blaster', 'freeze ball', 'shield'][L.stands[i]]}.`;
+    return me + (t === 'E' ? 'go to the way out.' : t >= 'a' && t <= 'd' ? 'stand on the button.' : t === '_' ? 'step on the platform.' : 'go to the ring.') + wait;
+  },
+  // dots along the rest of the way, a ring where it ends and one under the player who is to go. Always on top, so a wall can't hide them
+  mark() {
+    this.unmark(); const a = this.on, g = this.g = new THREE.Group(), col = colourOf(a.p), L = Rules.level(S.level), mesh = (geo, c) => { const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: c, transparent: true, depthTest: false, depthWrite: false })); m.renderOrder = 20; g.add(m); return m; };
+    const ring = (r, w, c) => { const m = mesh(new THREE.RingGeometry(r - w, r, 40), c); m.rotation.x = -Math.PI / 2; return m; }, put = (m, x, y, h) => m.position.set(x - (L.w - 1) / 2, h, y - (L.h - 1) / 2);
+    const way = a.path.slice(this.at), end = way[way.length - 1].slice(); if (a.what === 'push') { end[0] += Rules.DX[a.dir]; end[1] += Rules.DY[a.dir]; way.push(end); }
+    way.slice(1).forEach(([x, y], k) => { const [u, v] = way[k], far = Math.abs(x - u) + Math.abs(y - v), jump = x !== u && y !== v || L.twin[v * L.w + u] !== undefined; if (jump) return; for (let q = 0.5; q < far; q += 0.5) put(mesh(new THREE.CircleGeometry(0.1, 16).rotateX(-Math.PI / 2), '#ffffff'), u + (x - u) * q / far, v + (y - v) * q / far, 0.09); });
+    g.userData.ends = [ring(0.5, 0.17, '#ffffff'), ring(0.46, 0.09, col)]; for (const m of g.userData.ends) put(m, end[0], end[1], 0.1);
+    g.userData.me = [ring(0.56, 0.13, '#ffffff'), ring(0.53, 0.07, col)]; room.g.add(g);
+  },
+  draw(t) {
+    const g = this.g; if (!g || !this.on || !room) return; if (g.parent !== room.g) room.g.add(g);
+    const k = calm ? 1 : 1 + 0.09 * Math.sin(t * 5), b = room.buddies[this.on.p]; for (const m of g.userData.ends) m.scale.setScalar(k); for (const m of g.userData.me) m.position.set(b.position.x, 0.1 + b.position.y, b.position.z);
+  },
+  // for the tests: read only
+  status() { const a = this.on; return { live: this.live, want: this.want, took: Math.round(this.took), text: this.text, drawn: !!this.g?.parent, leg: a && JSON.parse(JSON.stringify(a)), at: this.at }; },
+};
+
 function frame(t) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, last ? t / 1000 - last : 0); last = t / 1000; now += dt;
   if (!manual && view.state === 'play') { acc += dt; while (acc >= TICK) { acc -= TICK; tick(); } }
   // while one player is caught, the hint says how to free them (#432)
-  if (S?.foes && view.state === 'play' && !S.won && S.players[0].caught !== S.players[1].caught) {
+  if (S?.foes && !Hint.live && view.state === 'play' && !S.won && S.players[0].caught !== S.players[1].caught) {
     const how = Rules.level(S.level).bells.length ? 'Stuck! Stand beside your friend, or on a bell.' : 'Stuck! Stand beside your friend.';
     if ($('hint').textContent !== how) $('hint').textContent = how; $('hint').classList.add('on'); hintUntil = now + 1;
   }
   if (hintUntil && now > hintUntil) { hintUntil = 0; $('hint').classList.remove('on'); }
   if (Two.follows()) Two.watch(dt);
+  Hint.look();
   if (view.state === 'edit') return;                          // the editor covers it all
-  draw(S, Two.follows() ? Two.ahead() : manual || view.state !== 'play' ? 0 : acc / TICK, dt, now); aim(now); renderer.render(scene, camera);
+  draw(S, Two.follows() ? Two.ahead() : manual || view.state !== 'play' ? 0 : acc / TICK, dt, now); Hint.draw(now); aim(now); renderer.render(scene, camera);
 }
 document.fonts?.ready.then(() => { if (view.state === 'title' || view.state === 'two') build(S); });      // the number on each head uses the page font
 title(); $('loading').remove(); requestAnimationFrame(frame);
 
 // for tests and tools: read the game, start a level, and run the clock by hand. Nothing here can move a player or win a level;
-// checkLimits only makes the designer's Check give up sooner.
+// checkLimits and hintLimits only make the designer's Check and the hints give up sooner.
 window.__cc = {
   Rules, start: startLevel, title, manual(on) { manual = on; acc = 0; }, step(n = 1) { for (let i = 0; i < n; i++) tick(); },
-  get state() { return JSON.parse(JSON.stringify(S)); }, get two() { return Two.status(); }, get screen() { return view.state; }, get make() { return Make.status(); }, checkLimits(positions, ms) { Make.LIMIT = positions; Make.TIME = ms; }, get pads() { return pads.state; }, get touch() { return view.touch; }, get swooping() { return now - view.swoop < 1.2; },
+  get state() { return JSON.parse(JSON.stringify(S)); }, get two() { return Two.status(); }, get screen() { return view.state; }, get make() { return Make.status(); }, checkLimits(positions, ms) { Make.LIMIT = positions; Make.TIME = ms; }, hintLimits(positions, ms) { Hint.LIMIT = positions; Hint.TIME = ms; }, get hint() { return Hint.status(); }, get pads() { return pads.state; }, get touch() { return view.touch; }, get swooping() { return now - view.swoop < 1.2; },
   get floor() { aim(view.swoop + 9); const b = box(corners()); aim(now); return b; },   // where the floor and the way out are on screen, once the camera has flown in
 };
 </script>

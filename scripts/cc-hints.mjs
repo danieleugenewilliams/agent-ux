@@ -20,12 +20,12 @@ export function doLeg(Rules, S, H) {
     const key = (T) => JSON.stringify([T.players.map((O) => [O.x, O.y, O.item, O.use, O.caught]), T.foes]), seen = new Set([key(S)]), q = [{ T: copy(S), up: null, s: null }], [x, y] = H.path[H.path.length - 1];
     for (let i = 0; i < q.length && i < 60000; i++) for (const s of [null, ...DIRS.map((dir) => ({ p, dir, grab: false })), ...(H.item === 1 || H.item === 2 ? [{ p: H.by, use: true }] : [])]) {
       const T = playBeat(Rules, copy(q[i].T), s), P = T.players[p]; if (P.caught) continue; const R = T.won ? T : rest(Rules, T); if (!R) continue;
-      const done = P.x === x && P.y === y; if (!done && H.what === 'cross' && !owner.has(cell(P)) && cell(P) !== cell(S.players[p])) continue;
+      const there = P.x === x && P.y === y, done = there && (!H.keep || !!P.item); if (!done && H.what === 'cross' && !owner.has(cell(P)) && cell(P) !== cell(S.players[p])) continue;
       const id = key(T); if (seen.has(id)) continue; seen.add(id); q.push({ T, up: q[i], s });
       if (done) { const r = []; for (let N = q[q.length - 1]; N.up; N = N.up) r.unshift(N.s); for (const b of r) act(b); return beats; }
     }
-    // (the friend can't get to the one who is caught without being caught as well: then both are sent back, and that frees them too)
-    if (H.what === 'free') { for (const [u, v] of H.path.slice(1)) { const P = S.players[p]; if (P.caught) break; act({ p, dir: DIRS.find((d) => P.x + Rules.DX[d] === u && P.y + Rules.DY[d] === v) ?? null, grab: false }); } for (let w = 0; w < 60 && S.players.some((P) => P.caught); w++) act(null); if (!S.players.some((P) => P.caught)) return beats; }
+    // (they can't get there, or off it, without being caught as well: then both are sent back, and that frees them too)
+    if (H.what === 'free' || H.what === 'off') { for (const [u, v] of H.path.slice(1)) { const P = S.players[p]; if (P.caught) break; act({ p, dir: DIRS.find((d) => P.x + Rules.DX[d] === u && P.y + Rules.DY[d] === v) ?? null, grab: false }); } if (H.what === 'off') return beats; for (let w = 0; w < 60 && S.players.some((P) => P.caught); w++) act(null); if (!S.players.some((P) => P.caught)) return beats; }
     return `no timing gets player ${p + 1} over there: ${H.what} ${H.path}`;
   }
   for (const to of H.spots.slice(1)) {
