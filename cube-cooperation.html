@@ -1635,8 +1635,8 @@ One device LEADS (Two.own): it runs Rules.step, picks the cube, starts again and
 player presses and shows the state it is sent; it never runs the rules, so the two can't disagree.
   leader   -> { t:'st', n, id, ep, me, col, run, at, lv, dz, stop, s }   the whole game, 30 times a second (a lost one doesn't matter)
                                                                  dz: only for a cube somebody made (#430), its code
-  follower -> { t:'st', n, run, d, g, k, kd, u, stop }               direction held, grab, the k-th quick press (kd: which way), and the u-th press
-                                                                 of the button for what they hold
+  follower -> { t:'st', n, run, d, g, k, kd, kg, u, stop }           direction held, grab, the k-th quick press (kd: which way, kg: with grab), and the
+                                                                 u-th press of the button for what they hold
   both     -> { t:'hi', g, v, id, own, ep, on }                      once on meeting (on: in the middle of a cube);  { t:'bye' } on leaving
 Whoever starts leads as Player 1. The follower always holds the newest state, so if the leader's page is closed or reloaded the one
 who stayed leads from there and whoever joins with the pictures gets the free player. id names the puzzle, ep counts such changes.
@@ -1749,7 +1749,7 @@ const pic = (i) => `<svg viewBox="0 0 24 24" role="img" aria-label="${PICS[i][0]
 const Two = {
   page: 'off', entry: [], msg: '', hosting: false,                            // the panel: off (Host or Join) | join | connecting | (joined) wait, back, pick, rest
   sid: 0, ep: 0, own: false, me: 0, col: null, run: 0, at: null, lv: 0, dz: null,       // the puzzle being shared; sid 0: none. at: null | 'pick' | 'play'
-  code: null, friend: null, paused: false, over: false, saw: -1, left: false, met: false, alone: false, goneAt: 0, away: false, tries: 0, fulls: 0, n: 0, taps: 0, tapDir: 0, uses: 0, queue: [], clock: 0, timer: 0, wait: 0, lastPulse: 0,
+  code: null, friend: null, paused: false, over: false, saw: -1, left: false, met: false, alone: false, goneAt: 0, away: false, tries: 0, fulls: 0, n: 0, taps: 0, tapDir: 0, tapGrab: false, uses: 0, heard: null, queue: [], clock: 0, timer: 0, wait: 0, lastPulse: 0,
   follows() { return this.at === 'play' && !this.own; },
 
   // ---- starting, joining, leaving
@@ -1775,7 +1775,7 @@ const Two = {
   end(msg = '') {                                             // no longer joined, and nothing kept of it
     this.bye(); Net.close(); clearInterval(this.timer); clearTimeout(this.wait); clearTimeout(doneTimer);
     if (this.at) choose(this.lv);
-    Object.assign(this, { page: 'off', msg, sid: 0, ep: 0, own: false, me: 0, col: null, run: 0, at: null, code: null, friend: null, paused: false, over: false, saw: -1, left: false, met: false, alone: false, goneAt: 0, away: false, tries: 0, fulls: 0, queue: [], timer: 0, wait: 0, dz: null });
+    Object.assign(this, { page: 'off', msg, sid: 0, ep: 0, own: false, me: 0, col: null, run: 0, at: null, code: null, friend: null, paused: false, over: false, saw: -1, left: false, met: false, alone: false, goneAt: 0, away: false, tries: 0, fulls: 0, heard: null, queue: [], timer: 0, wait: 0, dz: null });
     if (msg) { title(); this.draw(); show('two'); }
   },
   found() { Object.assign(this, { sid: 1 + Math.floor(Math.random() * 2 ** 40), ep: 1, own: true, me: 0, col: Save.d.colours.slice(), run: 0, at: 'pick', lv: unlocked(picked) ? picked : 0 }); },
@@ -1789,7 +1789,7 @@ const Two = {
     if (full) this.meet(false); else { this.goneAt ||= Date.now(); this.sync(); }
   },
   meet(stayed) {                                              // both are in the room: each says hi, and nothing else counts until then
-    this.friend = { stayed, hi: false, since: performance.now(), n: -1, run: -1, stop: false, d: null, g: false, k: null, tap: null, u: null, use: false, heard: 0, bye: false, on: this.at === 'play' && !(this.queue[this.queue.length - 1] ?? S).won };
+    this.friend = { stayed, hi: false, since: performance.now(), n: -1, run: -1, stop: false, d: null, g: false, k: null, tap: null, tg: false, u: null, use: false, heard: 0, bye: false, on: this.at === 'play' && !(this.queue[this.queue.length - 1] ?? S).won };
     this.page = 'joined'; this.msg = '';                      // (a friend can walk in while this player is at the keypad)
     Net.send({ t: 'hi', g: 'cc', v: PAGE_V, id: this.sid, own: this.own, ep: this.ep, on: this.friend.on });
     this.sync();
@@ -1809,17 +1809,24 @@ const Two = {
       if (m.id !== this.sid) { Object.assign(this, { sid: 0, at: null, saw: -1, over: false, paused: false }); clearTimeout(doneTimer); }
       this.own = false;
     }
+    // a friend back in the same cube: the count goes on from the last one heard, so a press made while the line was dropping still counts, once
+    const was = this.heard; this.heard = null; if (was && this.own && m.id === this.sid && was.run === this.run) Object.assign(F, was, { run: -1 });
     acc = 0; this.pulse(); this.sync(true);
   },
   // the other device can't play this game with us. The one who was here keeps the puzzle and goes on waiting
   refuse(msg) { if (!this.friend.stayed) { if (!this.sid) return this.end(msg); this.friend = null; Net.close(); return this.joinPage(msg); } this.friend = null; this.msg = msg; this.sync(); },
-  onLeft() { const F = this.friend; if (!F) return; if (F.hi) this.left = F.bye; if (F.hi && F.bye) this.alone = true; this.goneAt ||= Date.now(); this.friend = null; this.msg = ''; this.sync(true); },
+  // the friend is about to be gone. This player's newest press goes into the count before the page changes, and a leader remembers how far the friend's had got
+  gone() {
+    const F = this.friend; this.count(); this.friend = null;
+    if (this.own && F?.hi && F.k !== null) this.heard = { run: this.run, k: F.k, u: F.u, tap: F.tap, tg: F.tap != null && (F.tg || F.g), use: F.use };
+  },
+  onLeft() { const F = this.friend; if (!F) return; if (F.hi) this.left = F.bye; if (F.hi && F.bye) this.alone = true; this.goneAt ||= Date.now(); this.gone(); this.msg = ''; this.sync(true); },
   // Was this player on their own when the line dropped? Yes if the friend said bye, or had been gone a while. Gone only a moment before
   // doesn't count: a server that is stopped hangs up on one device and then the other, and the second hears that the first has gone.
   isAlone() { return this.alone || (this.goneAt > 0 && Date.now() - this.goneAt > TWO.gone); },
   // the line dropped: keep the puzzle and keep trying the same room
   onLost() {
-    this.friend = null; clearInterval(this.timer); this.timer = 0; if (!this.sid) return this.end('The game server stopped. Try again.');
+    this.gone(); clearInterval(this.timer); this.timer = 0; if (!this.sid) return this.end('The game server stopped. Try again.');
     this.alone = this.isAlone(); this.goneAt = 0;
     if (this.page === 'connecting') return this.joinPage(TWO_LOST); if (this.page !== 'joined') return;      // at the keypad there is no room to go back to
     this.away = true; this.sync(true); this.again(300);
@@ -1843,10 +1850,14 @@ const Two = {
   pick(n) { if (!this.own) return; clearTimeout(doneTimer); Object.assign(this, { at: 'pick', lv: n, run: this.run + 1, paused: false, over: false }); this.look(); this.pulse(); this.sync(); },
   look() { choose(this.lv); view.wonAt = 0; S = Rules.start(this.lv); paint(); build(S); },             // the cube from outside
   stop(on) { this.paused = on; this.letGo(); this.sync(); this.pulse(); },
-  letGo() { const F = this.friend; if (F) { F.d = F.tap = null; F.g = F.use = false; } },
+  letGo() { const F = this.friend; if (F) { F.d = F.tap = null; F.g = F.tg = F.use = false; } },
   friendInput() {                                             // a quick press waits its turn; a held key only counts while word of it is fresh
     const F = this.friend; if (!F?.hi || F.stop) return { dir: null, grab: false, use: false };
-    const fresh = performance.now() - F.heard < 1000; return { dir: F.tap ?? (fresh ? F.d : null), grab: F.g && (fresh || F.tap != null), use: F.use };
+    const fresh = performance.now() - F.heard < 1000; return { dir: F.tap ?? (fresh ? F.d : null), grab: F.tap != null ? F.g || F.tg : F.g && fresh, use: F.use };
+  },
+  count() {                                                   // what this player has pressed since the last time, while in play and following
+    if (!this.follows() || view.state !== 'play') return;
+    const k = Input.takeTap(this.me), I = Input.mine(this.me); if (k != null) { this.taps++; this.tapDir = k; this.tapGrab = I.grab; } if (I.use) { this.uses++; Input.usedUp(this.me); }
   },
 
   // 30 times a second: say how it is here, and notice a line that has gone quiet
@@ -1859,16 +1870,17 @@ const Two = {
     const stop = this.paused || document.hidden;
     if (this.own) { const s = this.at === 'play' ? { ...S, events: undefined, level: undefined } : null; Net.send({ t: 'st', n: ++this.n, id: this.sid, ep: this.ep, me: this.me, col: this.col, run: this.run, at: this.at, lv: this.lv, ...(this.lv === Rules.DESIGN && { dz: this.dz }), stop, s }); return; }
     let I = { dir: null, grab: false };
-    if (this.at === 'play' && view.state === 'play') { const k = Input.takeTap(this.me); if (k != null) { this.taps++; this.tapDir = k; } I = Input.mine(this.me); if (I.use) { this.uses++; Input.usedUp(this.me); } }
-    Net.send({ t: 'st', n: ++this.n, run: this.run, d: I.dir, g: I.grab, k: this.taps, kd: this.tapDir, u: this.uses, stop });
+    if (this.at === 'play' && view.state === 'play') { this.count(); I = Input.mine(this.me); }
+    Net.send({ t: 'st', n: ++this.n, run: this.run, d: I.dir, g: I.grab, k: this.taps, kd: this.tapDir, kg: this.tapGrab, u: this.uses, stop });
   },
   onSt(m) {
     const F = this.friend; if (!F?.hi || !int(m.n, 0, 2 ** 48) || (F.n >= 0 && (m.n <= F.n || m.n > F.n + 1e5)) || typeof m.stop !== 'boolean' || !int(m.run, 0, 1e9)) return;
     if (this.own) {                                           // the friend's presses, and only presses
-      if (!(m.d === null || int(m.d, 0, 3)) || typeof m.g !== 'boolean' || !int(m.k, 0, 2 ** 48) || !int(m.kd, 0, 3) || !int(m.u, 0, 2 ** 48)) return;
-      F.n = m.n; F.heard = performance.now(); const was = F.stop; F.stop = m.stop;
+      if (!(m.d === null || int(m.d, 0, 3)) || typeof m.g !== 'boolean' || !int(m.k, 0, 2 ** 48) || !int(m.kd, 0, 3) || !['boolean', 'undefined'].includes(typeof m.kg) || !int(m.u, 0, 2 ** 48)) return;
+      if (F.n < 0 && m.kg === undefined) F.k = F.u = null;   // a page from before #425 doesn't say if grab was held, so its count starts afresh
+      const back = F.n < 0; F.n = m.n; F.heard = performance.now(); const was = F.stop; F.stop = m.stop;
       const now = m.run === this.run && this.at === 'play';   // a press meant for the last cube doesn't count in this one
-      F.d = now ? m.d : null; F.g = now && m.g; if (F.k !== null && m.k !== F.k && now) F.tap = m.kd; F.k = m.k; if (F.u !== null && m.u !== F.u && now) F.use = true; F.u = m.u;
+      F.d = now ? m.d : null; F.g = now && m.g; if (F.k !== null && m.k !== F.k && now) { F.tap = m.kd; F.tg = back && m.kg === true; } F.k = m.k; if (F.u !== null && m.u !== F.u && now) F.use = true; F.u = m.u;
       if (was !== F.stop) { this.letGo(); this.sync(); }
       return;
     }
@@ -1972,7 +1984,7 @@ const Two = {
   status() {
     const F = this.friend;
     return { page: this.page, screen: view.state !== 'two' ? view.state : this.page === 'joined' ? this.sub : this.page, msg: this.msg, code: this.code, sid: this.sid, own: this.own, me: this.me, at: this.at, lv: this.lv, run: this.run, ep: this.ep, away: this.away, alone: this.isAlone(), tries: this.tries, paused: this.paused, taps: this.taps, col: this.col,
-      friend: F ? { hi: F.hi, stop: F.stop, d: F.d, g: F.g, k: F.k, tap: F.tap, n: F.n, u: F.u, use: F.use } : null };
+      friend: F ? { hi: F.hi, stop: F.stop, d: F.d, g: F.g || (F.tap != null && F.tg), k: F.k, tap: F.tap, n: F.n, u: F.u, use: F.use } : null };
   },
 };
 $('two').onclick = (e) => { const b = e.target.closest('button'); if (b && !b.disabled) Two.act(b.dataset.a, +b.dataset.i); };

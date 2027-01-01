@@ -24,11 +24,12 @@ export async function startRelay(port = 0, more = [], root = path.dirname(page))
   if (!R.port) { stopRelay(R); throw new Error('the relay did not start: ' + R.out); }
   return R;
 }
-// one device's own line to the relay, which can be cut and mended without the other device noticing anything but the friend going
+// one device's own line to the relay, which can be cut and mended without the other device noticing anything but the friend going.
+// hold(): what the device says gets no further until free(), and is lost if the line is cut first; it still hears everything
 const lines = new Set();
 export async function lineTo(R) {
-  const socks = new Set(), L = { up: true, cut() { L.up = false; for (const s of socks) s.destroy(); }, mend() { L.up = true; }, close() { L.cut(); L.server.close(); lines.delete(L); } };
-  L.server = net.createServer((a) => { if (!L.up) return a.destroy(); const b = net.connect(R.port, '127.0.0.1'); for (const [s, o] of [[a, b], [b, a]]) { socks.add(s); s.on('error', () => {}); s.on('close', () => { socks.delete(s); o.destroy(); }); s.on('data', (d) => o.write(d)); s.on('end', () => o.end()); } });
+  const socks = new Set(), L = { up: true, held: null, hold() { L.held = []; }, free() { for (const [d, o] of L.held ?? []) o.write(d); L.held = null; }, cut() { L.up = false; L.held = null; for (const s of socks) s.destroy(); }, mend() { L.up = true; }, close() { L.cut(); L.server.close(); lines.delete(L); } };
+  L.server = net.createServer((a) => { if (!L.up) return a.destroy(); const b = net.connect(R.port, '127.0.0.1'); for (const [s, o] of [[a, b], [b, a]]) { socks.add(s); s.on('error', () => {}); s.on('close', () => { socks.delete(s); o.destroy(); }); s.on('data', (d) => (L.held && s === a ? L.held.push([d, o]) : o.write(d))); s.on('end', () => o.end()); } });
   await new Promise((res) => L.server.listen(0, '127.0.0.1', res)); L.url = `http://127.0.0.1:${L.server.address().port}/cube-cooperation.html`; lines.add(L); return L;
 }
 export const stopRelay = (R) => { try { R.proc.kill('SIGKILL'); } catch {} };
@@ -113,6 +114,9 @@ export async function device(name) {
   C.touch = (type, points) => send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([i, x, y]) => ({ id: i, x, y })) });
   C.tap = async (sel) => {
     const b = await C.ev(`(() => { const r = document.querySelector(${JSON.stringify(sel)})?.getBoundingClientRect(); return r?.width ? [r.x + r.width / 2, r.y + r.height / 2] : null; })()`); if (!b) throw new Error(`${name}: nothing to tap: ${sel} (on ${await C.where()})`);
+    await C.click(b);
+  };
+  C.click = async (b) => {
     if (C.touchy) { await C.touch('touchStart', [[9, ...b]]); await C.touch('touchEnd', []); } else for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: b[0], y: b[1], button: 'left', clickCount: 1 });
   };
   C.two = () => C.ev('window.__cc.two'); C.state = () => C.ev('window.__cc.state'); C.where = () => C.ev('window.__cc.two.screen');
@@ -136,13 +140,60 @@ export async function same(L, F) { const a = await L.state(); if (!(await F.unti
 export const ARROW = ['ArrowUp', 'ArrowRight', 'ArrowDown', 'ArrowLeft'], WASD = ['KeyW', 'KeyD', 'KeyS', 'KeyA'];
 const USE = ['KeyQ', 'Period', 'KeyF', 'Backslash'];           // on two devices all four are this device's own player's
 export const byKeys = (C, i) => ({ down: async (s) => { if (s.use) return C.key('down', USE[i % 4]); if (s.grab) await C.key('down', i % 2 ? 'Space' : 'Enter'); await C.key('down', (i % 3 ? ARROW : WASD)[s.dir]); }, up: async (s) => { if (s.use) return C.key('up', USE[i % 4]); await C.key('up', (i % 3 ? ARROW : WASD)[s.dir]); if (s.grab) await C.key('up', i % 2 ? 'Space' : 'Enter'); } });
+// A run that could not see what it is there to judge says so: thrown, it ends the run as unfinished (exit 2), which is not a pass
+export class CantJudge extends Error {}
+const AWAY = `['wait', 'back', 'connecting', 'join', 'title'].includes(window.__cc.two.screen)`, JUDGE = 120000;
+// the page notes which screen was up when a key, finger or button last reached it
+const watch = (C) => C.ev(`(() => { window.__ccAt = null; if (!window.__ccSees) { window.__ccSees = true; for (const t of ['keydown', 'touchstart', 'touchmove', 'mousedown']) addEventListener(t, () => { window.__ccAt = window.__cc.two.screen; }, { capture: true, passive: true }); } return true; })()`);
+export const said = (C) => { for (let i = C.sent.length - 1; i >= 0; i--) if (C.sent[i].includes('"kd":')) return JSON.parse(C.sent[i]); return null; };
+// wind the leader's clock, which only goes while it is in play: if the line has dropped, first wait for the friend
+async function wind(L, n) { if (!(await L.until(`!${AWAY} && (window.__cc.step(${n}), true)`, JUDGE))) throw new CantJudge(`the leader was never back in play: ${JSON.stringify(await L.two())}`); }
+// Press, and wait for the press to be with the leader. What is waited for is where the press has got to, however long that takes:
+//   there     - the leader has it
+//   lost      - the leader's count of presses has caught up with the follower's, or the follower goes on without counting it, and it isn't there
+//   not made  - the page was showing that the friend is away when the key went down, as a player can see: once both are back, press again
+// If none of these can be told, the run can't judge.
+export async function press(L, F, C, hands, s) {
+  const k = s.use ? 'u' : 'k', there = s.use ? '!!f.use' : `f.tap === ${s.dir} && f.g === ${!!s.grab}`;
+  for (let again = 0; again < 6; again++) {
+    for (const D of [L, F]) if (!(await D.until(`!${AWAY}`, JUDGE))) throw new CantJudge(`${D.name} is not in play: ${JSON.stringify(await D.two())}`);
+    await watch(C); const was = said(C)?.[k] ?? 0, n0 = C.sent.length; await hands.down(s);
+    const at = await C.ev('window.__ccAt'); if (at === null) throw new CantJudge(`${C.name}: the page never saw the press`);
+    if (at !== 'play') { console.log(`  ... ${C.name} was on "${at}" when the key went down: pressed again once back in play`); await hands.up(s); continue; }
+    if (C !== F) return null;
+    for (const t0 = Date.now(); Date.now() - t0 < JUDGE; await sleep(25)) {
+      const mine = said(C), [f, got, on] = await L.ev(`(() => { const t = window.__cc.two, f = t.friend; return [f, !!f && ${there}, t.screen]; })()`);
+      if (got) return null;
+      if (on !== 'play' || !f?.hi || !mine) continue;
+      if (mine[k] > was && f[k] === mine[k]) return { lost: s, counted: true, friend: f };
+      const since = C.sent.slice(n0).filter((m) => m.includes('"kd":')).map((m) => JSON.parse(m));
+      if (await C.where() === 'play' && since.length > 30 && since.every((m) => m[k] === was) && f.n > since[20].n) return { lost: s, counted: false, friend: f };
+    }
+    throw new CantJudge(`the press neither arrived nor was lost: ${JSON.stringify([s, await L.two(), await F.two()])}`);
+  }
+  throw new CantJudge('the line kept dropping before a key could be pressed');
+}
+// Escape, then Leave on the pause panel, as a player does it. If the line drops meanwhile the pause panel gives way to the waiting one and must come
+// back by itself; the Leave on the waiting panel is another button and isn't taken for this one
+export async function leavePause(C) {
+  let paused = false;
+  for (let i = 0; i < 6; i++) {
+    await must('neither in play nor paused', C.until(`['play', 'pause'].includes(window.__cc.two.screen)`, JUDGE), C);
+    if (await C.where() === 'play') { if (paused) throw new Error(`${C.name}: the pause was gone when the friend came back`); await C.press('Escape'); await must('Escape did not pause', C.until(`window.__cc.two.screen !== 'play'`), C); paused = await C.ev('window.__cc.two.paused'); }
+    const b = await C.ev(`(() => { const r = document.querySelector('#leaveBtn')?.getBoundingClientRect(); return { on: window.__cc.two.screen, at: r?.width ? [r.x + r.width / 2, r.y + r.height / 2] : null }; })()`);
+    if (b.on !== 'pause') { console.log(`  ... ${C.name}: "${b.on}" instead of the pause panel: waiting for the friend`); continue; }
+    paused = true; if (!b.at) throw new Error(`${C.name}: no Leave on the pause panel`);
+    await watch(C); await C.click(b.at); const at = await C.ev('window.__ccAt'); if (at !== 'pause') { if (await C.where() === 'title') throw new CantJudge(`${C.name}: left from "${at}", not from the pause panel`); continue; }
+    return must('Leave on the pause panel did not leave', C.on('title'), C);
+  }
+  throw new CantJudge(`${C.name}: the line kept dropping before Leave could be tapped`);
+}
 // devs: [player 1's device, player 2's]; L: whichever leads
 export async function beat(L, F, C, hands, s) {
-  await hands.down(s);
-  if (C === F && !(await L.until(`(() => { const f = window.__cc.two.friend; return f && ${s.use ? 'f.use' : `f.tap === ${s.dir} && f.g === ${!!s.grab}`}; })()`))) return { lost: s, friend: (await L.two()).friend };
-  await L.step(6); await hands.up(s);
-  if (C === F && !(await L.until('(() => { const f = window.__cc.two.friend; return f && f.d === null; })()'))) return { stuck: s };
-  await L.step(6); return null;
+  const bad = await press(L, F, C, hands, s); if (bad) return bad;
+  await wind(L, 6); await hands.up(s);
+  if (C === F && !(await L.until('(() => { const f = window.__cc.two.friend; return f && f.d === null; })()', JUDGE))) return { stuck: s };
+  await wind(L, 6); return null;
 }
 export async function play(L, F, devs, n, { from = 0, to = Infinity, hands = byKeys, look, beats = null, mishaps = false } = {}) {
   beats ??= await planFor(n); if (!beats) return 'no way out was found';
