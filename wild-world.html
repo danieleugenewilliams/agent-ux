@@ -101,8 +101,9 @@
   #parentB circle { fill: none; stroke: var(--sun); stroke-width: 6; stroke-dasharray: 220; stroke-dashoffset: 220; stroke-linecap: round; }
   #parentB.holding circle { stroke-dashoffset: 0; transition: stroke-dashoffset 2s linear; }
   @media (max-height: 430px) { #title { gap: 8px; } #title h1 br { display: none; } #title h1 { font-size: 40px; } #title p { font-size: 15px; } .ptile .face { width: 50px; height: 50px; } }
-  #pGfxBtn { font-size: 18px; padding: 6px 10px; white-space: nowrap; }
-  @media (max-height: 430px), (max-height: 600px) and (min-width: 480px) { #pause .menu { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); min-width: 0; width: min(560px, calc(100vw - 24px)); } #pause h2, #pause .keys { grid-column: 1 / -1; } }
+  #pGfxBtn, #pBlurBtn { font-size: 18px; padding: 6px 10px; white-space: nowrap; }
+  @media (max-height: 380px), (max-height: 640px) and (max-width: 479px) { #pause .menu { gap: 8px; padding: 8px; } #pause .big { min-height: 46px; } #pause h2 { font-size: 24px; line-height: 1.1; } }
+  @media (max-height: 430px), (max-height: 640px) and (min-width: 480px) { #pause .menu { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); min-width: 0; width: min(560px, calc(100vw - 24px)); } #pause h2, #pause .keys { grid-column: 1 / -1; } }
 
   .sp-panel, .mk-panel, .pv-panel { position: relative; width: min(760px, calc(100vw - 16px)); max-height: calc(100% - 12px); background: #fffdf5; color: var(--ink); border-radius: 22px; padding: 10px;
     display: flex; flex-direction: column; gap: 8px; box-shadow: 0 6px 0 rgba(0,0,0,.25); }
@@ -219,6 +220,7 @@
   <button class="big" id="pHumanBtn"></button>
   <button class="big" id="pSoundBtn"></button>
   <button class="big" id="pGfxBtn"></button>
+  <button class="big" id="pBlurBtn"></button>
   <button class="big" id="pWhoBtn"></button>
   <button class="big" id="pTwoBtn"></button>
   <button class="big" id="pRaceBtn"></button>
@@ -872,6 +874,9 @@ const EFFECTS = [
   { id: 'particles', low: 48, medium: 150, high: 300, set(v) { Air.setCount(v); } },
   { id: 'mirror', low: false, medium: false, high: true, set(v) { Air.setMirror(v); } },
   { id: 'shafts', low: false, medium: false, high: true, set(v) { Air.setShafts(v); } },
+  // the sun's glow through leaves, ears, snow and ice; and the blur at speed (Blur, below), which has its own switch in the pause menu too
+  { id: 'glow', low: false, medium: false, high: true, set(v) { Light.thru = v ? 1 : 0; } },
+  { id: 'blur', low: false, medium: false, high: true, set(v) { Blur.allow(v); } },
   { id: 'grade', low: true, medium: true, high: true, set(v) { Quality.graded = v; if (!v) { sun.color.set(0xfff2d6); hemi.color.set(0xffffff); hemi.groundColor.set(0x6a8f4a); } } },
   // sharpness: the 3D picture's pixels for each screen pixel: the screen's own up to cap, times scale (the buttons and words stay sharp).
   // Medium is what every device had before the levels; Low has 28% fewer pixels than that on any screen
@@ -947,14 +952,27 @@ const radialFog = (sh) => { sh.vertexShader = sh.vertexShader.replace('#include 
 // The water is one flat piece 340 m wide, so its distance is worked out at every pixel. Worked out at the four corners (as it was
 // before #400's surfaces) all of it counted as 240 m away, and it was drawn as plain fog, close up too.
 const waterFog = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <fog_fragment>', THREE.ShaderChunk.fog_fragment.replace(/vFogDepth/g, 'length( vViewPosition )')); };
-MAT.onBeforeCompile = radialFog;
+// #400: the sun through what is thin (uThru: its colour and how much of it; none on Low and Medium, at night, in a cave or under water).
+// Seen when you look toward it, by compass alone: it is always 60 degrees up, so you never look straight into it
+const SUN_BEHIND = `float sunBehind( vec3 way ) { return smoothstep( 0.0, 0.9, dot( normalize( way.xz + 0.0001 ), normalize( uSunTo.xz ) ) ); }`;
+// the ears' share, worked out at the corners
+const animalShader = (sh) => {
+  radialFog(sh); sh.uniforms.uThru = SURF_U.uThru; sh.uniforms.uSunTo = SURF_U.uSunTo;
+  sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\nattribute float slim; uniform vec3 uThru, uSunTo; varying vec3 vThru;\n${SUN_BEHIND}`)
+    .replace('#include <project_vertex>', `#include <project_vertex>
+	vThru = vec3( 0.0 );
+	if ( slim * uThru.g > 0.0 ) { float away = smoothstep( 0.45, -0.35, dot( inverseTransformDirection( transformedNormal, viewMatrix ), uSunTo ) ); vThru = slim * sunBehind( inverseTransformDirection( mvPosition.xyz, viewMatrix ) ) * away * uThru * ( vec3( 0.62, 0.17, 0.08 ) + 0.25 * vColor.rgb ); }`);
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vThru;').replace('#include <opaque_fragment>', 'outgoingLight += vThru;\n#include <opaque_fragment>');
+};
+MAT.onBeforeCompile = animalShader;
 // #400: what the light's own passes draw: 1, what casts a shadow; 2, what darkens the corners around it; 3, what the water mirrors (the
 // ground, the props and the animals: nothing that is only there to show you something). The picture itself is layer 0
-const CASTS = 1, CORNERS = 2, MIRRORED = 3, LAYERS = 1 | 1 << CASTS | 1 << CORNERS | 1 << MIRRORED;
+// 4, what the speed blur leaves sharp (every animal, and what is there to show you something)
+const CASTS = 1, CORNERS = 2, MIRRORED = 3, SHARP = 4, LAYERS = 1 | 1 << CASTS | 1 << CORNERS | 1 << MIRRORED | 1 << SHARP;
 // W4 (#166): the octopus in its ink, see-through (its shader is warmed up with the thumbnails, so the first ink doesn't stall)
 const INK_MAT = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, transparent: true, opacity: 0.35, depthWrite: false });
-INK_MAT.onBeforeCompile = radialFog;
-function inked(g, on) { const m = on ? INK_MAT : MAT; for (const c of g.children) if (c.material !== m) { c.material = m; c.layers.mask = on ? 1 : LAYERS; } }   // (#400: ink casts no shadow)
+INK_MAT.onBeforeCompile = animalShader;
+function inked(g, on) { const m = on ? INK_MAT : MAT; for (const c of g.children) if (c.material !== m) { c.material = m; c.layers.mask = on ? 1 | 1 << SHARP : LAYERS; } }   // (#400: ink casts no shadow)
 
 // ---------- #400: the surfaces: noise, normal and roughness maps on the ground, the props (rock, bark, leaves, snow) and the water.
 // The animals keep MAT, plain and smooth, so they stand out from what is behind them.
@@ -1016,7 +1034,7 @@ const MAPS = makeMaps();
 // how much of each effect is on, shared by every surface's shader; EFFECTS (above) sets them
 const SHADOW_FADE = 38, SHADOW_FAR = 52, SHADOW_HALF = 56, SHADOW_DEEP = 90;   // shadows fade out between these two (m from the player); half the map's side, and how far it reaches toward and away from the sun
 const SOIL_M = 512, SOIL_N = 1024;   // the ground's baked dark spots: a map of this many metres, over and over (the loaded world is never as wide), and its side in pixels
-const SURF_U = { uNoise: { value: 0 }, uNormal: { value: 0 }, uRough: { value: 0 }, uTime: { value: 0 }, mWave: { value: MAPS.nW },
+const SURF_U = { uThru: { value: new THREE.Vector3() }, uNoise: { value: 0 }, uNormal: { value: 0 }, uRough: { value: 0 }, uTime: { value: 0 }, mWave: { value: MAPS.nW },
   // the light: how much of each there is, the sky's colours now, and the maps
   uSky: { value: 0 }, uShadow: { value: 0 }, uBaked: { value: 0 }, uScreen: { value: 0 }, uHorizon: { value: new THREE.Color() }, uZenith: { value: new THREE.Color() }, uLand: { value: new THREE.Color() }, uGlow: { value: new THREE.Color() },
   uSunTo: { value: new THREE.Vector3() }, uSunM: { value: new THREE.Matrix3() }, uSunAt: { value: new THREE.Vector3() }, uSoilAt: { value: new THREE.Vector2() }, uTexel: { value: 1 }, mShadow: { value: null }, mSoil: { value: null }, mScreen: { value: null },
@@ -1079,7 +1097,8 @@ uniform float uNoise, uNormal, uRough, uTime;
 #endif
 #include <common>
 #ifdef WW_RICH
-	uniform float uSky; uniform vec3 uHorizon, uZenith, uLand, uGlow, uSunTo;
+	uniform float uSky; uniform vec3 uHorizon, uZenith, uLand, uGlow, uSunTo, uThru;
+	${SUN_BEHIND}
 	// the sky as light: the place's own sky low down, deeper overhead, the land below it, and a glow round the sun (or the moon).
 	// The rougher the surface, the more they run together
 	vec3 skyAt( vec3 d, float rough ) {
@@ -1141,6 +1160,21 @@ const SURF_LIGHT_END = `
 		irradiance *= 1.0 + uSky * dot( up1.xz, uSunTo.xz ) * vec3( 0.42, 0.3, 0.1 );
 	}
 	float open = openness(); irradiance *= open; radiance *= open; reflectedLight.directDiffuse *= mix( 1.0, open, 0.5 );
+	// High: the sun through leaves (most where a crown is thin: its edge, and between its clumps), snow and ice. Its own shadow on
+	// its far side doesn't count, as that is the side it glows on
+	if ( uThru.g > 0.0 ) {
+		float through = sunBehind( inverseTransformDirection( - geometryViewDir, viewMatrix ) );
+		if ( through > 0.0 ) {
+			float edge = 1.0 - abs( dot( geometryViewDir, geometryNormal ) );
+			#ifdef WW_GROUND
+				vec3 thru = ice * edge * vec3( 0.06, 0.2, 0.26 );
+			#else
+				through *= smoothstep( 0.75, -0.35, dot( inverseTransformDirection( geometryNormal, viewMatrix ), uSunTo ) );
+				vec3 thru = vSurf.x * diffuseColor.rgb * vec3( 1.3, 1.15, 0.3 ) * ( 0.18 + 0.85 * edge * edge ) * max( 0.3, 1.0 + high * 2.5 ) + vSurf.z * ( 0.12 + 0.75 * edge * edge ) * vec3( 0.2, 0.6, 0.75 );
+			#endif
+			reflectedLight.directDiffuse += uThru * through * thru;
+		}
+	}
 #endif
 #include <lights_fragment_end>`;
 const ABOVE = `step( ${SEA.toFixed(1)}, cameraPosition.y )`;   // 1 with the camera above the water, however low (the default view is 1.7 m up), 0 in it
@@ -1253,13 +1287,13 @@ Surf.init();
 // The passes are drawn before the picture, by Light.draw(). A picture drawn any other way has no screen part (uScreen is 0 outside it).
 const SUN_TO = sun.position.clone().normalize(), SUN_X = new V3().crossVectors(new V3(0, 1, 0), SUN_TO).normalize(), SUN_Y = new V3().crossVectors(SUN_TO, SUN_X);
 const Light = {
-  sky: 0, strength: 0, size: 0, mode: 'none', passes: { shadow: 0, screen: 0, mirror: 0, shafts: 0 }, dirty: [], stale: true, spots: null, shadowRT: null, depthRT: null, aoRT: null, blurRT: null,
+  sky: 0, thru: 0, strength: 0, size: 0, mode: 'none', passes: { shadow: 0, screen: 0, mirror: 0, shafts: 0, blur: 0 }, dirty: [], stale: true, spots: null, shadowRT: null, depthRT: null, aoRT: null, blurRT: null,
   init() {
     const U = SURF_U; U.uSunTo.value.copy(SUN_TO);
     U.uSunM.value.set(...SUN_X.clone().multiplyScalar(0.5 / SHADOW_HALF).toArray(), ...SUN_Y.clone().multiplyScalar(0.5 / SHADOW_HALF).toArray(), ...SUN_TO.clone().multiplyScalar(-0.5 / SHADOW_DEEP).toArray());
     this.sunCam = new THREE.OrthographicCamera(-SHADOW_HALF, SHADOW_HALF, SHADOW_HALF, -SHADOW_HALF, 0, SHADOW_DEEP * 2); this.sunCam.layers.set(CASTS);
     this.eye = new THREE.PerspectiveCamera(); this.eye.matrixAutoUpdate = false; this.eye.layers.set(CORNERS);
-    for (const l of [hemi, sun]) for (const n of [CASTS, CORNERS, MIRRORED]) l.layers.enable(n);   // (the same lights in every pass, or three.js looks all the materials up again)
+    for (const l of [hemi, sun]) for (const n of [CASTS, CORNERS, MIRRORED, SHARP]) l.layers.enable(n);   // (the same lights in every pass, or three.js looks all the materials up again)
     const target = (o, depth) => { const T = new THREE.WebGLRenderTarget(4, 4, { format: THREE.RedFormat, magFilter: THREE.NearestFilter, minFilter: THREE.NearestFilter, generateMipmaps: false, depthBuffer: !!depth, ...o }); if (depth) T.depthTexture = depth; return T; };
     const d1 = new THREE.DepthTexture(4, 4, THREE.UnsignedShortType); d1.compareFunction = THREE.LessEqualCompare; d1.magFilter = d1.minFilter = THREE.LinearFilter;
     this.shadowRT = target({}, d1); U.mShadow.value = d1;
@@ -1300,6 +1334,7 @@ const Light = {
     const U = SURF_U, sky = scene.background, wet = camera.position.y < SEA;
     U.uHorizon.value.copy(sky); U.uZenith.value.setRGB(sky.r * 0.42, sky.g * 0.62, sky.b * 0.95); U.uLand.value.copy(hemi.groundColor).multiplyScalar(hemi.intensity * 0.22); U.uGlow.value.copy(sun.color).multiplyScalar(sun.intensity * 0.5);
     U.uSky.value = this.sky * (1 - P.dark);   // (a cave has no sky)
+    U.uThru.value.set(sun.color.r, sun.color.g, sun.color.b).multiplyScalar(wet ? 0 : this.thru * smooth(clamp((day - 0.3) / 0.6, 0, 1)) * clamp(1 - P.dark * 1.5, 0, 1));
     this.strength = U.uShadow.value = this.size && !wet ? SHADOW_MOST * smooth(clamp((day - 0.3) / 0.6, 0, 1)) * clamp(1 - P.dark * 1.5, 0, 1) : 0;
     // the ground's dark spots: none worked out on Low, so all of them when it is left
     if (this.mode === 'none') { this.dirty.length = 0; this.stale = true; }
@@ -1313,10 +1348,10 @@ const Light = {
   pass(rt, s, c, over) { s.overrideMaterial = over; renderer.setRenderTarget(rt); renderer.render(s, c); s.overrideMaterial = null; scene.matrixWorldAutoUpdate = false; },
   // the picture: its passes, then itself
   draw() {
-    const U = SURF_U; Object.assign(this.passes, { shadow: 0, screen: 0, mirror: 0, shafts: 0 });
+    const U = SURF_U; Object.assign(this.passes, { shadow: 0, screen: 0, mirror: 0, shafts: 0, blur: 0 });
     if (this.strength > 0) { const c = this.sunCam; c.position.copy(U.uSunAt.value).addScaledVector(SUN_TO, SHADOW_DEEP); c.lookAt(U.uSunAt.value); this.pass(this.shadowRT, scene, c, this.caster); this.passes.shadow = renderer.info.render.calls; }
-    const ao = this.mode === 'screen', shafts = Air.shafts && Air.sunny > 0;
-    if (ao || shafts) {   // the picture's depth, at half its size: both read it
+    const ao = this.mode === 'screen', shafts = Air.shafts && Air.sunny > 0, blur = Blur.now() > 0;
+    if (ao || shafts || blur) {   // the picture's depth, at half its size: both read it
       const w = Math.ceil(renderer.domElement.width / 2), h = Math.ceil(renderer.domElement.height / 2), e = this.eye;
       for (const T of ao ? [this.depthRT, this.aoRT, this.blurRT] : [this.depthRT]) if (T.width !== w || T.height !== h) T.setSize(w, h);
       camera.updateMatrixWorld(); e.matrix.copy(camera.matrixWorld); e.matrixWorld.copy(camera.matrixWorld); e.near = camera.near; e.far = camera.far; e.fov = camera.fov; e.aspect = camera.aspect; e.updateProjectionMatrix();
@@ -1328,12 +1363,14 @@ const Light = {
     if (Air.mirror && Air.waterInView()) { Air.drawMirror(); this.passes.mirror = renderer.info.render.calls; }
     U.uScreen.value = ao ? 1 : 0; U.uMirror.value = this.passes.mirror ? 0.2 + 0.8 * day : 0;   // (by night the sky is as dark as a swimmer: less of it)
     Air.glow.visible = shafts;
-    renderer.setRenderTarget(null); renderer.render(scene, camera); U.uScreen.value = U.uMirror.value = 0; Air.glow.visible = false; scene.matrixWorldAutoUpdate = true;
+    renderer.setRenderTarget(null); renderer.render(scene, camera); U.uScreen.value = U.uMirror.value = 0; Air.glow.visible = false;
+    if (blur) { Blur.draw(); this.passes.blur = 1; }
+    scene.matrixWorldAutoUpdate = true;
   },
   // every shader the passes use is made while the page opens, whatever the level
   warm() {
     const was = [this.size, this.mode], m = makeModel('human'); m.position.copy(camera.position); scene.add(m); for (const c of m.children) c.frustumCulled = false; m.children[0].material = INK_MAT;   // (one part as the octopus's ink, which would otherwise be made at its first use)
-    this.setShadows(was[0] || 1024); this.mode = 'screen'; this.strength = 1; Air.warm(); scene.remove(m);
+    this.setShadows(was[0] || 1024); this.mode = 'screen'; this.strength = 1; Blur.warm(() => Air.warm()); scene.remove(m);
     this.setShadows(was[0]); this.setOcclusion(was[1]);
   },
   // the ground's dark spots under what has loaded, been cleared away or been knocked over, redrawn a square at a time
@@ -1539,16 +1576,66 @@ const Air = {
 const _fr = new THREE.Frustum(), _mm = new THREE.Matrix4(), _bx = new THREE.Box3(), _pl = new THREE.Plane();
 Air.init();
 
+// ---------- #400: the blur at speed. Only on High, only while the player really goes fast (a cheetah's dash, a gallop, a swoop: no one's
+// walk, and not a turn of the camera on the spot), and only with its switch on. The finished picture is copied, and each spot of the
+// world is smeared a little along the way it moves past: a lot close by, not at all far off. Every animal, the friend, and the arrows,
+// the flag and its beam stay as they were drawn, and are kept out of their neighbours' smears. Not fast, or switched off: nothing is done
+const Blur = {
+  FROM: 10, FULL: 15, SHUTTER: 0.024, MOST: 0.022,   // m/s where it starts and where it is all there; s; the longest smear, as a share of the picture's height
+  high: false, pick: null, on: false, v: new V3(), still: matchMedia('(prefers-reduced-motion: reduce)'),
+  // the player's own choice, in a key of its own; until there is one, the device's "reduce motion" decides
+  load() { const v = store.get('blur', null); this.pick = typeof v === 'boolean' ? v : null; this.still.addEventListener?.('change', () => { this.set(); if (overlay === 'pause') pauseLabels(); }); this.set(); },
+  want() { return this.pick ?? !this.still.matches; },
+  choose(v) { this.pick = v; store.set('blur', v); this.set(); },
+  allow(v) { this.high = v; this.set(); },
+  set() { const on = this.high && this.want(); if (on === this.on) return; this.on = on; if (!on) this.drop(); else this.fit(); },
+  init() {
+    this.sharpRT = new THREE.WebGLRenderTarget(4, 4, { format: THREE.RedFormat, depthBuffer: false, generateMipmaps: false });
+    this.sharp = new THREE.ShaderMaterial({ side: THREE.DoubleSide, depthTest: false, depthWrite: false, toneMapped: false, vertexShader: 'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 ); }', fragmentShader: 'void main() { gl_FragColor = vec4( 1.0 ); }' });
+    this.U = { mShot: { value: null }, mSharp: { value: this.sharpRT.texture }, mDepth: { value: Light.depthRT.depthTexture }, uInv: Light.uInv, uNear: Light.uNear, uOne: { value: new THREE.Vector2() }, uGo: { value: new V3() }, uMost: { value: this.MOST } };
+    this.mat = Light.flat(this.U, `
+      uniform sampler2D mShot, mSharp; uniform highp sampler2D mDepth; uniform highp vec4 uInv; uniform highp vec2 uNear, uOne; uniform highp vec3 uGo; uniform float uMost;
+      void main() {
+        highp vec2 at = gl_FragCoord.xy * uOne, e = uOne * 2.0;
+        if ( texture2D( mSharp, at ).r + texture2D( mSharp, at + vec2( e.x, e.y ) ).r + texture2D( mSharp, at + vec2( - e.x, e.y ) ).r + texture2D( mSharp, at + vec2( e.x, - e.y ) ).r + texture2D( mSharp, at - e ).r > 0.0 ) discard;
+        highp float d = texture2D( mDepth, at ).r, z = uNear.x * uNear.y / ( uNear.y - d * ( uNear.y - uNear.x ) );
+        highp vec3 was = vec3( ( at * 2.0 - 1.0 ) * uInv.xy * z, - z ) + uGo;   // where this spot was, as the camera sees it
+        highp vec2 way = was.xy / ( uInv.xy * max( 0.3, - was.z ) ) * 0.5 + 0.5 - at; float tall = uOne.x / uOne.y, len = length( way / vec2( tall, 1.0 ) );
+        if ( len < uOne.y ) discard;   // (under a pixel: as it was)
+        way *= min( 1.0, uMost / len );
+        vec3 sum = vec3( 0.0 ); float all = 0.0;
+        for ( int i = 0; i < 9; i ++ ) { highp vec2 p = at + way * ( float( i ) - 4.0 ) / 8.0; float w = i == 4 ? 1.0 : 1.0 - min( 1.0, texture2D( mSharp, p ).r * 4.0 ); sum += w * texture2D( mShot, p ).rgb; all += w; }
+        gl_FragColor = vec4( sum / all, 1.0 );
+      }`);
+  },
+  // once a tick: how far the player really went in it (a jump to somewhere else isn't speed)
+  moved(x, y, z) { const k = 1 / DT; if (Math.hypot(x, y, z) * k > 45) this.v.set(0, 0, 0); else { this.v.x += (x * k - this.v.x) * 0.2; this.v.y += (y * k - this.v.y) * 0.2; this.v.z += (z * k - this.v.z) * 0.2; } },
+  now() { return this.on && screen === 'play' && !overlay ? smooth(clamp((Math.hypot(this.v.x, this.v.z) - this.FROM) / (this.FULL - this.FROM), 0, 1)) : 0; },
+  fit() { const w = renderer.domElement.width, h = renderer.domElement.height; if (!this.shot || this.shot.image.width !== w || this.shot.image.height !== h) { this.shot?.dispose(); this.shot = new THREE.FramebufferTexture(w, h); this.shot.minFilter = this.shot.magFilter = THREE.LinearFilter; this.U.mShot.value = this.shot; this.U.uOne.value.set(1 / w, 1 / h); this.sharpRT.setSize(Math.ceil(w / 2), Math.ceil(h / 2)); } },
+  drop() { this.shot?.dispose(); this.shot = this.U.mShot.value = null; this.sharpRT.dispose(); },
+  // after the picture: what stays sharp, the copy, then the smear over the picture (only the spots that move)
+  draw(k = this.now()) {
+    this.fit(); const e = Light.eye, sky = scene.background, auto = renderer.autoClear;
+    e.layers.set(SHARP); scene.background = null; Light.pass(this.sharpRT, scene, e, this.sharp); scene.background = sky; e.layers.set(CORNERS);
+    renderer.setRenderTarget(null); renderer.copyFramebufferToTexture(this.shot);
+    this.U.uGo.value.copy(this.v).multiplyScalar(this.SHUTTER * k).transformDirection(camera.matrixWorldInverse).multiplyScalar(this.v.length() * this.SHUTTER * k);
+    Light.sheet.material = this.mat; renderer.autoClear = false; renderer.render(Light.sheetScene, Light.sheetCam); renderer.autoClear = auto;
+  },
+  warm(draw) { const on = this.on, now = this.now; this.now = () => 1; draw(); this.now = now; if (!on) this.drop(); },
+};
+Blur.init();
+
 // ---------- Parts: build a vertex-coloured, merged geometry from boxes, cones and balls ----------
 const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _c = new THREE.Color();
 class Parts {
   // Parts can carry a role (body, head, neck, tail, tip) so the tests can check the anatomy: a neck meets its head,
   // a tail starts at the body and ends behind it, a tip sits on the end of its tail.
-  constructor() { this.items = []; this.cur = null; this.kind = null; this.fine = 1; }
+  constructor() { this.items = []; this.cur = null; this.kind = null; this.fine = 1; this.slim = 0; }
   as(kind, fine = 1) { this.kind = kind; this.fine = fine; return this; }   // #400: what the props' parts added next are made of: a SURF_P name, or null for plain; fine under 1 makes the map larger
   tag(role) { this.cur = role; return this; }
+  thin() { this.slim = 1; return this; }   // #400: the next part only: an ear, so thin that the sun glows through it
   add(geo, color, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
-    this.items.push({ geo, color, kind: this.kind, fine: this.fine, role: this.cur, m: new THREE.Matrix4().compose(new V3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new V3(sx, sy, sz)) }); return this;
+    this.items.push({ geo, color, kind: this.kind, fine: this.fine, slim: this.slim, role: this.cur, m: new THREE.Matrix4().compose(new V3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new V3(sx, sy, sz)) }); this.slim = 0; return this;
   }
   box(w, h, d, c, x, y, z, rx, ry, rz) { this.add(new THREE.BoxGeometry(w, h, d), c, x, y, z, rx, ry, rz); this.items[this.items.length - 1].dims = [w, h, d]; return this; }
   cyl(rt, rb, h, c, x, y, z, rx, ry, rz, seg = 7) { return this.add(new THREE.CylinderGeometry(rt, rb, h, seg), c, x, y, z, rx, ry, rz); }
@@ -1576,9 +1663,10 @@ class Parts {
     this.cur = prev; return this;
   }
   build(surfaces = false) {
-    const pos = [], nor = [], col = [], anat = [], surf = [], uv = [];
+    const pos = [], nor = [], col = [], anat = [], surf = [], uv = [], slim = this.items.some((it) => it.slim) ? [] : null;
     for (const it of this.items) {
-      const g = it.geo.index ? it.geo.toNonIndexed() : it.geo; g.applyMatrix4(it.m);
+      const g = it.geo.index ? it.geo.toNonIndexed() : it.geo; if (slim) { const y = g.attributes.position.array; for (let i = 1; i < y.length; i += 3) slim.push(!it.slim ? 0 : y[i] > 0 ? 255 : 110); }   // (thicker at its root)
+      g.applyMatrix4(it.m);
       if (it.role) { g.computeBoundingBox(); anat.push({ role: it.role, m: it.m.elements.slice(), dims: it.dims || null, r: it.r || null, min: g.boundingBox.min.toArray(), max: g.boundingBox.max.toArray() }); }
       const p = g.attributes.position.array, n = g.attributes.normal.array; _c.set(it.color);
       for (let i = 0; i < p.length; i++) { pos.push(p[i]); nor.push(n[i]); }
@@ -1596,6 +1684,7 @@ class Parts {
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     if (surfaces) { geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setAttribute('surf', new THREE.Uint8BufferAttribute(surf, 4, true)); }
+    if (slim) geo.setAttribute('slim', new THREE.Uint8BufferAttribute(slim, 1, true));   // (no such attribute: 0, so nothing glows)
     geo.computeBoundingSphere(); geo.userData.anat = anat;
     return geo;
   }
@@ -1635,14 +1724,14 @@ const MODELS = {
     P.tag('body').box(0.7, 0.8, 1.9, c, 0, 1.35, 0).tag(null).tag('head').box(0.34, 0.38, 0.78, c, 0, 2.38, 1.32, 0.3).tag(null);
     P.along(0, 1.6, 0.72, 0.6, [[0.36, 1.0, 0.46, c, 0, 0.5, 0], [0.12, 1.0, 0.26, d, 0, 0.55, -0.2, null]], 'neck').along(0, 1.68, -0.92, -1.22 - Math.PI / 2, [[0.16, 0.9, 0.16, d, 0, 0.45, 0]], 'tail');
     P.box(0.1, 0.24, 0.02, WHITE, 0, 2.38, 1.72, 0.3);
-    P.box(0.08, 0.2, 0.08, c, 0.1, 2.66, 1.06).box(0.08, 0.2, 0.08, c, -0.1, 2.66, 1.06); eyesSide(P, 0.175, 2.46, 1.36);
+    P.thin().box(0.08, 0.2, 0.08, c, 0.1, 2.66, 1.06).thin().box(0.08, 0.2, 0.08, c, -0.1, 2.66, 1.06); eyesSide(P, 0.175, 2.46, 1.36);
     return { P, limbs: legs4(c, d, 0.2, 0.95, 0.24, 0.75) };
   },
   cow() {
     const P = new Parts();
     P.tag('body').box(0.9, 0.85, 1.7, WHITE, 0, 1.17, 0).tag(null).box(0.92, 0.42, 0.55, BLACK, 0, 1.3, 0.25).box(0.5, 0.45, 0.45, BLACK, 0.21, 1.06, -0.45).box(0.4, 0.3, 0.3, BLACK, -0.26, 1.3, -0.4);
     P.tag('head').box(0.5, 0.46, 0.52, WHITE, 0, 1.45, 1.05).tag(null).box(0.52, 0.26, 0.2, 0xf7a8b8, 0, 1.31, 1.33).box(0.08, 0.22, 0.08, 0xf3e6c4, 0.2, 1.76, 1.0).box(0.08, 0.22, 0.08, 0xf3e6c4, -0.2, 1.76, 1.0);
-    P.box(0.22, 0.1, 0.08, BLACK, 0.34, 1.55, 1.0).box(0.22, 0.1, 0.08, BLACK, -0.34, 1.55, 1.0).box(0.3, 0.16, 0.3, 0xf7a8b8, 0, 0.7, -0.3).along(0, 1.52, -0.82, -1.25 - Math.PI / 2, [[0.07, 0.7, 0.07, WHITE, 0, 0.35, 0], [0.06, 0.12, 0.06, BLACK, 0, 0.76, 0, 'tip']], 'tail');
+    P.thin().box(0.22, 0.1, 0.08, BLACK, 0.34, 1.55, 1.0).thin().box(0.22, 0.1, 0.08, BLACK, -0.34, 1.55, 1.0).box(0.3, 0.16, 0.3, 0xf7a8b8, 0, 0.7, -0.3).along(0, 1.52, -0.82, -1.25 - Math.PI / 2, [[0.07, 0.7, 0.07, WHITE, 0, 0.35, 0], [0.06, 0.12, 0.06, BLACK, 0, 0.76, 0, 'tip']], 'tail');
     eyes(P, 0.13, 1.55, 1.32);
     return { P, limbs: legs4(WHITE, 0x3a3a3a, 0.18, 0.75, 0.3, 0.65) };
   },
@@ -1650,7 +1739,7 @@ const MODELS = {
     const c = 0xffa3b8, P = new Parts();
     P.tag('body').box(0.7, 0.6, 1.0, c, 0, 0.6, 0).tag(null).tag('head').box(0.5, 0.46, 0.4, c, 0, 0.72, 0.62).tag(null).box(0.26, 0.2, 0.12, 0xff7f9f, 0, 0.66, 0.87);
     P.box(0.05, 0.06, 0.02, 0x8a3a50, 0.06, 0.66, 0.935).box(0.05, 0.06, 0.02, 0x8a3a50, -0.06, 0.66, 0.935);
-    P.box(0.15, 0.15, 0.05, 0xff7f9f, 0.16, 0.98, 0.6, 0, 0, -0.4).box(0.15, 0.15, 0.05, 0xff7f9f, -0.16, 0.98, 0.6, 0, 0, 0.4).along(0, 0.75, -0.48, 0.9 - Math.PI / 2, [[0.08, 0.2, 0.08, c, 0, 0.1, 0], [0.08, 0.1, 0.08, c, 0, 0.19, 0.05, null]], 'tail');
+    P.thin().box(0.15, 0.15, 0.05, 0xff7f9f, 0.16, 0.98, 0.6, 0, 0, -0.4).thin().box(0.15, 0.15, 0.05, 0xff7f9f, -0.16, 0.98, 0.6, 0, 0, 0.4).along(0, 0.75, -0.48, 0.9 - Math.PI / 2, [[0.08, 0.2, 0.08, c, 0, 0.1, 0], [0.08, 0.1, 0.08, c, 0, 0.19, 0.05, null]], 'tail');
     eyes(P, 0.13, 0.82, 0.825, 0.055);
     return { P, limbs: legs4(c, 0xc76b82, 0.15, 0.3, 0.22, 0.35) };
   },
@@ -1665,21 +1754,21 @@ const MODELS = {
   dog() {
     const c = 0xd9a441, P = new Parts();
     P.tag('body').box(0.45, 0.45, 0.95, c, 0, 0.62, 0).tag(null).tag('head').box(0.38, 0.36, 0.4, c, 0, 0.92, 0.55).tag(null).box(0.22, 0.18, 0.24, 0xf1d08a, 0, 0.85, 0.82).box(0.09, 0.08, 0.05, BLACK, 0, 0.9, 0.95);
-    P.box(0.08, 0.26, 0.16, 0x8a5a24, 0.22, 0.87, 0.5).box(0.08, 0.26, 0.16, 0x8a5a24, -0.22, 0.87, 0.5).box(0.4, 0.08, 0.12, 0xff3b6b, 0, 0.77, 0.42);
+    P.thin().box(0.08, 0.26, 0.16, 0x8a5a24, 0.22, 0.87, 0.5).thin().box(0.08, 0.26, 0.16, 0x8a5a24, -0.22, 0.87, 0.5).box(0.4, 0.08, 0.12, 0xff3b6b, 0, 0.77, 0.42);
     P.along(0, 0.78, -0.45, 1.15 - Math.PI / 2, [[0.08, 0.42, 0.08, c, 0, 0.21, 0]], 'tail'); eyes(P, 0.1, 0.98, 0.755, 0.055);
     return { P, limbs: legs4(c, 0xb07f2c, 0.12, 0.4, 0.15, 0.36) };
   },
   cat() {
     const c = 0xf29a3a, s = 0xc8701c, P = new Parts();
     P.tag('body').box(0.3, 0.3, 0.7, c, 0, 0.43, 0).tag(null); for (const z of [-0.22, -0.02, 0.18]) P.box(0.31, 0.06, 0.08, s, 0, 0.56, z);
-    P.tag('head').box(0.32, 0.28, 0.28, c, 0, 0.68, 0.42).tag(null).box(0.15, 0.1, 0.06, WHITE, 0, 0.62, 0.57).cone(0.075, 0.15, c, 0.1, 0.88, 0.42, 0, 0, 0, 4).cone(0.075, 0.15, c, -0.1, 0.88, 0.42, 0, 0, 0, 4);
+    P.tag('head').box(0.32, 0.28, 0.28, c, 0, 0.68, 0.42).tag(null).box(0.15, 0.1, 0.06, WHITE, 0, 0.62, 0.57).thin().cone(0.075, 0.15, c, 0.1, 0.88, 0.42, 0, 0, 0, 4).thin().cone(0.075, 0.15, c, -0.1, 0.88, 0.42, 0, 0, 0, 4);
     P.along(0, 0.52, -0.33, 1.0 - Math.PI / 2, [[0.06, 0.55, 0.06, c, 0, 0.275, 0]], 'tail'); eyes(P, 0.08, 0.72, 0.565, 0.05, 0x2fbf5a);
     return { P, limbs: legs4(c, WHITE, 0.08, 0.28, 0.1, 0.26) };
   },
   wolf() {
     const c = 0x8a8f99, l = 0xc9ccd2, P = new Parts();
     P.tag('body').box(0.45, 0.5, 1.05, c, 0, 0.75, 0).tag(null).box(0.4, 0.3, 0.6, l, 0, 0.58, 0.1).tag('head').box(0.36, 0.34, 0.38, c, 0, 1.05, 0.65).tag(null).box(0.2, 0.16, 0.28, l, 0, 0.97, 0.92).box(0.08, 0.07, 0.05, BLACK, 0, 1.02, 1.07);
-    P.cone(0.08, 0.2, c, 0.11, 1.3, 0.6, 0, 0, 0, 4).cone(0.08, 0.2, c, -0.11, 1.3, 0.6, 0, 0, 0, 4).along(0, 0.86, -0.5, 1.0 - Math.PI / 2, [[0.17, 0.62, 0.17, c, 0, 0.31, 0]], 'tail');
+    P.thin().cone(0.08, 0.2, c, 0.11, 1.3, 0.6, 0, 0, 0, 4).thin().cone(0.08, 0.2, c, -0.11, 1.3, 0.6, 0, 0, 0, 4).along(0, 0.86, -0.5, 1.0 - Math.PI / 2, [[0.17, 0.62, 0.17, c, 0, 0.31, 0]], 'tail');
     eyes(P, 0.09, 1.1, 0.845, 0.055, 0xffd23f);
     return { P, limbs: legs4(c, 0x5a5f69, 0.12, 0.5, 0.15, 0.4) };
   },
@@ -1687,7 +1776,7 @@ const MODELS = {
     const c = 0xc0814a, a = 0xf3e6c4, P = new Parts();
     P.tag('body').box(0.45, 0.5, 1.1, c, 0, 1.1, 0).tag(null).tag('head').box(0.26, 0.26, 0.42, c, 0, 1.8, 0.75).tag(null).box(0.08, 0.07, 0.05, BLACK, 0, 1.78, 0.97);
     P.along(0, 1.25, 0.43, 0.42, [[0.2, 0.64, 0.25, c, 0, 0.32, 0]], 'neck').along(0, 1.25, -0.53, 0.7 - Math.PI / 2, [[0.14, 0.2, 0.08, WHITE, 0, 0.1, 0]], 'tail');
-    P.box(0.08, 0.18, 0.05, c, 0.16, 1.95, 0.66, 0, 0, -0.7).box(0.08, 0.18, 0.05, c, -0.16, 1.95, 0.66, 0, 0, 0.7);
+    P.thin().box(0.08, 0.18, 0.05, c, 0.16, 1.95, 0.66, 0, 0, -0.7).thin().box(0.08, 0.18, 0.05, c, -0.16, 1.95, 0.66, 0, 0, 0.7);
     for (const s of [1, -1]) P.box(0.05, 0.36, 0.05, a, 0.1 * s, 2.08, 0.72, 0, 0, -0.4 * s).box(0.05, 0.22, 0.05, a, 0.24 * s, 2.24, 0.72, 0, 0, 0.35 * s).box(0.05, 0.18, 0.05, a, 0.17 * s, 2.3, 0.78, 0.3, 0, -0.2 * s);
     for (const [x, z] of [[0.12, 0.2], [-0.1, -0.1], [0.05, -0.3], [-0.14, 0.3]]) P.box(0.08, 0.02, 0.08, WHITE, x, 1.36, z);
     eyesSide(P, 0.135, 1.86, 0.82);
@@ -1696,20 +1785,20 @@ const MODELS = {
   bear() {
     const c = 0x6b4423, P = new Parts();
     P.tag('body').box(0.9, 0.85, 1.5, c, 0, 0.98, 0).tag(null).box(0.7, 0.3, 0.5, c, 0, 1.45, 0.25).tag('head').box(0.55, 0.5, 0.5, c, 0, 1.25, 0.95).tag(null).box(0.28, 0.22, 0.22, 0xa77b52, 0, 1.15, 1.26);
-    P.box(0.12, 0.1, 0.06, BLACK, 0, 1.22, 1.38).box(0.15, 0.15, 0.08, c, 0.2, 1.56, 0.9).box(0.15, 0.15, 0.08, c, -0.2, 1.56, 0.9); eyes(P, 0.13, 1.34, 1.205, 0.06);
+    P.box(0.12, 0.1, 0.06, BLACK, 0, 1.22, 1.38).thin().box(0.15, 0.15, 0.08, c, 0.2, 1.56, 0.9).thin().box(0.15, 0.15, 0.08, c, -0.2, 1.56, 0.9); eyes(P, 0.13, 1.34, 1.205, 0.06);
     return { P, limbs: legs4(c, 0x3b2414, 0.26, 0.55, 0.28, 0.5) };
   },
   fox() {
     const c = 0xf07a26, P = new Parts();
     P.tag('body').box(0.3, 0.3, 0.7, c, 0, 0.45, 0).tag(null).box(0.2, 0.2, 0.2, WHITE, 0, 0.42, 0.3).tag('head').box(0.3, 0.28, 0.28, c, 0, 0.62, 0.45).tag(null).box(0.14, 0.12, 0.22, WHITE, 0, 0.56, 0.66).box(0.06, 0.06, 0.04, BLACK, 0, 0.6, 0.78);
-    P.cone(0.07, 0.18, c, 0.09, 0.84, 0.42, 0, 0, 0, 4).cone(0.07, 0.18, c, -0.09, 0.84, 0.42, 0, 0, 0, 4).along(0, 0.52, -0.33, 1.0 - Math.PI / 2, [[0.18, 0.5, 0.18, c, 0, 0.25, 0], [0.16, 0.16, 0.16, WHITE, 0, 0.58, 0, 'tip']], 'tail');
+    P.thin().cone(0.07, 0.18, c, 0.09, 0.84, 0.42, 0, 0, 0, 4).thin().cone(0.07, 0.18, c, -0.09, 0.84, 0.42, 0, 0, 0, 4).along(0, 0.52, -0.33, 1.0 - Math.PI / 2, [[0.18, 0.5, 0.18, c, 0, 0.25, 0], [0.16, 0.16, 0.16, WHITE, 0, 0.58, 0, 'tip']], 'tail');
     eyes(P, 0.08, 0.67, 0.595, 0.045);
     return { P, limbs: legs4(0x2a1d16, BLACK, 0.07, 0.3, 0.1, 0.25) };
   },
   rabbit() {
     const c = 0xe9e4dc, P = new Parts();
-    P.tag('body').box(0.35, 0.34, 0.45, c, 0, 0.32, 0).tag(null).tag('head').box(0.26, 0.26, 0.26, c, 0, 0.55, 0.22).tag(null).box(0.07, 0.36, 0.04, c, 0.06, 0.86, 0.18).box(0.07, 0.36, 0.04, c, -0.06, 0.86, 0.18);
-    P.box(0.04, 0.26, 0.01, 0xffb3c1, 0.06, 0.86, 0.205).box(0.04, 0.26, 0.01, 0xffb3c1, -0.06, 0.86, 0.205).tag('tail').ball(0.09, WHITE, 0, 0.38, -0.25).tag(null).box(0.05, 0.04, 0.03, 0xff8fa8, 0, 0.53, 0.36);
+    P.tag('body').box(0.35, 0.34, 0.45, c, 0, 0.32, 0).tag(null).tag('head').box(0.26, 0.26, 0.26, c, 0, 0.55, 0.22).tag(null).thin().box(0.07, 0.36, 0.04, c, 0.06, 0.86, 0.18).thin().box(0.07, 0.36, 0.04, c, -0.06, 0.86, 0.18);
+    P.thin().box(0.04, 0.26, 0.01, 0xffb3c1, 0.06, 0.86, 0.205).thin().box(0.04, 0.26, 0.01, 0xffb3c1, -0.06, 0.86, 0.205).tag('tail').ball(0.09, WHITE, 0, 0.38, -0.25).tag(null).box(0.05, 0.04, 0.03, 0xff8fa8, 0, 0.53, 0.36);
     eyes(P, 0.075, 0.6, 0.355, 0.05);
     return { P, limbs: legs4(c, 0xd8d0c4, 0.08, 0.15, 0.1, 0.14) };
   },
@@ -1721,7 +1810,7 @@ const MODELS = {
   },
   elephant() {
     const c = 0x9aa1ab, P = new Parts();
-    P.tag('body').box(1.5, 1.4, 2.2, c, 0, 1.8, 0).tag(null).tag('head').box(1.0, 1.0, 0.8, c, 0, 2.3, 1.35).tag(null).box(0.1, 1.1, 0.9, 0xb9a9b4, 0.62, 2.3, 1.15, 0, 0.3, -0.15).box(0.1, 1.1, 0.9, 0xb9a9b4, -0.62, 2.3, 1.15, 0, -0.3, 0.15);
+    P.tag('body').box(1.5, 1.4, 2.2, c, 0, 1.8, 0).tag(null).tag('head').box(1.0, 1.0, 0.8, c, 0, 2.3, 1.35).tag(null).thin().box(0.1, 1.1, 0.9, 0xb9a9b4, 0.62, 2.3, 1.15, 0, 0.3, -0.15).thin().box(0.1, 1.1, 0.9, 0xb9a9b4, -0.62, 2.3, 1.15, 0, -0.3, 0.15);
     P.box(0.32, 0.6, 0.32, c, 0, 1.85, 1.78).box(0.26, 0.6, 0.26, c, 0, 1.36, 1.86, 0.2).box(0.22, 0.4, 0.22, c, 0, 1.02, 2.0, 0.6);
     P.box(0.1, 0.1, 0.55, 0xfffbea, 0.26, 1.8, 1.9, 0.45).box(0.1, 0.1, 0.55, 0xfffbea, -0.26, 1.8, 1.9, 0.45).along(0, 2.42, -1.06, -1.25 - Math.PI / 2, [[0.08, 0.8, 0.08, c, 0, 0.4, 0]], 'tail'); eyes(P, 0.3, 2.5, 1.755, 0.08);
     return { P, limbs: legs4(c, 0xe8e1d0, 0.42, 1.1, 0.48, 0.75) };
@@ -1740,7 +1829,7 @@ const MODELS = {
   cheetah() {
     const c = 0xf0c050, P = new Parts();
     P.tag('body').box(0.38, 0.4, 1.15, c, 0, 0.75, 0).tag(null).tag('head').box(0.3, 0.28, 0.32, c, 0, 0.95, 0.7).tag(null).box(0.16, 0.12, 0.14, 0xfbe6b0, 0, 0.88, 0.89).box(0.07, 0.06, 0.04, BLACK, 0, 0.92, 0.96);
-    P.box(0.03, 0.14, 0.02, BLACK, 0.07, 0.88, 0.87).box(0.03, 0.14, 0.02, BLACK, -0.07, 0.88, 0.87).box(0.09, 0.09, 0.04, c, 0.1, 1.12, 0.62).box(0.09, 0.09, 0.04, c, -0.1, 1.12, 0.62);
+    P.box(0.03, 0.14, 0.02, BLACK, 0.07, 0.88, 0.87).box(0.03, 0.14, 0.02, BLACK, -0.07, 0.88, 0.87).thin().box(0.09, 0.09, 0.04, c, 0.1, 1.12, 0.62).thin().box(0.09, 0.09, 0.04, c, -0.1, 1.12, 0.62);
     P.along(0, 0.85, -0.55, 1.0 - Math.PI / 2, [[0.06, 0.9, 0.06, c, 0, 0.45, 0], [0.05, 0.14, 0.05, BLACK, 0, 0.97, 0, 'tip']], 'tail');
     for (const [x, y, z] of [[0.195, 0.8, 0.3], [0.195, 0.7, -0.1], [0.195, 0.85, -0.35], [-0.195, 0.78, 0.25], [-0.195, 0.72, -0.15], [-0.195, 0.84, -0.4], [0.1, 0.955, 0.1], [-0.08, 0.955, -0.25]])
       P.box(x === 0.195 || x === -0.195 ? 0.01 : 0.08, x === 0.195 || x === -0.195 ? 0.08 : 0.01, 0.08, BLACK, x, y, z);
@@ -1840,7 +1929,7 @@ const MODELS = {
     const c = 0xf2efe4, sh = 0xdcd7c6, P = new Parts();
     P.tag('body').box(0.9, 0.85, 1.6, c, 0, 0.98, 0).tag(null).box(0.7, 0.25, 0.5, c, 0, 1.43, 0.2).box(0.92, 0.3, 1.3, sh, 0, 0.66, -0.05);
     P.along(0, 1.1, 0.7, 1.2, [[0.48, 0.7, 0.5, c, 0, 0.35, 0]], 'neck').tag('head').box(0.48, 0.44, 0.56, c, 0, 1.15, 1.2).tag(null).box(0.26, 0.2, 0.24, c, 0, 1.08, 1.52);
-    P.box(0.12, 0.09, 0.05, BLACK, 0, 1.14, 1.645).box(0.12, 0.12, 0.06, c, 0.17, 1.42, 1.1).box(0.12, 0.12, 0.06, c, -0.17, 1.42, 1.1); eyes(P, 0.12, 1.25, 1.485, 0.055);
+    P.box(0.12, 0.09, 0.05, BLACK, 0, 1.14, 1.645).thin().box(0.12, 0.12, 0.06, c, 0.17, 1.42, 1.1).thin().box(0.12, 0.12, 0.06, c, -0.17, 1.42, 1.1); eyes(P, 0.12, 1.25, 1.485, 0.055);
     P.along(0, 1.15, -0.8, 0.5 - Math.PI / 2, [[0.14, 0.24, 0.14, c, 0, 0.1, 0]], 'tail');
     return { P, limbs: legs4(c, 0x4a4a4a, 0.26, 0.55, 0.28, 0.52) };
   },
@@ -1869,7 +1958,7 @@ const MODELS = {
     const c = 0xd8a65c, d = 0x8a5a2b, P = new Parts();
     P.tag('body').box(0.8, 0.8, 1.8, c, 0, 1.75, 0).tag(null).box(0.6, 0.45, 0.8, c, 0, 2.3, -0.05).ball(0.32, c, 0, 2.55, -0.05, 1.1, 0.7, 1.4);   // the hump
     P.along(0, 1.9, 0.82, 0.9, [[0.3, 0.9, 0.36, c, 0, 0.45, 0]], 'neck').tag('head').box(0.3, 0.3, 0.6, c, 0, 2.55, 1.75).tag(null).box(0.26, 0.22, 0.22, 0xc0904c, 0, 2.48, 2.08);
-    P.box(0.07, 0.12, 0.06, c, 0.1, 2.75, 1.55).box(0.07, 0.12, 0.06, c, -0.1, 2.75, 1.55).box(0.08, 0.04, 0.03, d, 0, 2.5, 2.195); eyesSide(P, 0.155, 2.62, 1.82);
+    P.thin().box(0.07, 0.12, 0.06, c, 0.1, 2.75, 1.55).thin().box(0.07, 0.12, 0.06, c, -0.1, 2.75, 1.55).box(0.08, 0.04, 0.03, d, 0, 2.5, 2.195); eyesSide(P, 0.155, 2.62, 1.82);
     P.along(0, 2.05, -0.9, -1.2 - Math.PI / 2, [[0.09, 0.6, 0.09, c, 0, 0.3, 0], [0.08, 0.14, 0.08, d, 0, 0.66, 0, 'tip']], 'tail');
     return { P, limbs: legs4(c, 0x6b4a2b, 0.18, 1.35, 0.25, 0.65) };
   },
@@ -1877,7 +1966,7 @@ const MODELS = {
     const c = 0x8f8b86, d = 0x5f5a54, h = 0xeee4cc, P = new Parts();
     P.tag('body').box(1.1, 1.0, 2.0, c, 0, 1.25, 0).tag(null).box(0.9, 0.3, 1.2, c, 0, 1.8, 0.15).tag('head').box(0.62, 0.62, 0.85, c, 0, 1.22, 1.38).tag(null);
     P.box(0.5, 0.36, 0.3, 0x9b968f, 0, 1.06, 1.88).cone(0.15, 0.6, h, 0, 1.55, 1.82, 0.35, 0, 0, 6).cone(0.1, 0.32, h, 0, 1.6, 1.5, 0.2, 0, 0, 6);   // snout, big horn, small horn
-    P.box(0.1, 0.24, 0.1, c, 0.22, 1.62, 1.06, 0, 0, -0.3).box(0.1, 0.24, 0.1, c, -0.22, 1.62, 1.06, 0, 0, 0.3); eyesSide(P, 0.315, 1.34, 1.5, 0.06);
+    P.thin().box(0.1, 0.24, 0.1, c, 0.22, 1.62, 1.06, 0, 0, -0.3).thin().box(0.1, 0.24, 0.1, c, -0.22, 1.62, 1.06, 0, 0, 0.3); eyesSide(P, 0.315, 1.34, 1.5, 0.06);
     P.along(0, 1.62, -0.98, -1.2 - Math.PI / 2, [[0.08, 0.5, 0.08, c, 0, 0.25, 0], [0.08, 0.14, 0.08, d, 0, 0.56, 0, 'tip']], 'tail');
     return { P, limbs: legs4(c, d, 0.32, 0.75, 0.33, 0.68) };
   },
@@ -2276,7 +2365,7 @@ function doPuff(x, y, z, color = 0xffffff, spread = 1) {
   puffGeo.attributes.position.needsUpdate = true;
 }
 const arrow = new THREE.Mesh(new Parts().cone(0.5, 0.9, 0xffa21f, 0, 0, 0.75, Math.PI / 2, 0, 0, 6).box(0.3, 0.16, 0.9, 0xff7a00, 0, 0, 0).build(), MAT);
-arrow.scale.setScalar(0); scene.add(arrow);
+arrow.scale.setScalar(0); arrow.layers.enable(SHARP); scene.add(arrow);
 const blob = new THREE.Mesh(new THREE.CircleGeometry(1, 12).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.22, depthWrite: false }));
 scene.add(blob);
 
@@ -3061,6 +3150,7 @@ const ICON = {
   tiles: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="2" y="7" width="6" height="10" rx="1.5"/><rect x="9" y="5" width="6" height="10" rx="1.5"/><rect x="16" y="8" width="6" height="10" rx="1.5"/></svg>',
   ear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M7 10a5.5 5.5 0 0 1 11 0c0 3-2.5 4-3.5 6s-1 4-3.5 4-3-2-3-2"/><path d="M10 10a2.5 2.5 0 0 1 5 0c0 1.5-1.5 2-1.5 3"/></svg>',
   picture: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 4h18a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm1.5 13.5h15l-4.8-6.5-3.4 4.4-2.3-2.7z" fill-rule="evenodd"/><circle cx="8" cy="8.5" r="1.7" fill="#fff"/></svg>',   // #400
+  wind: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 6h12M3 12h15M8 18h13"/></svg>',
   // W3 (#160)
   two: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="8" cy="7" r="3.2"/><circle cx="16.5" cy="8" r="2.8"/><path d="M1.5 20c0-4.4 2.9-7.5 6.5-7.5s6.5 3.1 6.5 7.5z"/><path d="M15.5 20c0-2.6-.8-4.8-2.2-6.3.9-.6 2-.9 3.2-.9 3.1 0 5.5 2.8 5.5 7.2z"/></svg>',
   host: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l9.5 8.5H19v10H5V11H2.5z"/><circle cx="12" cy="17.5" r="1.7" fill="#fff"/><path d="M8.6 14.3a4.8 4.8 0 0 1 6.8 0M6.7 12.2a7.5 7.5 0 0 1 10.6 0" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round"/></svg>',
@@ -3247,7 +3337,7 @@ function applyLook() {
 // The tick (fixed 1/60 s): manual in the tests (__ww.step), otherwise driven by the frame loop
 // ===========================================================================
 function tick() {
-  const inp = gatherInput();
+  const inp = gatherInput(), ax = P.x, ay = P.y, az = P.z;
   if (inp.pause) { openPause(); return; }
   if (inp.change) { openWheel(); return; }
   if (inp.cam) toggleView();
@@ -3257,6 +3347,7 @@ function tick() {
   if (Two.ride) { if (inp.jumpP || inp.powerP) Two.dismount('hop'); else Two.follow(); }
   else if (inp.powerP && Two.canMount()) Two.mount();
   else tickPlayer(DT, inp);
+  Blur.moved(P.x - ax, P.y - ay, P.z - az);   // #400
   updateChunks();
   if (ticks % 20 === 0) refreshLive();
   for (const a of live.values()) tickAnimal(a, DT);
@@ -3350,6 +3441,7 @@ function pauseLabels() {
   $('pHumanBtn').innerHTML = ICON.person + '<span>BE HUMAN</span>'; $('pHumanBtn').style.display = P.form === 'human' ? 'none' : '';
   $('pSoundBtn').innerHTML = (Sfx.on ? ICON.soundOn : ICON.soundOff) + `<span>SOUND ${Sfx.on ? 'ON' : 'OFF'}</span>`;
   $('pGfxBtn').innerHTML = ICON.picture + `<span>GRAPHICS: ${Quality.pick.toUpperCase()}</span>`;   // #400
+  $('pBlurBtn').innerHTML = ICON.wind + `<span>SPEED BLUR: ${Blur.want() ? 'ON' : 'OFF'}</span>`;
   $('pWhoBtn').innerHTML = (ICON[who.icon] || ICON.person) + '<span>PLAYER</span>';
   // #160: 2 PLAYERS always; RACE and TAG only while together (and then PLAYER waits: leave first to switch who's playing)
   const tg = Net.state === 'together';
@@ -3886,9 +3978,9 @@ const goal = new THREE.Group();
   const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 46, 10, 1, true), new THREE.MeshBasicMaterial({ color: 0xff7a12, transparent: true, opacity: 0.75, depthWrite: false, fog: false, toneMapped: false, side: THREE.DoubleSide }));
   beam.position.y = 23;
   goal.add(beam, new THREE.Mesh(new Parts().cyl(0.09, 0.09, 4, 0xffffff, 0, 2, 0).box(1.6, 1.0, 0.06, 0xff5d8f, 0.82, 3.4, 0).build(), MAT));
-  goal.visible = false; scene.add(goal);
+  goal.visible = false; for (const m of goal.children) m.layers.enable(SHARP); scene.add(goal);
 }
-const goalArrow = new THREE.Mesh(arrow.geometry, MAT); goalArrow.scale.setScalar(0); scene.add(goalArrow);
+const goalArrow = new THREE.Mesh(arrow.geometry, MAT); goalArrow.scale.setScalar(0); goalArrow.layers.enable(SHARP); scene.add(goalArrow);
 const _pv2 = new V3();
 
 const Two = {
@@ -4343,7 +4435,7 @@ $('pvFile').addEventListener('change', (e) => {
 // Start up
 // ===========================================================================
 Sfx.on = save0.sound !== false;
-Quality.load();   // #400
+Blur.load(); Quality.load();   // #400
 renderThumbs();   // also uploads every model's geometry once, so nothing new appears on the GPU later
 $('playBtn').innerHTML = ICON.play + '<span>PLAY</span>';
 $('wheelX').innerHTML = ICON.close; $('bookX').innerHTML = ICON.close;
@@ -4353,6 +4445,7 @@ onTap($('pBookBtn'), () => { showOv('book'); books++; buildBook(); focusBook(); 
 onTap($('pHumanBtn'), () => { closeOverlay(); requestChange('human'); });
 onTap($('pSoundBtn'), () => { Sfx.on = !Sfx.on; save(); pauseLabels(); });
 onTap($('pGfxBtn'), () => { Quality.choose(PICKS[(PICKS.indexOf(Quality.pick) + 1) % PICKS.length]); pauseLabels(); });
+onTap($('pBlurBtn'), () => { Blur.choose(!Blur.want()); pauseLabels(); });
 onTap($('wheelX'), closeOverlay);
 onTap($('bookX'), closeOverlay);
 onTap($('pWhoBtn'), openTitle);
@@ -4567,7 +4660,7 @@ window.__ww = {
   startGame(kind, secs) { return Two.startGame(kind, secs); },
   // ---- #400: the quality levels. status: what is picked and what the renderer and lights really have now (not what the table says)
   quality: {
-    LEVELS, EFFECTS, PICKS, AUTO, GRADE, Surf, SURF_U, Light, Air, AIR, AIR_AT, KEY: 'wildworld.graphics',
+    LEVELS, EFFECTS, PICKS, AUTO, GRADE, Surf, SURF_U, Light, Air, Blur, AIR, AIR_AT, KEY: 'wildworld.graphics',
     pick(p) { Quality.choose(p); return this.status(); },
     status() { const c = (x) => x.toArray().map((v) => +v.toFixed(4)); return { pick: Quality.pick, level: Quality.level, auto: Quality.auto, tooSlow: Quality.tooSlow, changes: Quality.changes, toneMapping: renderer.toneMapping === THREE.CustomToneMapping ? 'film' : renderer.toneMapping === THREE.NoToneMapping ? 'none' : renderer.toneMapping, exposure: renderer.toneMappingExposure,
       pixelRatio: renderer.getPixelRatio(), width: renderer.domElement.width, height: renderer.domElement.height, sky: c(scene.background), fog: c(scene.fog.color), sun: c(sun.color), fill: c(hemi.color), bounce: c(hemi.groundColor) }; },
