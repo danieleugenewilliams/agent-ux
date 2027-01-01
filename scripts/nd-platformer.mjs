@@ -9,10 +9,12 @@
 //   platform  - Platformer's smallest window is at least 167 ms; a robot that only taps can't finish it (holding matters);
 //               the menu demo's narrower search (the page's demoCap: 80 states a step, 160 with the robot) solves it too
 //   kid       - a kid pilot survives each 8-beat section of Platformer at least 90% of the time (model below)
-//   same      - against the base (default origin/main): the first four levels have the same objects, the same solver path and
-//               the same timing windows, and Endless builds the same course for a few seeds. A level with a ship is compared
-//               another way, as #396 changed what the solver finds there: this page's run is replayed on the base's physics
-//               and on this page's, and every state must match. (That covers the states the run passes through.)
+//   same      - against the base (default origin/main): every level the base has (at least four), matched by its place in the
+//               list, has the same id, texts, end, coins, objects and portals, the same solver path and the same timing
+//               windows, and Endless builds the same course for a few seeds. A level only this page has isn't compared. The
+//               path and windows of a level with a ship are compared another way, as #396 changed what the solver finds
+//               there: this page's run is replayed on the base's physics and on this page's, and every state must match.
+//               (That covers the states the run passes through.)
 // Browser part (the page served over http on 127.0.0.1; one headless Chrome per run: muted, never detached, killed with its
 // profile deleted on every way out and killed if a run takes over 5 minutes):
 //   next      - finishing Spider's Web shows NEXT LEVEL, and it starts Platformer
@@ -522,7 +524,8 @@ const RESTARTS = 30, SLACK = 2;
 async function runLeak(C) {
   await C.open();
   await C.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 180, deviceScaleFactor: 1, mobile: false });
-  const jobs = await C.ev(`(() => { const N = window.__nd; N.manual(true); return [...N.LEVELS.map((l, i) => ({ kind: 'level', level: i, name: l.name })), { kind: 'race', level: N.LEVELS.length - 1, name: 'a Platformer race' }, { kind: 'endless', name: 'Endless' }]; })()`);
+  const jobs = await C.ev(`(() => { const N = window.__nd; N.manual(true); return [...N.LEVELS.map((l, i) => ({ kind: 'level', level: i, id: l.id, name: l.name })), { kind: 'race', level: N.LEVELS.findIndex(l => l.id === 'platformer'), name: 'a Platformer race' }, { kind: 'endless', name: 'Endless' }]; })()`);
+  if (jobs.some((j) => j.level === -1)) { check('the leak run needs a level with the id "platformer" to race, and the page has none', false, jobs.filter((j) => j.kind === 'level').map((j) => j.id)); return; }
   for (const j of jobs) {
     const r = await C.ev(`(async () => { const N = window.__nd, G = N.Game, j = ${JSON.stringify(j)}, geos = [], modes = new Set(); let path = null, bad = null, ghost = false;
       if (j.kind !== 'endless') { N.autoplay(j.level); path = G.run.autoPath; }
