@@ -26,11 +26,16 @@
 //             water changes; none under water or inland
 //   shafts  - High only: in the jungle's shade and under the sea by day, never by night, in a cave or in the desert; they only add light,
 //             not much, and leave the player's own colours nearly as they were
+//   glow    - High only: looking toward the sun by day it shines through an animal's ears, the leaves and the ice on the snow (each
+//             found by its own pixels), and only ever adds light; with the sun behind you, by night, in a cave or under water: nothing
+//   blur    - High only, and only at speed: a cheetah's dash smears the world but not one pixel of the player, the other animals or the
+//             arrow; standing, standing and turning the camera, and walking draw no pass for it; switched off (or below High) a dash
+//             draws none either, the picture is the one without it, and its two textures are let go; "reduce motion" starts it off
 //   grade   - every place has its own sky by day and by night, the fog is always the sky's colour (it hides where the loaded world
 //             ends), nothing jumps on a walk across a border
 //   auto    - Auto's rules, through the game's own frame loop on a made-up frame clock: slow, fast, borderline and mixed frames,
 //             loading, stalls, a hidden tab, up only on the title or in a menu, a too-slow level left alone for a day
-//   storage - nothing stored, blocked storage and junk; its own key only: every other saved byte is untouched, Backup leaves it out
+//   storage - nothing stored, blocked storage and junk; its own key only (and the blur's switch its own): every other saved byte is untouched, Backup leaves it out
 //   menu    - the pause menu's button by touch and by keyboard, and all its buttons on screen at sizes the other suites don't cover;
 //             the frame-time readout is only there with ?perf, and takes no touch
 //   two     - two devices through the home relay, on Low and High: neither changes the other's, and no message either sends says
@@ -78,6 +83,8 @@ const EXPECT = {
   swimmers: { dark: 0.9, clear: 0.5, whole: 0.8, passes: { 'low by day': '0000', 'medium by day': '1000', 'high by day': '1111', 'low by night': '0000', 'medium by night': '0000', 'high by night': '0110' } },
   // what drifts where, by day and by night, and the most of the picture (in hundredths) it may cover on Low, Medium and High
   air: { farm: ['pollen', 'fireflies'], forest: ['leaves', 'fireflies'], savanna: ['dust', null], jungle: ['pollen', 'fireflies'], desert: ['dust', null], snow: ['snow', 'snow'], water: ['spray', 'spray'], sea: ['specks', 'specks'], cave: [null, null] }, cover: [0.15, 0.4, 0.8],
+  // the least of an animal's, the leaves' and the snowy ground's own pixels (in hundredths) the sun glows through, and of the world a dash blurs
+  glow: { ears: 5, leaves: 40, ice: 20 }, blur: 15,
   ratio: { 1: { low: 0.85, medium: 1, high: 1 }, 1.5: { low: 1.275, medium: 1.5, high: 1.5 }, 2: { low: 1.275, medium: 1.5, high: 2 } },
 };
 const HI = 'av,form,met,seed,t,v,w,x,y,z', ST = 'f,g,k,rd,s,t,x,y,yaw,z';   // every field of the two messages that say how a player is
@@ -411,6 +418,52 @@ const RUNS = {
     ok(`walking across a border (${r.crossed.join(', ')}) no colour jumps (at most ${r.jump.toFixed(3)} a step), nor as night falls (${r.out.turn.toFixed(3)} a tick)`, r.crossed.length > 1 && r.jump < 0.05 && r.out.turn < 0.05, [r.jump, r.out.turn, r.crossed]);
   },
 
+  async glow(C, url) {
+    await C.open(url);
+    const r = await C.ev(`(() => { ${SETUP} ${SEE} const U = Q.SURF_U, L = Q.Light, out = { never: {} }, SUN = Math.atan2(U.uSunTo.value.x, U.uSunTo.value.z);
+      // what the glow changes: [the share of these pixels, in hundredths, how many there are, and whether any is darker for it]
+      const glows = (meshes) => { const full = grab(), u = U.uThru.value, v = u.clone(), view = L.view; let bare; L.view = function () { view.call(this); u.set(0, 0, 0); }; L.view(); bare = grab(); L.view = view; u.copy(v);
+        const mats = meshes.map((m) => m.material); meshes.forEach((m) => { m.material = pink; }); const b = grab(); meshes.forEach((m, i) => { m.material = mats[i]; }); let n = 0, on = 0, darker = 0; for (let i = 0; i < b.length; i += 4) if (isPink(b, i)) { n++; if (differ(full, bare, i) >= 3) on++; if (full[i + 1] < bare[i + 1] - 3) darker++; } return [+(100 * on / Math.max(1, n)).toFixed(2), n, darker, +v.y.toFixed(3)]; };
+      const ground = () => Q.Surf.meshes.ground, leaves = () => ['oak', 'pine'].map((k) => W.PROPS[k]), me = () => W.P.model.children.slice();
+      const go = (at, form, yaw, pitch) => { W.become(form); W.teleport(at.x, at.z); W.look(yaw, pitch); W.settle(); W.step(30); W.P.pop = 1; W.look(yaw, pitch); W.render(); };
+      const wood = place('forest'), snow = place('snow'), farm = place('farm'), see = { ears: () => { go(farm, 'rabbit', SUN, 0.25); return glows(me()); }, leaves: () => { go(wood, 'wolf', SUN, 0.05); return glows(leaves()); }, ice: () => { go(snow, 'wolf', SUN, 0.2); return glows([...ground()]); } };
+      for (const l of ['low', 'medium', 'high']) { Q.pick(l); out[l] = {}; for (const k in see) out[l][k] = see[k](); }
+      go(farm, 'rabbit', SUN + Math.PI, 0.25); out.never['with the sun behind you'] = glows(me());
+      const c = W.nearestCave(S.x, S.z), p = c.at(-5); W.become('rabbit'); W.teleport(p.x, p.z, c.y); W.look(c.inYaw, 0.2); W.step(150); out.never['in a cave'] = glows(me());
+      const sea = deep(); W.become('octopus'); W.teleport(sea.x, sea.z); W.settle(); W.P.y = -3; W.P.under = true; W.look(SUN, 0); W.step(5); out.never['under water'] = glows(me());
+      dusk(); for (const k in see) out.never[k + ' by night'] = see[k](); return out; })()`);
+    for (const k of ['ears', 'leaves', 'ice']) { const o = r.high[k]; ok(`high: toward the sun it glows through ${k}: ${o[0]}% of those ${o[1]} pixels are lighter, and none darker`, o[0] >= EXPECT.glow[k] && o[1] > 300 && o[2] === 0, o); }
+    for (const l of ['low', 'medium']) ok(`${l}: no glow at all`, Object.values(r[l]).every((o) => o[0] === 0 && o[1] > 300 && o[3] === 0), r[l]);
+    for (const [k, o] of Object.entries(r.never)) ok(`high, ${k}: no glow`, o[0] === 0 && o[1] > 100, o);
+  },
+
+  async blur(C, url) {
+    await C.open(url);
+    const r = await C.ev(`(() => { ${SETUP} ${SEE} const B = Q.Blur, L = Q.Light, out = {}, plain = place('savanna');
+      const drawn = () => { const real = W.renderer.render, o = []; W.renderer.render = function (...a) { if (W.renderer.getRenderTarget() === B.sharpRT) o.push('sharp'); return real.apply(this, a); }; W.render(); W.renderer.render = real; return L.passes.blur + o.length; }, textures = () => W.renderer.info.memory.textures;
+      const stand = (form) => { W.input({}); W.become(form); W.teleport(plain.x, plain.z); W.look(1, 0.2); W.settle(); W.step(200); W.P.pop = 1; W.render(); }, dash = () => { stand('cheetah'); W.input({ x: 0, y: 1 }); W.P.cd = 0; W.power(); W.step(45); W.P.pop = 1; W.render(); };
+      // the picture with and without the smear, on these pixels and on the rest: [hundredths changed on them, on the rest, how many]
+      const smear = (things) => { const a = grab(), on = B.on; B.on = false; const b = grab(); B.on = on; const mats = things.map((m) => m.material); things.forEach((m) => { m.material = pink; }); B.on = false; const p = grab(); B.on = on; things.forEach((m, i) => { m.material = mats[i]; });
+        const mine = new Uint8Array(a.length / 4), rest = new Uint8Array(a.length / 4); let n = 0; for (let i = 0; i < mine.length; i++) { if (isPink(p, i * 4)) { mine[i] = 1; n++; } else rest[i] = 1; } return [apart(a, b, 1, mine), apart(a, b, 3, rest), n]; };
+      Q.pick('high'); stand('cheetah'); out.still = drawn(); out.turn = 0; for (let i = 0; i < 12; i++) { W.cam.yaw += 0.3; W.step(1); out.turn += drawn(); }
+      stand('human'); W.input({ x: 0, y: 1 }); W.step(90); out.walk = [drawn(), W.state().speed]; W.input({});
+      dash(); out.dash = [drawn(), +Math.hypot(B.v.x, B.v.z).toFixed(1)]; out.full = textures();
+      // an animal and the arrow put in view, by the side of the one that runs
+      const sheep = W.makeModel('cow'), f = W.P.yaw, arrow = W.scene.children.find((o) => o.isMesh && o.layers.mask === 17); sheep.position.set(W.P.x + Math.sin(f) * 3 + Math.cos(f) * 2.5, W.P.y, W.P.z + Math.cos(f) * 3 - Math.sin(f) * 2.5); W.scene.add(sheep); sheep.updateMatrixWorld(true);
+      out.me = smear(W.P.model.children.slice()); out.sheep = smear(sheep.children.slice()); W.scene.remove(sheep); out.same = apart(grab(), grab(), 1);
+      B.choose(false); out.off = [drawn(), textures(), B.shot]; B.choose(true); W.render(); out.back = [drawn(), textures()];
+      for (const l of ['medium', 'low']) { Q.pick(l); dash(); out[l] = [drawn(), B.shot, +Math.hypot(B.v.x, B.v.z).toFixed(1)]; } return out; })()`);
+    ok(`high: a cheetah's dash (${r.dash[1]} m/s) is blurred: ${r.me[1]}% of the world changes`, r.dash[0] === 2 && r.dash[1] > 15 && r.me[1] >= EXPECT.blur, r);
+    ok(`and not one pixel of the cheetah (${r.me[2]}) or of an animal it runs past (${r.sheep[2]})`, r.me[0] === 0 && r.me[2] > 500 && r.sheep[0] === 0 && r.sheep[2] > 300 && r.same === 0, r);
+    ok(`standing, turning the camera on the spot, and walking (${r.walk[1]} m/s): no blur is drawn`, r.still === 0 && r.turn === 0 && r.walk[0] === 0 && r.walk[1] > 2, r);
+    ok(`switched off, a dash draws no pass for it and its textures are let go (${r.full} to ${r.off[1]}); switched on again it is back`, r.off[0] === 0 && r.off[2] === null && r.off[1] === r.full - 2 && same(r.back, [2, r.full]), r);
+    for (const l of ['medium', 'low']) ok(`${l}: none at ${r[l][2]} m/s`, r[l][0] === 0 && r[l][1] === null && r[l][2] > 15, r[l]);
+    // the device asks for less motion
+    const calm = (value) => C.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] }), is = () => C.ev(`__ww.start(); __ww.openPause(); ${BLUR_IS}`), seen = [];
+    await calm('reduce'); await C.open(url); seen.push(await is()); await calm('no-preference'); await sleep(50); seen.push(await is()); await C.open(url, { pre: `localStorage.setItem('wildworld.blur', 'true');` }); await calm('reduce'); await sleep(50); seen.push(await is()); await calm('');
+    ok('"reduce motion" starts it off (' + seen.join(', ') + "), unless the player has chosen", same(seen, ['SPEED BLUR: OFF false null', 'SPEED BLUR: ON true null', 'SPEED BLUR: ON true true']), seen);
+  },
+
   async auto(C, url) {
     const T = async (name, run, want, opt = {}) => { await C.open(url, { pre: CLOCK + (opt.pre || ''), fresh: opt.fresh !== false }); const s = await C.ev(run); ok(name, want(s), s); return s; };
     const play = '__run([16, 16]); __ww.manual(false); __ww.start();';
@@ -442,14 +495,17 @@ const RUNS = {
     ok(`picking a level writes only its own key (${KEY}); ${Object.keys(a).length} others are the same byte for byte`, saved.pick === 'high' && Object.keys(a).length >= 3 && same(a, b), { a, b });
     ok('Backup says nothing about it', !/graphics|quality|tooSlow/i.test(await C.ev('JSON.stringify(__ww.backup())')), 0);
     await C.open(url, { fresh: false }); let s = await C.ev('__ww.quality.status()');
+    const before = JSON.parse(await C.ev(all)); await C.ev('__ww.openPause(); __ww.quality.Blur.choose(false); 1'); const after = JSON.parse(await C.ev(all)), blur = after['wildworld.blur']; delete after['wildworld.blur'];
+    await C.open(url, { fresh: false }); const kept = await C.ev(`__ww.start(); __ww.openPause(); ${BLUR_IS}`); ok(`switching the blur off writes only its own key, and it is still off after a reload (${kept})`, blur === 'false' && !('wildworld.blur' in before) && same(before, after) && kept === 'SPEED BLUR: OFF false false', { before, after, kept });
+    ok('Backup says nothing about that either', !/blur/i.test(await C.ev('JSON.stringify(__ww.backup())')), 0);
     const met = await C.ev('__ww.state().met.length'); ok('after a reload: still High, and the player and animals are still there', s.level === 'high' && s.pick === 'high' && met >= 2, { s, met });
     // junk: each is Auto at a real level, with no page error
     for (const j of ['{', 'null', '7', '"high"', '[]', '{}', '{"pick":"ultra","auto":"none"}', '{"pick":["high"],"auto":{"a":1},"tooSlow":"low","tooSlowAt":"x"}', '{"pick":"__proto__","auto":"constructor"}', '{"pick":"auto","auto":"high","tooSlow":"high","tooSlowAt":9e15}']) {
-      await C.open(url, { pre: `localStorage.setItem('${KEY}', ${JSON.stringify(j)});` }); s = await C.ev('__ww.quality.status()');
-      ok(`junk stored (${j}): Auto, at ${s.level}`, s.pick === 'auto' && s.level === (j.includes('9e15') ? 'high' : 'medium') && s.tooSlow === null, s);
+      await C.open(url, { pre: `localStorage.setItem('${KEY}', ${JSON.stringify(j)}); localStorage.setItem('wildworld.blur', ${JSON.stringify(j)});` }); s = await C.ev('__ww.quality.status()');
+      ok(`junk stored (${j}): Auto, at ${s.level}, and the blur's switch on`, s.pick === 'auto' && s.level === (j.includes('9e15') ? 'high' : 'medium') && s.tooSlow === null && await C.ev('__ww.quality.Blur.want()') === true, s);
     }
     await C.open(url, { pre: `Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('blocked', 'SecurityError'); } });` });
-    s = await C.ev(`__ww.quality.pick('low')`); ok('storage blocked: the game starts, and a pick works until the page closes', s.pick === 'low' && s.level === 'low', s);
+    s = await C.ev(`__ww.quality.Blur.choose(false); __ww.quality.pick('low')`); ok('storage blocked: the game starts, and a pick works until the page closes', s.pick === 'low' && s.level === 'low' && !await C.ev('__ww.quality.Blur.want()'), s);
     await C.open(url, { pre: `Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); };` });
     s = await C.ev(`__ww.quality.pick('high')`); ok('storage full: the same', s.pick === 'high' && s.level === 'high', s);
   },
@@ -491,7 +547,7 @@ const RUNS = {
     await D.ev(`__ww.quality.pick('low'); 1`); await sleep(600); v = await lv(); ok('and the other way', same(v, ['medium 1.5', 'low 1.275']), v);
     for (const [P, who] of [[C, 'the host'], [D, 'the friend']]) {
       const m = P.sent.map((s) => { try { return JSON.parse(s); } catch { return {}; } }), keys = (t) => [...new Set(m.filter((q) => q.t === t).map((q) => Object.keys(q).sort().join()))];
-      ok(`${who}: 'hi' and 'st' carry only their pinned fields, and none of ${m.length} messages says a word about a level`, same(keys('hi'), [HI]) && same(keys('st'), [ST]) && !P.sent.some((s) => /graphics|quality|"(low|medium|high|auto|level|pick)"/i.test(s)), { hi: keys('hi'), st: keys('st') });
+      ok(`${who}: 'hi' and 'st' carry only their pinned fields, and none of ${m.length} messages says a word about a level`, same(keys('hi'), [HI]) && same(keys('st'), [ST]) && !P.sent.some((s) => /graphics|quality|blur|"(low|medium|high|auto|level|pick)"/i.test(s)), { hi: keys('hi'), st: keys('st') });
     }
     C.errs.push(...D.errs);
   },

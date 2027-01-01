@@ -1615,10 +1615,10 @@ const Blur = {
   drop() { this.shot?.dispose(); this.shot = this.U.mShot.value = null; this.sharpRT.dispose(); },
   // after the picture: what stays sharp, the copy, then the smear over the picture (only the spots that move)
   draw(k = this.now()) {
-    this.fit(); const e = Light.eye, sky = scene.background, auto = renderer.autoClear;
+    this.fit(); const e = Light.eye, sky = scene.background, auto = renderer.autoClear, t = this.SHUTTER * k * (P.fp ? 0.55 : 1);   // (through your own eyes the ground is close: lighter)
     e.layers.set(SHARP); scene.background = null; Light.pass(this.sharpRT, scene, e, this.sharp); scene.background = sky; e.layers.set(CORNERS);
     renderer.setRenderTarget(null); renderer.copyFramebufferToTexture(this.shot);
-    this.U.uGo.value.copy(this.v).multiplyScalar(this.SHUTTER * k).transformDirection(camera.matrixWorldInverse).multiplyScalar(this.v.length() * this.SHUTTER * k);
+    this.U.uGo.value.copy(this.v).multiplyScalar(t).transformDirection(camera.matrixWorldInverse).multiplyScalar(this.v.length() * t);
     Light.sheet.material = this.mat; renderer.autoClear = false; renderer.render(Light.sheetScene, Light.sheetCam); renderer.autoClear = auto;
   },
   warm(draw) { const on = this.on, now = this.now; this.now = () => 1; draw(); this.now = now; if (!on) this.drop(); },
