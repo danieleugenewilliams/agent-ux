@@ -69,6 +69,8 @@ try { useRulesOf(page); } catch (e) { console.error(e.message); process.exit(2);
 useDevices({ page, shots });
 
 // ---- levels
+// where a save keeps each level's tick: the order the levels had before #452, and the new level after them. Written out here, not read from the page
+const PLACES = ['Hold the Door', 'Push It', 'Laser Run', 'Block the Beam', 'All Together', 'Slip and Slide', 'Hop Through', 'Ferry Ride', 'Upside Down', 'Grand Tour', 'Bubble Trouble', 'Big Chill', 'Paws Off', 'Shields Up', 'Cube Masters', 'Ice Friends'];
 async function runLevels(ok, A, B, R) {
   const Rules = loadRules(), N = Rules.LEVELS.length;
   for (let n = 0; n < N; n++) for (const p of [0, 1]) { const r = await explore(Rules, n, [p], 'harmless'); ok(`level ${n + 1}: player ${p + 1} alone can't get out, nor even reach the way out (${r.size} positions)`, !r.exit[p] && r.won < 0, r.exit); }
@@ -105,7 +107,8 @@ async function runLevels(ok, A, B, R) {
     const t0 = Date.now(); await both(640, 400); await begin(A, B, n);
     const wrong = await play(A, B, [A, B], n, { look: async () => { if (!shots) return; await both(1280, 800); await A.shot(`laptop-level-${n + 1}-leader`); await B.shot(`laptop-level-${n + 1}-follower`); await both(640, 400); } });
     ok(`level ${n + 1}: both get out, each from their own device; after each of ${(await planFor(n))?.length} beats both devices hold the same state`, !wrong, wrong);
-    ok(`level ${n + 1}: "got out" on both, and both save it`, !wrong && await A.on('done') && await B.on('done') && (await A.save()).done[n] && (await B.save()).done[n], [await A.two(), await B.two()]);
+    const won = Rules.LEVELS.slice(0, n + 1).map((L) => L.name), want = JSON.stringify(Array.from({ length: N }, (_, k) => won.includes(PLACES[k]))), shown = await A.on('done') && await B.on('done'), saved = [(await A.save()).done, (await B.save()).done];
+    ok(`level ${n + 1}: "got out" on both, and both save it in the place of "${won[n]}" (${PLACES.indexOf(won[n])}), with no other place marked`, !wrong && shown && PLACES.includes(won[n]) && saved.every((d) => JSON.stringify(d) === want), { want, saved, two: [await A.two(), await B.two()] });
     console.log(`  ... level ${n + 1}: ${wrong ? 'FAIL' : 'ok'} (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
     if (n === 0 && shots) { await both(1280, 800); await A.shot('laptop-leader-done'); await B.shot('laptop-follower-done'); }
   }
