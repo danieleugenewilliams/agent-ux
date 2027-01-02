@@ -636,7 +636,8 @@ async function runTogether(CA, CB) {
   await drawing(CA, false); await drawing(CB, false);   // #431: as in the other timings
   const port = R.port, gone = await timeSilence([CA, CB], () => R.proc.kill('SIGSTOP')), [qA, qB] = gone.pages;
   // what a page showed is read by the page itself as it notices (the notice is only up for 5 s); a page that hasn't has only its time to go by
-  timed(`the line goes silent (relay frozen, sockets still open): both notice by themselves within ${SILENT / 1000} s: ${gone.say}; with a calm notice ("${qA.note}" / "${qB.note}"), the game of tag ends on both (${qA.cancelled}, ${qB.cancelled}), and the friend is gone from the world (${qA.alone}, ${qB.alone})`,
+  const showed = (p) => p.gone == null ? 'nothing yet' : `"${p.note}", the game of tag ended: ${p.cancelled}, the friend gone from the world: ${p.alone}`;
+  timed(`the line goes silent (relay frozen, sockets still open): both notice by themselves within ${SILENT / 1000} s, with a calm notice: ${gone.say}; the host showed ${showed(qA)}; the joiner showed ${showed(qB)}`,
     gone, gone.pages.every((p) => p.gone == null || (/stopped/.test(p.note || '') && p.cancelled && p.alone)));
   await drawing(CA, true); await drawing(CB, true);
   await killRelayWait(R);   // SIGKILL ends a stopped process too
