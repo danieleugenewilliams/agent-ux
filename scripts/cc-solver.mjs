@@ -11,6 +11,7 @@ let source = null;
 export function useRulesOf(page) {
   source = /<script id="cube-rules">([\s\S]*?)<\/script>/.exec(fs.readFileSync(page, 'utf8'))?.[1];
   if (!source) throw new Error('no <script id="cube-rules"> in ' + page);
+  const own = /<script id="cube-hints">([\s\S]*?)<\/script>/.exec(fs.readFileSync(page, 'utf8'))?.[1]; if (own) Hints = vm.runInNewContext(part('cube-solver') + own + ';Hints', {});      // the hints are what is checked, so they are the page's own
 }
 export function loadRules(edit) { const R = vm.runInNewContext(source + ';Rules', {}); edit?.(R.LEVELS); return R; }
 
@@ -18,7 +19,8 @@ export function loadRules(edit) { const R = vm.runInNewContext(source + ';Rules'
 // is now, even when the rules are those of another copy.
 const now = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../cube-cooperation.html'), 'utf8'), part = (id) => new RegExp(`<script id="${id}">([\\s\\S]*?)<\\/script>`).exec(now)[1];
 export const { Solver, Design } = vm.runInNewContext(part('cube-solver') + part('cube-design') + ';({ Solver, Design })', {});
-const pause = () => new Promise(setImmediate);                 // so Ctrl+C and the time limits still work
+export let Hints = vm.runInNewContext(part('cube-solver') + part('cube-hints') + ';Hints', {});
+export const pause = () => new Promise(setImmediate);                 // so Ctrl+C and the time limits still work
 export const explore = (Rules, n, who, lasers, avoid = false, more = {}) => Solver.explore(Rules, n, who, lasers, avoid, { pause, ...more });
 export const { atRest, schedule, carried } = Solver;
 export const ARROWS = '^>v<';
@@ -35,7 +37,7 @@ export function withLevels(text, k) {
   return text.slice(0, at) + `  for (let i = 0; LEVELS.length < ${k}; i++) LEVELS.push(LEVELS[i]);\n` + text.slice(at);
 }
 // the page as it was with its first five levels (#423), or its first ten (TEN, #434): for saves and devices that still have it
-export const TEN = '22d5478';
+export const TEN = '22d5478', FIFTEEN = '085a760';                   // ... and with fifteen, before Ice Friends came in as level 6 (#452)
 export const oldPage = (at = 'dcdb9f6') => execFileSync('git', ['-C', path.dirname(fileURLToPath(import.meta.url)), 'show', `${at}:../cube-cooperation.html`], { maxBuffer: 1 << 26 });
 
 export const bodiesOf = (S) => [...S.players, ...S.blocks];

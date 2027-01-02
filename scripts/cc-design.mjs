@@ -29,6 +29,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { useRulesOf, loadRules, planFor, clash, waiting, strayTips } from './cc-solver.mjs';
+import { ask } from './cc-hints.mjs';
 import { useDevices, sleep, checker, startRelay, lineTo, killAll, device, must, host, join, together, stand, begin, pick, play, byKeys } from './cc-device.mjs';
 
 const RUN_TIMEOUT_MS = 40 * 60000, SAVE = 'cube-cooperation:v1', KEY = 'cube-cooperation-designs:v1';
@@ -414,6 +415,9 @@ async function runPlay(ok, A, B, R) {
   const stray = await strayTips(A); ok('  a made cube has no items: tick by tick, playing and paused, no item key is ever shown', !(await A.state()).foes && !stray, stray); await A.press('Escape'); await A.tap('#againBtn');
   const K = [['KeyW', 'KeyD', 'KeyS', 'KeyA'], ['ArrowUp', 'ArrowRight', 'ArrowDown', 'ArrowLeft']]; for (const s of await planOf(cube(KNOWN['a platform each way'][0]))) { if (s) await A.key('down', K[s.p][s.dir]); await A.step(12); if (s) await A.key('up', K[s.p][s.dir]); } await A.step(2);
   ok('a cube from a typed code, with a platform, by keys: both get out', (await A.state()).won && await A.until('window.__cc.screen === "done"'), await A.state()); await A.tap('#replayBtn'); ok('  Play it again starts it again', await A.until('window.__cc.screen === "play" && !window.__cc.state.won'), null);
+  { const D = loadRules(); D.setDesign(Design.compile(cube(KNOWN['a platform each way'][0]))); const want = await ask(D, D.start(D.DESIGN)), hint = async () => { await A.press('KeyH'); await A.until('!window.__cc.hint.want && !!window.__cc.hint.text', 90000); return A.ev('window.__cc.hint'); }; let h = await hint();
+    ok('  the hint button works in a made cube too (#452): the next step from the start', h.leg && h.drawn && JSON.stringify([h.leg.p, h.leg.path]) === JSON.stringify([want.p, want.path]), [h, want]); await A.press('Escape'); await A.tap('#homeBtn'); await A.press('Escape');
+    await openCode(A, codeOf(KNOWN['walled off'][0]), true); await A.tap('#tools [data-a=play]'); await A.until('window.__cc.screen === "play"'); h = await hint(); ok("  and in one that can't be finished it says there is no way out", !h.leg && /No way out/.test(h.text), h); }
   await A.press('Escape'); await A.tap('#homeBtn'); await A.press('Escape'); await A.press('Escape'); ok('  Escape goes back a page at a time, to the title', await A.ev('window.__cc.screen') === 'title', await A.ev('window.__cc.screen')); await A.ev('window.__cc.manual(false), true'); await A.press('Enter'); ok('  where Enter still starts level 1', await A.until('window.__cc.screen === "play" && window.__cc.state.level === 0'), null);
   await A.press('Escape'); await A.tap('#homeBtn'); await A.tap('#makeBtn'); const n = JSON.parse(await raw(A, KEY)).list.length, EVIL = '<img src=x onerror="window.pwned=1">';
   for (const [what, t] of [['hostile', EVIL], ['wrong', codeOf(OPEN).slice(0, -1) + '0'], ['empty', '']]) { await openCode(A, t); ok(`a ${what} code is refused in plain words, and nothing of it gets on the page`, /isn't right/.test(await A.text('#makeIn')) && !(await A.ev(`!!window.pwned || !!document.querySelector('img')`)) && JSON.parse(await raw(A, KEY)).list.length === n, await A.text('#makeIn')); await A.tap('#makeIn [data-a=home]'); }
