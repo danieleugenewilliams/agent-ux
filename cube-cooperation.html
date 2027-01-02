@@ -47,6 +47,7 @@
   .keys { margin-top: 10px; font-size: 14px; font-weight: 500; }
   kbd { font: inherit; font-weight: 700; background: rgba(255,255,255,.18); border-radius: 6px; padding: 1px 7px; }
   html.touch .keys { display: none; }
+  @media (max-width: 380px) { .levels { gap: 8px 10px; } .lv { width: 50px; height: 50px; } }      /* a small phone held upright: closer rows, or four of them make the title too tall for it */
   @media (max-height: 460px) {   /* a phone on its side */
     .screen > .in { gap: 10px; } #title h1 { font-size: 34px; } #title h1 span { display: inline; }
     .who { flex-wrap: nowrap; gap: 8px; } .pl { padding: 6px 8px 8px; } .pl b { margin-bottom: 2px; } .lv { width: 50px; height: 50px; } .levels { max-width: 100%; } .big { min-height: 52px; font-size: 22px; } .keys { margin-top: 4px; }
@@ -70,11 +71,13 @@
   #hud.on { display: flex; }
   #lname { font-size: clamp(16px, 4.2vmin, 24px); font-weight: 900; white-space: nowrap; text-shadow: 0 2px 6px rgba(0,0,0,.45); }
   #keysHeld { display: flex; gap: 4px; min-width: 30px; } #keysHeld svg { width: 32px; height: 32px; filter: drop-shadow(0 2px 3px rgba(0,0,0,.5)); }
-  #pauseBtn { pointer-events: auto; width: 48px; height: 48px; padding: 0; border-radius: 14px; background: rgba(20,33,58,.6); display: grid; place-items: center; }
+  #pauseBtn, #hintBtn { flex: none; pointer-events: auto; width: 48px; height: 48px; padding: 0; border-radius: 14px; background: rgba(20,33,58,.6); display: grid; place-items: center; }
+  #hintBtn { margin-left: auto; } #hintBtn svg { width: 28px; height: 28px; } #hintBtn.on { background: var(--ink, #14213a); box-shadow: inset 0 0 0 3px #ffc83d; }
   #pauseBtn svg { width: 24px; height: 24px; }
   /* the hint sits in the top bar, never over the room; where the bar is narrow it stands in for the level's name for a few seconds */
   #hint { position: fixed; z-index: 11; transform: translate(-50%, -50%); width: max-content; line-height: 1.2; text-wrap: balance; background: var(--paper); color: var(--ink); border-radius: 14px; padding: 9px 16px; text-align: center; pointer-events: none; opacity: 0; transition: opacity .35s; }
   #hint.on { opacity: 1; } #hint.tight { font-size: 15px; padding: 6px 12px; }
+  #hint.long { font-size: 15px; line-height: 1.15; padding: 6px 14px; } #hint.tight.long { font-size: 13px; line-height: 1.15; padding: 3px 10px; } #hint.tight.long.up { transform: translate(-50%, 0); margin-top: -25px; }      /* held upright there is wall below the bar for one more line */
   #lname { transition: opacity .35s; } #hud:has(+ #hint.on.tight) #lname { opacity: 0; }
 
   /* on a keyboard: each player's grab key, in their corner, only while they are beside a block */
@@ -164,6 +167,7 @@
 
 <div id="hud">
   <div id="lname"></div><div id="keysHeld"></div>
+  <button id="hintBtn" aria-label="Hint: what to do next" aria-keyshortcuts="H"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"><path d="M9 17.500c0-2-3-3.300-3-7.500a6 6 0 0 1 12 0c0 4.200-3 5.500-3 7.500z" fill="#ffc83d"/><path d="M10 21h4"/></svg></button>
   <button id="pauseBtn" aria-label="Pause"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="4" width="5" height="16" rx="1.5"/><rect x="14" y="4" width="5" height="16" rx="1.5"/></svg></button>
 </div>
 <div id="hint" role="status"></div>
@@ -175,8 +179,8 @@
 <div id="pause" class="screen"><div class="in">
   <h2>Paused</h2>
   <div id="pauseHint"></div>
-  <div class="keys" id="keysTwo"><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> or arrows to move, <kbd>Space</kbd> or <kbd>Enter</kbd> to grab, <kbd>Q</kbd> or <kbd>.</kbd> to use what you hold</div>
-  <div class="keys" id="keysOne"><b>Player 1</b> <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> grab <kbd>Space</kbd> use <kbd>Q</kbd> &nbsp; <b>Player 2</b> <kbd>↑</kbd> <kbd>←</kbd> <kbd>↓</kbd> <kbd>→</kbd> grab <kbd>Enter</kbd> use <kbd>.</kbd></div>
+  <div class="keys" id="keysTwo"><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> or arrows to move, <kbd>Space</kbd> or <kbd>Enter</kbd> to grab, <kbd>Q</kbd> or <kbd>.</kbd> to use what you hold, <kbd>H</kbd> for a hint</div>
+  <div class="keys" id="keysOne"><b>Player 1</b> <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> grab <kbd>Space</kbd> use <kbd>Q</kbd> &nbsp; <b>Player 2</b> <kbd>↑</kbd> <kbd>←</kbd> <kbd>↓</kbd> <kbd>→</kbd> grab <kbd>Enter</kbd> use <kbd>.</kbd> &nbsp; <b>Both</b> hint <kbd>H</kbd></div>
   <button class="big" id="resumeBtn">Keep playing</button>
   <div class="row"><button class="btn" id="againBtn">Restart level</button><button class="btn" id="soundBtn"></button><button class="btn" id="homeBtn">All levels</button><button class="btn" id="leaveBtn">Leave</button></div>
 </div></div>
@@ -301,18 +305,16 @@ const Rules = (() => {
             '.a...#...a.',
             '.1.2.#.....'],
       lasers: [{ x: 5, y: 0, dir: 1 }, { x: -1, y: 4, dir: 1, on: 8, off: 6, at: 0 }, { x: 3, y: 2, dir: 1, on: 6, off: 6, at: 3 }] },
-    { name: 'Slip and Slide', hint: 'You slide on ice until a wall or a friend stops you.',
-      map: ['EE...#.....',
-            '.....#j....',
-            '##C#.##....',
-            '..~~~~####.',
-            '..#~~#~~~#.',
-            'k.~#~#~~~#.',
-            '..~~~~#~~A.',
-            '..~~~~#~~#.',
-            '###K###...#',
-            '........j.c',
-            '.1.2..~~~~a'], lasers: [] },
+    { name: 'Ice Friends', hint: 'You slide on ice. Stand still to stop a sliding friend!',
+      map: ['EE..#....',
+            'ba..B..a.',
+            '....#....',
+            '#A###.###',
+            '.....~~~.',
+            '########.',
+            '..~~~~~~~',
+            '....#####',
+            '.1.2#####'], lasers: [] },
     { name: 'Hop Through', hint: 'Step on a ring to pop out of its twin.',
       map: ['EE.....#..s',
             '.......#...',
@@ -351,6 +353,18 @@ const Rules = (() => {
             '...#...#...',
             '...vg..#...',
             '.1.2...#k..'], lasers: [] },
+    { name: 'Slip and Slide', hint: 'You slide on ice until a wall or a friend stops you.',
+      map: ['EE...#.....',
+            '.....#j....',
+            '##C#.##....',
+            '..~~~~####.',
+            '..#~~#~~~#.',
+            'k.~#~#~~~#.',
+            '..~~~~#~~A.',
+            '..~~~~#~~#.',
+            '###K###...#',
+            '........j.c',
+            '.1.2..~~~~a'], lasers: [] },
     { name: 'Grand Tour', hint: 'Everything at once! See where it all goes.',
       map: ['EE.#...#...',
             '...#...#...',
@@ -694,8 +708,12 @@ const Solver = (() => {
   // more: goal(S) is what counts as a win (else both on the way out); limit is the most positions to look at (cut: it stopped there, so
   // what it did not find may still be there); pause() is waited for at the start and then all the time (never more than a moment's work
   // apart, here and in ends() and schedule(), #436), and stops it by giving back false;
-  // dead: false when ends() will not be asked for, which saves half the memory.
-  async function explore(Rules, n, who, lasers, avoid = false, { goal = Rules.home, limit = Infinity, pause = null, dead = !avoid } = {}) {
+  // dead: false when ends() will not be asked for, which saves half the memory;
+  // begin: a state at rest to look on from, instead of the level's start (a hint, #452). route: a way out that is already known, as steps from the
+  // level's start. Coming out anywhere on it is as good as a win, and so is the same with the two players the other way round, who can do all the
+  // same things; then plan goes on along it. With a route the positions nearest to it are looked at first, which is far quicker where blocks make
+  // for millions of them. The way out is then a good one, but not always the very shortest. Only for avoid.
+  async function explore(Rules, n, who, lasers, avoid = false, { goal = Rules.home, limit = Infinity, pause = null, dead = !avoid, begin = null, route = null } = {}) {
     const L = Rules.level(n), N = L.w * L.h, ids = L.keys.map((k) => k.id), nb = L.blocks.length, danger = Uint8Array.from({ length: N }, (_, i) => +L.danger.has(i));
     const nl = L.lifts.length, flips = L.tile.includes('g'), waits = Object.keys(L.twin).length > 0, SLIDE = 1, WAIT = 2;
     // squares are numbered without the walls, and a safe square only counts where there are lasers, so that a cube can have more blocks
@@ -703,9 +721,9 @@ const Solver = (() => {
     if (M ** (2 + nb) * MS ** 2 * 4 ** ids.length * (flips ? 2 : 1) * (waits ? 2 ** (2 + nb) : 1) > Number.MAX_SAFE_INTEGER) throw new Error('level ' + (n + 1) + ' has too many positions to number');
     const xy = (o, i) => { o.x = o.px = i % L.w; o.y = o.py = Math.floor(i / L.w); o.m = 0; o.how = 0; };
     const S = Rules.start(n), bodies = [...S.players, ...S.blocks], at = (o) => o.y * L.w + o.x;
-    const enc = (T) => {
+    const enc = (T, bare = false, two = T.players) => {       // bare: whatever the safe squares are
       let k = 0; const c = (o) => o.y * L.w + o.x;
-      for (const P of T.players) k = (k * M + no[c(P)]) * MS + (MS > 1 && loose[c(P)] ? no[P.safe] : 0);
+      for (const P of two) k = (k * M + no[c(P)]) * MS + (!bare && MS > 1 && loose[c(P)] ? no[P.safe] : 0);
       for (const b of T.blocks) k = k * M + no[c(b)];
       for (const id of ids) k = k * 4 + (T.taken.includes(id) ? 1 : 0) + (T.opened.includes(id) ? 2 : 0);
       if (flips) k = k * 2 + (T.up ? 1 : 0);
@@ -777,25 +795,44 @@ const Solver = (() => {
     // than the 4096 places that are still free by then. False when the time is up: the old table is still good
     const roomy = async () => { const old = slots; slots = new Int32Array(old.length * 2); for (let q = 0; q < size; q++) { if (q % 65536 === 65535 && pause && await pause() === false) { slots = old; return false; } if (keys[q] >= 0) slots[slot(keys[q])] = q + 1; } return true; };
     const stepOf = (i) => { const h = how[i], q = (h & 31) - 2, zap = h & 32 ? { zap: true } : {}; if (q < 0) return zap; dec(keyOf(from[i])); const P = S.players[q >> 3]; return { p: q >> 3, dir: q >> 1 & 3, grab: !!(q & 1), from: [P.x, P.y], ...zap }; };
+    const known = new Map(), marks = []; let best = null;    // positions on the route: how many of its steps are behind them, and whether the players are the other way round
+    // how far is it from S to the route? The steps both players and the blocks are away from some position on it (as if nothing were in the way), and the steps
+    // from there to the win. heap: what is still to be looked at, in the order of that and the steps so far
+    const walks = [], heap = []; let far2 = null;
+    if (route) {
+      for (let r = 0; r <= route.length; r++) {
+        for (const swap of [true, false]) { const two = swap ? [S.players[1], S.players[0]] : S.players; known.set(enc(S, true, two), { r, swap }); marks.push({ at: [...two, ...S.blocks].map(at), left: route.length - r, kept: S.taken.length + S.opened.length }); }
+        if (r < route.length) { const s = route[r]; if (s.grab) S.players[s.p].dir = (s.dir + 2) % 4; Rules.move(S, s.p, s.dir, s.grab); settle(); }
+      }
+      for (const a of open) { const d = walks[a] = new Int16Array(N).fill(99); d[a] = 0; for (const q = [a]; q.length;) { const c = q.shift(); for (let w = 0; w < 4; w++) { const x = c % L.w + Rules.DX[w], y = Math.floor(c / L.w) + Rules.DY[w], e = y * L.w + x; if (x >= 0 && y >= 0 && x < L.w && y < L.h && L.tile[e] !== '#' && d[e] === 99) { d[e] = d[c] + 1; q.push(e); } } } }
+      far2 = () => { let least = 1e4; const to = bodies.map((o) => walks[at(o)]), kept = S.taken.length + S.opened.length; for (const m of marks) { if (m.kept < kept) continue; let f = m.left + 12 * (m.kept - kept); for (let k = 0; k < to.length && f < least; k++) f += to[k][m.at[k]] * (k > 1 ? 4 : 2); if (f < least) least = f; } return least; };
+    }
+    const push = (f, i) => { let k = heap.length; heap.push([f, i]); for (let u; k && heap[u = k - 1 >> 1][0] > f; k = u) { heap[k] = heap[u]; heap[u] = [f, i]; } };
+    const pop = () => { const top = heap[0], e = heap.pop(), n = heap.length; if (n) { let k = 0; for (let c; (c = 2 * k + 1) < n; k = c) { if (c + 1 < n && heap[c + 1][0] < heap[c][0]) c++; if (heap[c][0] >= e[0]) break; heap[k] = heap[c]; } heap[k] = e; } return top[1]; };
+    if (begin) dec(enc(begin)); else if (route) dec(enc(Rules.start(n)));
     put(key(), -1, null);
     const edges = { a: new Int32Array(1 << 16), kind: new Uint8Array(1 << 15), n: 0, push(i, j, kind) { if (this.n + 2 > this.a.length) { this.a = more(this.a); this.kind = more(this.kind); } this.kind[this.n >> 1] = kind; this.a[this.n++] = i; this.a[this.n++] = j; } };                     // [from, to] pairs
     let cover = new Uint8Array(1 << 12);                    // for each position: which beams reach somebody there
+    const deep = (i) => { let d = 0; for (; from[i] >= 0; i = from[i]) d++; return d; };
     const exit = [false, false]; let won = -1, rest = 0, cut = false;
     const wins = [], none = new Set();
     const hits = (steadyOnly) => { const out = new Set(); for (const z of L.lasers) if (!steadyOnly || !z.on) for (const c of Rules.beam(S, z)) out.add(c); return out; };
-    for (let i = 0; i < size; i++) {
-      if (pause && i % 256 === 0 && await pause() === false) { cut = true; break; }
+    if (route) push(0, 0);
+    for (let i = 0, turn = 0; route ? heap.length : i < size; i++, turn++) {
+      if (route) i = pop();
+      if (pause && turn % 256 === 0 && await pause() === false) { cut = true; break; }
       if (size > limit || (size * 2 > slots.length && !await roomy())) { cut = true; break; }
       const here = keyOf(i); dec(here);
       S.players.forEach((P, p) => { if (L.tile[at(P)] === 'E') exit[p] = true; });
       const still = typeof here === 'number'; if (still) rest++;
       if (dead) { if (i >= cover.length) cover = more(cover); cover[i] = beams(S.players.map(at)); }
       if (still && goal(S)) { wins.push(i); if (won < 0) won = i; if (avoid) break; }
+      if (route && still && known.has(enc(S, true))) { best = { ...known.get(enc(S, true)), i }; break; }
       let dirty = false;
       const add = (step, kind) => {
         for (const k of mids) { let j = find(k); if (j < 0) j = put(k, i, step); if (dead) edges.push(i, j, kind | MAYBE); }
         mids = [];
-        const k = key(); let j = find(k); if (j < 0) j = put(k, i, step);
+        const k = key(); let j = find(k); if (j < 0) { j = put(k, i, step); if (route) push(deep(j) + far2(), j); }
         if (dead) edges.push(i, j, kind);
       };
       const calm = () => S.players.every((P) => !blinky[at(P)]);
@@ -927,7 +964,9 @@ const Solver = (() => {
     // for scripts/cc-foes.mjs: each position at rest, and every step from one of them to another that is sure to work: f(from, to)
     const state = (i) => { dec(keyOf(i)); return JSON.parse(JSON.stringify(S)); }, isRest = (i) => keys[i] >= 0;
     const sure = (f) => { for (let e = 0; e < edges.n; e += 2) if (!(edges.kind[e >> 1] & MAYBE) && keys[edges.a[e]] >= 0 && keys[edges.a[e + 1]] >= 0) f(edges.a[e], edges.a[e + 1]); };
-    return { size, cut, rest, exit, won, wins, state, isRest, sure, plan: won >= 0 ? path(won) : null, ends, show, path, has: (T) => find(enc(T)) >= 0, find: (T) => find(enc(T)) };
+    // the states at rest along a way that is known to work, from where the search began
+    const trace = (way) => { dec(keyOf(0)); const out = [JSON.parse(JSON.stringify(S))]; for (const s of way) { if (s.grab) S.players[s.p].dir = (s.dir + 2) % 4; Rules.move(S, s.p, s.dir, s.grab); settle(); S.events = []; out.push(JSON.parse(JSON.stringify(S))); } return out; };
+    return { size, cut, rest, exit, won, wins, state, isRest, trace, sure, plan: won >= 0 ? path(won) : best ? [...path(best.i), ...route.slice(best.r).map((s) => ({ p: best.swap ? 1 - s.p : s.p, dir: s.dir, grab: s.grab }))] : null, ends, show, path, has: (T) => find(enc(T)) >= 0, find: (T) => find(enc(T)) };
   }
 
   // ---- a way out, as one input per beat (one square's worth of ticks), with waits put in so that no blinking laser hits anybody, and so
@@ -970,6 +1009,209 @@ const Solver = (() => {
 })();
 </script>
 
+<script id="cube-hints">
+/* ===========================================================================
+The next step from wherever the players are now (#452), for the hint button. Pure, like the rules and the solver, and it runs in a Worker so that the
+game never waits for it. Nothing here changes the state it is given.
+=========================================================================== */
+const Hints = (() => {
+  const DIRS = [0, 1, 2, 3], cell = (L, o) => o.y * L.w + o.x, copy = (o) => JSON.parse(JSON.stringify(o));
+  // One way out of each level that has so many positions that looking through them takes too long: one hexadecimal digit a step, player * 8 + direction * 2
+  // + grab. The search only has to find its way to it (see `route` in the solver). cc-levels.mjs plays them to the end.
+  const ROUTES = {
+    'Push It': '0888aaaada8eee0000222eee00088aa888',
+    'Block the Beam': '0888aa8aa88888a8aaceeeddddddde8ff00000ff0000f8888888',
+    'All Together': '088aa002a8aaa0000220004444466444468e88e888a8baceeddddddde8aceee00200006000e8ee8888e888',
+  };
+  const steps = (t) => [...t].map((c) => { const k = parseInt(c, 16); return { p: k >> 3, dir: k >> 1 & 3, grab: !!(k & 1) }; });
+
+  // every state enemy k can be in while it is up and about: the ordinary round, and whatever it can be left in by being stopped anywhere
+  function foeStates(Rules, L, k) {
+    const D = L.foes[k], out = new Map(), add = (F) => out.set(JSON.stringify(F), F), base = { how: 0, left: 0 };
+    if (D.chase) for (const i of D.cells) { add({ i, to: i, k: 0, back: false, w: 0, ...base }); add({ i, to: i, k: 0, back: false, w: Rules.PACE[1] - 1, ...base });
+      for (const d of DIRS) { const j = i + Rules.DX[d] + Rules.DY[d] * L.w; if (D.cells.includes(j) && Math.abs(i % L.w - j % L.w) <= 1) for (let w = 1; w < Rules.PACE[1] - 1; w++) add({ i, to: j, k: 0, back: false, w, ...base }); } }
+    else {
+      const far = Rules.start(L.n); far.foes = [null]; const todo = [{ i: D.cells[0], to: D.cells[0], k: 0, back: false, w: 0, ...base }];
+      const one = (F) => { const S = Rules.start(L.n); S.foes[k] = { ...F }; Rules.beat(S); return S.foes[k]; };
+      while (todo.length) { const F = todo.pop(), s = JSON.stringify(F); if (out.has(s)) continue; out.set(s, F); todo.push(one(F), { ...F, to: F.i, w: 0 }); }
+    }
+    return [...out.values()];
+  }
+
+  // ---- a level with enemies: the next thing to do from every quiet position (nobody on enemy ground), whatever the enemies are doing and with nothing taken
+  // for granted about what anybody holds. scripts/cc-foes.mjs goes on from here to show that nobody ever gets stuck, and says more about how this works.
+  // null: pause() said stop
+  async function chart(Rules, Solver, n, { log = null, pause = null } = {}) {
+    const L = Rules.level(n), N = L.w * L.h;
+    const X = await Solver.explore(Rules, n, [0, 1], 'real', false, { pause }), m = X.size, owner = new Int8Array(N).fill(-1); L.foes.forEach((F, k) => F.cells.forEach((i) => { owner[i] = k; }));
+    if (X.cut) return null;
+    log?.(`${m} positions, ${X.rest} at rest`);
+    const at = [new Int16Array(m).fill(-1), new Int16Array(m).fill(-1)], hurt = new Uint8Array(m);
+    for (let i = 0; i < m; i++) if (X.isRest(i)) { const S = X.state(i); S.players.forEach((P, p) => { at[p][i] = cell(L, P); }); if (L.danger.size && S.players.some((P) => L.danger.has(cell(L, P)) && L.lasers.some((z) => Rules.beam(S, z).includes(cell(L, P))))) hurt[i] = 1; }
+    const on = (p, i) => (at[p][i] >= 0 ? owner[at[p][i]] : -1);            // whose ground player p is on
+    // the steps, by where they start and by where they end
+    let E = 0; X.sure(() => E++); const A = new Int32Array(E), B = new Int32Array(E); { let e = 0; X.sure((i, j) => { A[e] = i; B[e++] = j; }); }
+    const chain = (key) => { const head = new Int32Array(m).fill(-1), next = new Int32Array(E); for (let e = 0; e < E; e++) { next[e] = head[key[e]]; head[key[e]] = e; } return (i, f) => { for (let e = head[i]; e >= 0; e = next[e]) f(e); }; };
+    const out = chain(A), into = chain(B);
+
+    // ---- crossings
+    const items = [0, ...new Set(Object.values(L.stands))], memo = new Map(), states = L.foes.map((_, k) => foeStates(Rules, L, k));
+    const line = (a, b) => { const x = a % L.w, y = Math.floor(a / L.w), u = b % L.w, v = Math.floor(b / L.w), r = []; if ((x !== u && y !== v) || a === b) return r; const dx = Math.sign(u - x), dy = Math.sign(v - y); for (let i = x + dx, j = y + dy; i !== u || j !== v; i += dx, j += dy) r.push(j * L.w + i); return r; };
+    // on S (player p at the edge, the friend standing still off all enemy ground, holding `items`): play it on, beat by beat. Actions: 0-3 a step on
+    // enemy ground, 4 wait, 5 use, 6 the friend uses. f0: the enemy's states to begin with. Gives back all that can come of it
+    function local(S0, p, k, held, f0) {
+      const S = copy(S0), P = S.players[p], Q = S.players[1 - p], e = cell(L, P), F0 = L.foes[k], nodes = [], index = new Map();
+      const put = (c, a, b, F, from, act) => { const id = c + ',' + a + ',' + b + ',' + F.i + ',' + F.to + ',' + F.k + ',' + +F.back + ',' + F.w + ',' + F.how + ',' + F.left; let j = index.get(id); if (j === undefined) { j = nodes.length; index.set(id, j); nodes.push({ c, a, b, F, from, act, to: [], off: false, kept: false }); } return j; };
+      const set = (N) => { P.x = P.px = N.c % L.w; P.y = P.py = Math.floor(N.c / L.w); P.m = 0; P.item = N.a; Q.item = N.b; for (const O of S.players) { O.caught = false; O.help = O.grace = 0; O.use = false; } S.foes.forEach((G, q) => { if (q !== k) { G.how = 1; G.left = 9; } }); S.foes[k] = { ...N.F }; S.oops = 0; S.events = []; };
+      const first = f0.map((F) => put(e, held[p], held[1 - p], F, -1, -1));
+      for (let i = 0; i < nodes.length; i++) {
+        const N = nodes[i];
+        for (const act of [4, 0, 1, 2, 3, 5, 6]) {
+          const use = act === 5 ? N.a : act === 6 ? N.b : 0; if (act > 4 && use !== Rules.BUBBLE && use !== Rules.ICE) continue;
+          let c = N.c; if (act < 4) { const x = c % L.w + Rules.DX[act], y = Math.floor(c / L.w) + Rules.DY[act]; c = y * L.w + x; if (x < 0 || y < 0 || x >= L.w || y >= L.h || !F0.cells.includes(c)) continue; }
+          set(N); if (act === 5) P.use = true; if (act === 6) Q.use = true;
+          Rules.beat(S); if (P.caught) continue; if (act === 4) { N.off = true; N.kept = P.item === N.a && Q.item === N.b; }     // still free after the beat: from here a step off this ground goes through (kept: and that very beat didn't cost them anything)
+          N.to.push(put(c, P.item, Q.item, { ...S.foes[k] }, i, act));
+        }
+      }
+      return { nodes, first };
+    }
+    // which squares of enemy k's ground can player p be sure to step off from, starting at S? A map: square -> { any, keep } (keep: and still hold the same things)
+    function cross(S, p, k, kp, kq) {
+      const e = cell(L, S.players[p]), s = cell(L, S.players[1 - p]), G = L.foes[k].cells, shoots = kq === Rules.BUBBLE || kq === Rules.ICE;
+      const sight = new Set(G.flatMap((g) => [...line(e, g), ...(shoots ? line(s, g) : []), ...G.flatMap((h) => line(h, g))]));
+      const sig = [p, k, e, shoots ? s : '', kp, shoots ? kq : 0, [...sight].filter((c) => !L.ground.has(c) && (Rules.blockAt(S, c % L.w, Math.floor(c / L.w)) || !(L.tile[c] === '_' || Rules.isOpen(S, c % L.w, Math.floor(c / L.w)))))].join();
+      if (memo.has(sig)) return memo.get(sig);
+      const held = []; held[p] = kp; held[1 - p] = shoots ? kq : 0; const { nodes, first } = local(S, p, k, held, states[k]), res = new Map();
+      const back = nodes.map(() => []); nodes.forEach((N, i) => N.to.forEach((j) => back[j].push(i)));
+      for (const g of G) for (const kind of ['keep', 'any']) {
+        const good = new Uint8Array(nodes.length), todo = []; nodes.forEach((N, i) => { if (N.c === g && N.off && (kind === 'any' || (N.kept && N.a === held[p] && N.b === held[1 - p]))) { good[i] = 1; todo.push(i); } });
+        while (todo.length) for (const j of back[todo.pop()]) if (!good[j]) { good[j] = 1; todo.push(j); }
+        if (first.every((i) => good[i])) res.set(g, { ...res.get(g), [kind]: true });
+      }
+      memo.set(sig, res); return res;
+    }
+
+    // ---- from every quiet position: K is what each player is known to hold, 0 when nothing is known
+    const calm = (i) => X.isRest(i) && !hurt[i] && on(0, i) < 0 && on(1, i) < 0, K = (a, b) => a * 4 + b, stand = (p, i) => L.stands[at[p][i]] || 0;
+    const good = new Uint8Array(m * 16), via = new Map(), todo = [];                   // via: the next thing to do, for a player who wants to win; a, b: what they are then sure to hold; far: smaller is nearer to the win
+    const norm = (i, a, b) => K(stand(0, i) || a, stand(1, i) || b);
+    const mark = (i, a, b, what) => { const id = i * 16 + K(a, b); if (good[id]) return; good[id] = 1; if (what) via.set(id, what); todo.push(id); };
+    const values = [0, 1, 2, 3].filter((v) => !v || items.includes(v));
+    for (const w of X.wins) for (const a of values) for (const b of values) mark(w, a, b, null);
+    // crossings by where they end: walk back over the ground to the edge they started from. Only one player moves meanwhile
+    const starts = (p, v, f) => { const seen = new Set([v]), q = [v]; for (const x of q) into(x, (e) => { const u = A[e]; if (seen.has(u) || at[1 - p][u] !== at[1 - p][x]) return; if (on(p, u) >= 0 && on(p, u) === on(p, v)) { seen.add(u); q.push(u); } else if (calm(u)) { seen.add(u); f(u); } }); };
+    const crossed = new Map(); let count = 0;
+    for (let q = 0; q < todo.length;) {                   // in the order they were found, so that `via` takes the short way
+      const id = todo[q++], w = Math.floor(id / 16), kb = id % 4, ka = (id % 16 - kb) / 4; if (++count % 4096 === 0 && pause && await pause() === false) return null;
+      const back = (u, need, what) => {                    // need(a, b): what is known afterwards, or null when it isn't sure to work
+        for (const a of values) for (const b of values) { if (good[u * 16 + K(a, b)] || norm(u, a, b) !== K(a, b)) continue; for (const r of need(a, b)) if (norm(w, r[0], r[1]) === K(ka, kb)) { mark(u, a, b, { ...what, a: ka, b: kb, far: q }); break; } }
+      };
+      if (norm(w, ka, kb) !== K(ka, kb)) continue;
+      into(w, (e) => {
+        const u = A[e]; if (calm(u)) { back(u, (a, b) => [[a, b]], { to: w }); return; }
+        const p = on(0, u) >= 0 ? 0 : 1; if (!X.isRest(u) || hurt[u] || on(p, u) < 0 || on(1 - p, u) >= 0) return;
+        let from = crossed.get(u * 2 + p); if (!from) { from = []; starts(p, u, (s) => from.push(s)); crossed.set(u * 2 + p, from); }
+        for (const s of from) { let S = null; const k = on(p, u), g = at[p][u];
+          back(s, (a, b) => {
+            S ??= X.state(s); const kp = p ? b : a, kq = p ? a : b, two = (x, y) => (p ? [y, x] : [x, y]);
+            const each = (v) => cross(S, p, k, v, 0).get(g), all = kp ? [each(kp)] : items.map(each), r = [];
+            if (all.every((t) => t?.keep)) r.push(two(kp, kq)); if (all.every((t) => t?.any)) r.push(two(0, kq));
+            if (!r.length && (kq === Rules.BUBBLE || kq === Rules.ICE) && (kp ? [kp] : items).every((v) => cross(S, p, k, v, kq).get(g)?.any)) r.push(two(0, 0));
+            return r;
+          }, { to: w, p, k, g });
+        }
+      });
+    }
+    return { X, L, N, m, owner, at, hurt, on, E, A, B, out, into, items, memo, states, line, local, cross, calm, K, good, via, norm };
+  }
+
+  // what the players would have to change for a hint to be out of date: who and what is where
+  const spot = (S) => JSON.stringify([S.players.map((P) => [P.x, P.y]), S.blocks.map((b) => [b.x, b.y]), S.taken.slice().sort(), S.opened.slice().sort(), S.up]);
+  // S once everything that still moves by itself has come to rest, as nobody presses anything. null: that never happens
+  function settled(Rules, Solver, S0) {
+    const S = copy(S0); for (const P of S.players) P.use = false;
+    for (let t = 0; t < 1200 && !S.won; t++) { if (Solver.atRest(Rules, S) && S.players.every((P) => !P.zap) && !S.oops) return S; Rules.step(S, [{}, {}]); }
+    return S.won ? S : null;
+  }
+
+  // ---- what to do next, as one leg: what one player does until the friend has to do something, or until it gets to be something else.
+  // { p, what, path: the squares to go through, two or more, each [x, y], spots: where everything is after each step, laser: does a blinking beam cross it, item, foe }
+  // what: go (on foot; `over` is what sends them on at the end: ice, spring, ring, arrow), push, pull, cross (enemy ground), free (a caught friend), off (enemy ground), stay
+  // or { no: 'dead' } there is no way out from here, { no: 'unsure' } none was found, { no: 'won' }
+  async function ask(Rules, Solver, S0, { pause = null, limit = 2e6, charts = [] } = {}) {
+    const S = settled(Rules, Solver, S0); if (!S) return { no: 'unsure' }; if (S.won) return { no: 'won' };
+    const L = Rules.level(S.level), n = S.level, name = Rules.def(n).name, xy = (i) => [i % L.w, Math.floor(i / L.w)], at = (T, p) => [T.players[p].x, T.players[p].y];
+    const blinks = (path) => L.lasers.some((z) => z.on) && path.slice(1).some(([x, y]) => L.danger.has(y * L.w + x));
+    // the first leg of a way: steps, and the state at rest before each of them and after the last
+    const leg = (way, states) => {
+      const p = way[0].p, path = [at(states[0], p)], spots = [spot(states[0])], kind = (k) => {
+        const s = way[k], A = states[k], B = states[k + 1]; if (s.grab) return 'pull'; if (A.blocks.some((b, i) => b.x !== B.blocks[i].x || b.y !== B.blocks[i].y)) return 'push';
+        const t = L.tile[(A.players[p].y + Rules.DY[s.dir]) * L.w + A.players[p].x + Rules.DX[s.dir]]; return { '~': 'ice', j: 'spring', t: 'ring', s: 'ring', g: 'arrow' }[t] || 'go';
+      };
+      const first = kind(0), what = first === 'push' || first === 'pull' ? first : 'go'; let over = null;
+      for (let k = 0; k < way.length && way[k].p === p; k++) {
+        const now = kind(k), B = states[k + 1], [x, y] = at(B, p), i = y * L.w + x; if (what !== 'go' ? now !== what || way[k].dir !== way[0].dir : now === 'push' || now === 'pull') break;
+        path.push([x, y]); spots.push(spot(B));
+        if (now !== 'go' && what === 'go') { over = now; break; }
+        if (B.taken.length > states[k].taken.length || L.stands[i] || (way[k + 1]?.p !== p)) break;
+      }
+      return { p, what, over, path, spots, dir: way[0].dir, laser: blinks(path), steps: way.length };
+    };
+
+    if (!L.foes.length) {
+      const route = ROUTES[name] && n !== Rules.DESIGN ? steps(ROUTES[name]) : null, opts = { begin: S, route, limit, pause };
+      const q = await Solver.explore(Rules, n, [0, 1], 'real', true, opts); if (q.plan) return q.plan.length ? { ...leg(q.plan, q.trace(q.plan)), size: q.size } : { no: 'won' };
+      if (q.cut) return { no: 'unsure' };
+      // that looked for a way without a single hit, and with nobody pressing before all is at rest. Only when there is no other way either, it is a dead end
+      const any = await Solver.explore(Rules, n, [0, 1], 'harmless', false, { begin: S, limit, pause, dead: false }); return { no: any.cut || any.wins.length || Solver.carried(Rules, n).length ? 'unsure' : 'dead' };
+    }
+
+    // ---- with enemies: the same thing as winFrom in scripts/cc-foes.mjs does, but for a person, who sees to the timing
+    const C = charts[n] ??= await chart(Rules, Solver, n, { pause }); if (!C) return { no: 'unsure' };
+    const { X, owner, via, norm, A, B, out } = C, i = X.find(S); if (i < 0) return { no: 'unsure' };
+    const cells = (p, u) => C.at[p][u];
+    // the shortest way for player p alone to a position that is `end`, as positions
+    const alone = (p, end) => { const seen = new Map([[i, -1]]), q = [i]; for (const u of q) { if (end(u)) { const r = []; for (let v = u; v !== -1; v = seen.get(v)) r.unshift(v); return r; } out(u, (e) => { const v = B[e]; if (!seen.has(v) && cells(1 - p, v) === cells(1 - p, i)) { seen.set(v, u); q.push(v); } }); } return null; };
+    const walk = (p, what, ids, more = {}) => ({ p, what, over: null, path: ids.map((u) => xy(cells(p, u))), spots: ids.map((u) => spot(X.state(u))), laser: false, size: X.size, ...more });
+    const caught = S.players.findIndex((o) => o.caught), onIt = S.players.findIndex((o) => !o.caught && owner[cell(L, o)] >= 0);
+    if (caught >= 0) {
+      const q = 1 - caught, g = cells(caught, i), near = (u) => L.bells.includes(cells(q, u)) || Math.abs(cells(q, u) % L.w - g % L.w) + Math.abs(Math.floor(cells(q, u) / L.w) - Math.floor(g / L.w)) <= 1;
+      if (S.players[q].caught) return { p: q, what: 'stay', path: [xy(cells(q, i))], spots: [spot(S)], both: true };
+      const r = alone(q, near); return r ? walk(q, r.length > 1 ? 'free' : 'stay', r) : { no: 'unsure' };
+    }
+    const next = (u, [a, b]) => { let best = null; for (const x of new Set([a, 0])) for (const y of new Set([b, 0])) { const w = via.get(u * 16 + norm(u, x, y)); if (w && (!best || w.far < best.far)) best = { ...w, had: [x, y] }; } return best; };
+    const held = S.players.map((P) => P.item);
+    if (onIt >= 0) {                                         // go on over it while the enemy can't do anything, and otherwise off it the shortest way
+      const k = owner[cells(onIt, i)], safe = S.foes[k].how > 0, ends = []; let u = null;
+      if (safe) { const seen = new Set([i]), q = [i]; for (const v of q) { if (C.calm(v)) { const w = next(v, held); ends.push({ v, far: X.wins.includes(v) ? -1 : w ? w.far : Infinity }); continue; } out(v, (e) => { const t = B[e]; if (!seen.has(t) && cells(1 - onIt, t) === cells(1 - onIt, i)) { seen.add(t); q.push(t); } }); } ends.sort((a, b) => a.far - b.far); u = ends[0]?.v; }
+      const r = alone(onIt, u === null || u === undefined ? (v) => owner[cells(onIt, v)] < 0 : (v) => v === u); return r ? walk(onIt, 'off', r) : { no: 'unsure' };
+    }
+    const go = next(i, held); if (!go) return { no: 'unsure' };
+    if (go.p !== undefined) {
+      const r = alone(go.p, (v) => v === go.to); if (!r) return { no: 'unsure' };
+      // who has to use what: nobody, if the right moment is enough; or else the one who goes, if what they hold does it; or else the friend.
+      // (on a stand the trial run picks the item up again, so there it can't show that the moment alone is enough.) keep: they need it further on, so
+      // from a stand they use it there and take another one (again), and otherwise they don't use it
+      const has = [0, 1].map((p) => L.stands[cells(p, i)] || held[p] || 0), does = (a, b) => !!C.cross(X.state(i), go.p, go.k, a, b).get(go.g)?.any, keep = (has[go.p] === 1 || has[go.p] === 2) && (go.p ? go.b : go.a) === has[go.p] && !L.stands[cells(go.p, go.to)], again = keep && !!L.stands[cells(go.p, i)],
+        by = again ? go.p : keep || !L.stands[cells(go.p, i)] && does(0, 0) ? null : has[go.p] && does(has[go.p], 0) ? go.p : 1 - go.p;
+      return walk(go.p, 'cross', r, { foe: L.foes[go.k].chase ? 'chaser' : 'beetle', item: by === null ? 0 : has[by], by, keep, again });
+    }
+    // plain steps: follow the chart for as long as the same player goes on
+    const ids = [i]; let hold = held, w = go; while (w && w.p === undefined && ids.length < 200) { ids.push(w.to); hold = [w.a, w.b]; w = next(w.to, hold); }
+    const states = ids.map(X.state), way = []; for (let k = 0; k + 1 < ids.length; k++) { const s = press(Rules, Solver, states[k], X.find, ids[k + 1]); if (!s) return { no: 'unsure' }; way.push(s); }
+    return { ...leg(way, states), size: X.size };
+  }
+  // the press that leads from one position at rest to the next
+  function press(Rules, Solver, from, find, to) {
+    for (const p of [0, 1]) for (const grab of [false, true]) for (const dir of DIRS) { const T = copy(from), D = grab ? (dir + 2) % 4 : 0, P = T.players[p]; if (grab) { if (!Rules.blockAt(T, P.x + Rules.DX[D], P.y + Rules.DY[D])) continue; P.dir = D; }
+      if (T.foes) for (const F of T.foes) { F.how = 1; F.left = 9999; } for (let t = 0; t < Rules.MOVE; t++) Rules.step(T, [0, 1].map((q) => (q === p ? { dir: t ? null : dir, grab } : {})));
+      const R = T.won ? T : settled(Rules, Solver, T); if (R && find(R) === to) return { p, dir, grab }; }
+    return null;
+  }
+  return { ROUTES, steps, foeStates, chart, ask, spot, settled };
+})();
+</script>
 <script id="cube-design">
 /* ===========================================================================
 Cubes people make (#430). Pure, like the rules: what the pieces are, how a cube is written as a short code, what still needs doing before it
@@ -1219,23 +1461,31 @@ const $ = (id) => document.getElementById(id);
 const TICK = 1 / 60;
 const COLOURS = ['#ff6b4a', '#2f9bff', '#2fbf71', '#ffc02e', '#a86bff', '#ff6fb0'];
 const HUES = ['#2f9f97', '#7a62d6', '#3f74d8', '#c4568c', '#cf7436', '#3d86b8', '#9a55c4', '#4a9a5c', '#5a6fae', '#b8504a'];           // each cube has its own walls (after the last, round again)
-const MORE = ['#4b7f8c', '#8f5fae', '#4f8f7a', '#b0628a', '#5f6fc0'];      // and of the cubes with enemies (the designer keeps its ten)
+const MORE = ['#4b7f8c', '#8f5fae', '#4f8f7a', '#b0628a', '#5f6fc0', '#4f9dbf'];      // and of the cubes with enemies, and of Ice Friends (the designer keeps its ten)
 // the new things (#429). Twins share a colour and a shape; a pillar and the switch that raises it share an arrow, one dark and one light
 const TWIN = { t: '#00b4cc', s: '#e05ad0' }, PILLAR = { v: ['#26355c', '#dfe8ff'], '^': ['#fff1cf', '#8a5526'] }, SPRING = '#8fce2c';
 const SIGN = { a: '#ffab1a', b: '#9a5cff', c: '#17b26f', d: '#ff4f9a', k: '#e23c3c', m: '#1a9fd0' };   // buttons, doors, keys and locks: colour and shape
 
 // ---- saved progress: this game's own key, and only that key
+// `done` goes by each level's own place in the save, which never changes, and not by its number (#452). Places 0 to 14 are the order the levels had before
+// "Ice Friends" came in as level 6 and "Slip and Slide" moved on to 10, so an old save needs no changing, and a page from before then can still read and write
+// this one. All it loses is what it doesn't know: the tick of Ice Friends, and `keep`. A level added at the end needs nothing; one put in
+// between needs the next free place in this list.
+const SLOT = [0, 1, 2, 3, 4, 15, 6, 7, 8, 5, 9, 10, 11, 12, 13, 14], slot = (n) => SLOT[n] ?? n;
 const Save = (() => {
-  const KEY = 'cube-cooperation:v1', d = { done: Rules.LEVELS.map(() => false), colours: [0, 1], sound: true };
+  const KEY = 'cube-cooperation:v1', d = { done: Rules.LEVELS.map(() => false), colours: [0, 1], sound: true, keep: null };
   try {
     const v = JSON.parse(localStorage.getItem(KEY)) || {};
     if (Array.isArray(v.done)) d.done = d.done.map((_, i) => v.done[i] === true);
     if (Array.isArray(v.colours) && v.colours.length === 2 && v.colours.every((c) => Number.isInteger(c) && COLOURS[c]) && v.colours[0] !== v.colours[1]) d.colours = v.colours;
     if (v.sound === false) d.sound = false;
+    if (Array.isArray(v.keep) && v.keep.every((k) => Number.isInteger(k) && k >= 0)) d.keep = [...new Set(v.keep)];
   } catch {}
+  // keep: the places that were open in the old order when this save first came here. They stay open, whatever comes before them now
+  d.keep ??= d.done.map((_, k) => k).filter((k) => k < 15 && (k === 0 || d.done[k] || d.done[k - 1]));
   return { d, write() { try { localStorage.setItem(KEY, JSON.stringify(d)); } catch {} } };
 })();
-const unlocked = (n) => n === 0 || Save.d.done[n] || Save.d.done[n - 1];
+const finished = (n) => Save.d.done[slot(n)] === true, unlocked = (n) => n === 0 || finished(n) || finished(n - 1) || Save.d.keep.includes(slot(n));
 
 // ---- sounds, made in the browser
 const Sound = (() => {
@@ -1351,7 +1601,7 @@ let room = null;                                              // everything buil
 const WALL = 0.6;                                             // inner walls are low, so nobody gets lost behind one
 function build(S) {
   if (room) { scene.remove(room.g); room.g.traverse((o) => { if (o.isMesh || o.isPoints) { o.geometry.dispose(); for (const m of [].concat(o.material)) m.dispose(); } }); for (const b of room.buddies) b.userData.num.material.map.dispose(); room.you?.material.map.dispose(); room.floorTex.dispose(); room.wallTex.dispose(); }
-  const L = Rules.level(S.level), N = L.w, g = new THREE.Group(), hue = Rules.def(S.level).hue === undefined && MORE[S.level - HUES.length] || HUES[Rules.def(S.level).hue ?? S.level % HUES.length], X = (i) => i % N - (N - 1) / 2, Z = (i) => Math.floor(i / N) - (N - 1) / 2;
+  const L = Rules.level(S.level), N = L.w, g = new THREE.Group(), hue = Rules.def(S.level).hue === undefined ? [...HUES, ...MORE][slot(S.level) % (HUES.length + MORE.length)] : HUES[Rules.def(S.level).hue], X = (i) => i % N - (N - 1) / 2, Z = (i) => Math.floor(i / N) - (N - 1) / 2;
   scene.background = new THREE.Color(hue).multiplyScalar(0.16);
   const floorTex = tileTex.clone(); floorTex.wrapS = floorTex.wrapT = THREE.RepeatWrapping; floorTex.repeat.set(N, N);
   const wallTex = tileTex.clone(); wallTex.wrapS = wallTex.wrapT = THREE.RepeatWrapping; wallTex.repeat.set(N / 2, N / 2);
@@ -1570,6 +1820,8 @@ const probe = document.createElement('div'); probe.style.cssText = 'position:fix
 const pads = TwoPads.create();
 const view = { state: 'title', touch: matchMedia('(pointer: coarse)').matches, rect: null, wonAt: 0, swoop: 0, dist: 20, off: [0, 0] };
 const LOOK = new THREE.Vector3(0, Math.sin(1.05), Math.cos(1.05));      // from the open side, high up: pushing the stick up always walks away
+const fitText = () => { const c = $('hint').classList; c.remove('long'); c.toggle('long', $('hint').offsetHeight > 50); };      // smaller letters for more than two lines
+const topText = (t) => { $('hint').textContent = t; fitText(); };
 function layout() {
   const W = innerWidth, H = innerHeight, cs = getComputedStyle(probe), [st, sr, sb, sl] = ['Top', 'Right', 'Bottom', 'Left'].map((k) => parseFloat(cs['padding' + k]) || 0);
   document.documentElement.classList.toggle('touch', view.touch);
@@ -1588,9 +1840,9 @@ function layout() {
   if (zones) zones.use = !!S.foes;
   pads.place(playing ? zones : null);
   Object.assign($('hud').style, { left: hud.x + 'px', width: hud.w + 'px', top: st + 3 + 'px', height: bar - 3 + 'px' });
-  const tight = hud.w < 860, room4 = hud.w - 56;            // the pause button keeps its place
-  $('hint').classList.toggle('tight', tight);
-  Object.assign($('hint').style, { left: hud.x + (tight ? room4 : hud.w) / 2 + 'px', top: st + bar / 2 + 1 + 'px', maxWidth: (tight ? room4 : hud.w - 480) + 'px' });
+  const tight = hud.w < 860, room4 = hud.w - 112;           // the hint and pause buttons keep their places
+  $('hint').classList.toggle('tight', tight); $('hint').classList.toggle('up', W <= H);
+  Object.assign($('hint').style, { left: hud.x + (tight ? room4 : hud.w) / 2 + 'px', top: st + bar / 2 + 1 + 'px', maxWidth: (tight ? room4 : hud.w - 480) + 'px' }); fitText();
   renderer.setSize(W, H, false); camera.clearViewOffset(); camera.aspect = W / H;
   view.rect = R; if (!room) return;
   // the nearest distance at which the floor and the foot of the back wall fit
@@ -1954,7 +2206,7 @@ const Two = {
       connecting: () => `<h2>Finding the game…</h2>${this.sid && this.page === 'joined' ? b('leave', 'Leave') : b(this.sid ? 'theirs' : 'leave', 'Cancel')}`,
       wait: () => `<h2>${this.at !== 'play' ? 'Waiting for your friend' : this.left ? 'Your friend left' : 'Your friend dropped out'}</h2>${note(this.at === 'play' ? 'Your cube is safe. To come back to it, they tap On two devices, Join, then these pictures:' : 'On the other device tap On two devices, Join, then these pictures:')}${code()}${msg}${this.met ? note('Does your friend have pictures too? One of you taps Join.') : ''}<div class="row">${this.met ? b('theirs', 'Join') : ''}${b('leave', 'Leave')}</div>`,
       back: () => `<h2>Getting back together…</h2>${note(this.tries > 4 ? 'Is the game server still running? Your cube is safe.' : 'Your cube is safe.')}${b('leave', 'Leave')}`,
-      pick: () => `<h2>You're together!</h2>${who()}<div class="levels">${Rules.LEVELS.map((L, n) => `<button class="lv ${n === this.lv ? 'on' : ''}" data-a="lv" data-i="${n}" aria-label="Level ${n + 1}: ${L.name}" ${this.own && (unlocked(n) || n === this.lv) ? '' : 'disabled'}>${n + 1}${this.own && Save.d.done[n] ? STAR : ''}</button>`).join('')}</div>${this.own ? '' : this.lv === Rules.DESIGN ? `<div class="row">${cubeButton({ d: Design.decode(this.dz).d }, 0, 'none', true, true)}${this.keeps === this.dz ? note('Kept in My cubes.') : b('keep', 'Keep this cube')}</div>` : ''}${this.own ? `<div class="row">${b('play', 'Play', 'big')}${b('leave', 'Leave')}</div>${this.mineToo()}` : note('Your friend picks the cube.') + b('leave', 'Leave')}${this.msg ? msg : ''}`,
+      pick: () => `<h2>You're together!</h2>${who()}<div class="levels">${Rules.LEVELS.map((L, n) => `<button class="lv ${n === this.lv ? 'on' : ''}" data-a="lv" data-i="${n}" aria-label="Level ${n + 1}: ${L.name}" ${this.own && (unlocked(n) || n === this.lv) ? '' : 'disabled'}>${n + 1}${this.own && finished(n) ? STAR : ''}</button>`).join('')}</div>${this.own ? '' : this.lv === Rules.DESIGN ? `<div class="row">${cubeButton({ d: Design.decode(this.dz).d }, 0, 'none', true, true)}${this.keeps === this.dz ? note('Kept in My cubes.') : b('keep', 'Keep this cube')}</div>` : ''}${this.own ? `<div class="row">${b('play', 'Play', 'big')}${b('leave', 'Leave')}</div>${this.mineToo()}` : note('Your friend picks the cube.') + b('leave', 'Leave')}${this.msg ? msg : ''}`,
       rest: () => `<h2>Your friend paused</h2>${note('The game goes on when they come back.')}${b('leave', 'Leave')}`,
     }[sub]();
     if (html === this.html) return;
@@ -1990,7 +2242,7 @@ const Two = {
 $('two').onclick = (e) => { const b = e.target.closest('button'); if (b && !b.disabled) Two.act(b.dataset.a, +b.dataset.i); };
 
 // ---- the game: one state, moved on by Rules.step at 60 ticks a second
-let S = Rules.start(0), manual = false, acc = 0, last = 0, now = 0, picked = Math.max(0, Save.d.done.findIndex((d, n) => !d && unlocked(n))),      // the first cube not finished yet
+let S = Rules.start(0), manual = false, acc = 0, last = 0, now = 0, picked = Math.max(0, Rules.LEVELS.findIndex((_, n) => !finished(n) && unlocked(n))),      // the first cube not finished yet
   hintUntil = 0, doneTimer = 0;
 const choose = (n) => { if (n < Rules.LEVELS.length) picked = n; };      // a cube somebody made is never the one chosen on the title screen
 const offer = (p) => { const on = view.state === 'play' && !S.won && (Two.at !== 'play' || p === Two.me) && Rules.blockBeside(S, p) >= 0; pads.offerGrab(p, on); $('tip' + p).classList.toggle('on', on); offerUse(p); };
@@ -2019,7 +2271,7 @@ function tick() {
 const KEY_SVG = (id) => `<svg viewBox="0 0 24 24" fill="none" stroke="${SIGN[id]}" stroke-width="3.4" stroke-linecap="round"><circle cx="8" cy="8" r="4.500"/><path d="M11.500 11.500 20 20m-3.500-3.500 2.500-2.500"/></svg>`;
 const showKeys = () => { $('keysHeld').innerHTML = S.taken.filter((id) => !S.opened.includes(id)).map(KEY_SVG).join(''); };
 function show(state) {
-  view.state = state; Input.clear();
+  view.state = state; Input.clear(); if (state !== 'play') Hint.clear();
   for (const id of ['title', 'pause', 'done', 'two', 'make', 'edit']) $(id).classList.toggle('on', id === state);
   $('hud').classList.toggle('on', state === 'play'); if (state !== 'play') $('hint').classList.remove('on');
   layout(); [0, 1].forEach(offer);
@@ -2034,13 +2286,13 @@ function show(state) {
 }
 function startLevel(n) { if (Two.sid) Two.begin(n); else enter(n, Rules.start(n)); }
 function enter(n, state) {
-  clearTimeout(doneTimer); choose(n); S = state; view.wonAt = 0; acc = 0; build(S); view.swoop = now;
-  $('lname').textContent = (n === Rules.DESIGN ? '' : n + 1 + '. ') + Rules.def(n).name; $('hint').textContent = Rules.def(n).hint; showKeys();
+  Hint.clear(); clearTimeout(doneTimer); choose(n); S = state; view.wonAt = 0; acc = 0; build(S); view.swoop = now;
+  $('lname').textContent = (n === Rules.DESIGN ? '' : n + 1 + '. ') + Rules.def(n).name; topText(Rules.def(n).hint); showKeys();
   if (Two.sid) Two.sync(true); else show('play');
   $('hint').classList.toggle('on', view.state === 'play'); hintUntil = now + 7;
 }
 function win(save = true) {
-  view.wonAt = now || 0.001; if (save && S.level !== Rules.DESIGN) { Save.d.done[S.level] = true; Save.write(); }
+  view.wonAt = now || 0.001; if (save && S.level !== Rules.DESIGN) { Save.d.done[slot(S.level)] = true; Save.write(); }
   const n = S.level; doneTimer = setTimeout(() => {
     const lastOne = n === Rules.LEVELS.length - 1, made = n === Rules.DESIGN;
     $('doneT').textContent = lastOne ? 'You escaped every cube!' : 'You got out!'; $('nextBtn').textContent = made ? (Two.sid ? 'All levels' : 'Change it') : lastOne ? 'All levels' : 'Next cube'; $('levelsBtn').style.display = lastOne ? 'none' : ''; if (Two.sid) { Two.over = true; Two.sync(); } else show('done');
@@ -2058,7 +2310,7 @@ function menu() {
   const NAMES = ['orange', 'blue', 'green', 'yellow', 'purple', 'pink'];
   $('who').innerHTML = [0, 1].map((p) => `<div class="pl"><b>Player ${p + 1}</b><div class="sw">${COLOURS.map((c, i) => `<button data-p="${p}" data-i="${i}" aria-label="Player ${p + 1}: ${NAMES[i]}" class="${Save.d.colours[p] === i ? 'on' : ''}" ${Save.d.colours[1 - p] === i ? 'disabled' : ''} style="--c:${c}"><i></i></button>`).join('')}</div>
     <div class="keys">${p ? '<kbd>↑</kbd> <kbd>←</kbd> <kbd>↓</kbd> <kbd>→</kbd> grab <kbd>Enter</kbd>' : '<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> grab <kbd>Space</kbd>'}</div></div>`).join('');
-  $('levels').innerHTML = Rules.LEVELS.map((L, n) => `<button class="lv ${n === picked ? 'on' : ''}" data-n="${n}" aria-label="Level ${n + 1}: ${L.name}" ${unlocked(n) ? '' : 'disabled'}>${n + 1}${Save.d.done[n] ? STAR : ''}</button>`).join('');
+  $('levels').innerHTML = Rules.LEVELS.map((L, n) => `<button class="lv ${n === picked ? 'on' : ''}" data-n="${n}" aria-label="Level ${n + 1}: ${L.name}" ${unlocked(n) ? '' : 'disabled'}>${n + 1}${finished(n) ? STAR : ''}</button>`).join('');
   $('soundBtn').textContent = Save.d.sound ? 'Sound is on' : 'Sound is off';
 }
 // menu() makes these buttons again, so the one just pressed is gone, and the keyboard's focus with it. After a colour it goes back to that colour;
@@ -2067,6 +2319,7 @@ $('who').onclick = (e) => { const b = e.target.closest('button'); if (!b || b.di
 $('levels').onclick = (e) => { const b = e.target.closest('button'); if (!b || b.disabled) return; picked = +b.dataset.n; S = Rules.start(picked); build(S); menu(); if (!e.detail) $('playBtn').focus({ preventScroll: true }); };
 $('playBtn').onclick = () => startLevel(picked);
 $('pauseBtn').onclick = () => pause();
+$('hintBtn').onclick = () => { $('hintBtn').blur(); Hint.ask(); };
 $('resumeBtn').onclick = () => resume();
 $('twoBtn').onclick = () => Two.open();
 $('leaveBtn').onclick = $('doneLeaveBtn').onclick = () => Two.leave();
@@ -2084,6 +2337,7 @@ addEventListener('keydown', (e) => {
   if (view.state === 'make' || view.state === 'edit') Make.key(e);
   else if (e.code === 'Escape') { if (!e.repeat) { if (view.state === 'pause') resume(); else if (view.state === 'two') Two.back(); else pause(); } return; }
   if (view.state === 'two') Two.key(e);
+  if (view.state === 'play' && e.code === 'KeyH' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) { Hint.ask(); return; }
   if (view.state !== 'play') { if (e.repeat && (e.code === 'Enter' || e.code === 'Space')) e.preventDefault(); return; }   // a held grab key never presses a menu button
   KEYS.forEach((K, q) => {
     const k = K[e.code], p = whose(q); if (k === undefined) return; e.preventDefault();
@@ -2373,28 +2627,121 @@ $('makeIn').onclick = (e) => { const b = e.target.closest('button'); if (b && !b
 $('tools').onclick = $('popIn').onclick = (e) => { const b = e.target.closest('button'); if (b && !b.disabled) Make.tap(b.dataset.a, +b.dataset.i); };
 $('board').onpointerdown = (e) => Make.down(e); $('board').onpointermove = (e) => Make.move(e); $('board').onpointerup = (e) => Make.up(e); $('board').onpointercancel = () => Make.cancel();
 
+// ---- the hint button (#452): the next step from where the players are now. Each device works it out for itself, from the state it has, so nothing is sent.
+// The search is in a Worker and the game goes on meanwhile. It only ever shows something: one player's next leg, with dots to follow and a ring where it ends
+const Hint = {
+  LIMIT: 1.5e6, TIME: 30000,                                  // where it gives up: positions and ms
+  id: 0, on: null, at: 0, want: false, tries: 0, worker: null, busy: false, guard: 0, until: 0, text: '', g: null, asked: 0, took: 0, got: null,
+  get live() { return this.want || !!this.on || (!!this.text && $('hint').textContent === this.text && hintUntil > 0); },
+  // what it says stays up until clear(), or for `secs`
+  say(text, secs = 0) { this.text = text; topText(text); $('hint').classList.add('on'); hintUntil = secs ? now + secs : Infinity; $('hintBtn').classList.toggle('on', this.want || !!this.on); },
+  clear() {
+    if (this.busy && this.want) this.stop();
+    if (this.text) { if ($('hint').textContent === this.text) { $('hint').classList.remove('on'); hintUntil = 0; } this.text = ''; }
+    this.want = false; this.on = this.got = null; this.id++; this.unmark(); $('hintBtn').classList.remove('on');
+  },
+  unmark() { if (this.g) { this.g.removeFromParent(); this.g.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } }); this.g = null; } },
+  stop() { clearTimeout(this.guard); this.worker?.terminate(); this.worker = null; this.busy = false; },
+  ask(again = false) {
+    if (view.state !== 'play' || S.won) return;
+    this.clear(); this.want = true; if (!again) this.tries = 0; this.say('Thinking…');
+    if (this.busy) this.stop();                               // it is still at an older question
+    const id = this.id, fail = () => { this.stop(); if (id === this.id) this.no('unsure'); };
+    try {
+      if (!this.worker) {
+        const url = URL.createObjectURL(new Blob([['cube-rules', 'cube-solver', 'cube-hints'].map((k) => $(k).textContent).join('\n') + `
+const charts = []; onmessage = async ({ data: d }) => { let a; try { if (d.def) Rules.setDesign(d.def); const end = performance.now() + d.time;
+  a = await Hints.ask(Rules, Solver, d.S, { charts, limit: d.limit, pause: () => performance.now() < end }); } catch { a = { no: 'unsure' }; } if (a.no) a.spot = Hints.spot(Hints.settled(Rules, Solver, d.S) || d.S); postMessage({ id: d.id, a }); };`], { type: 'text/javascript' }));
+        this.worker = new Worker(url); URL.revokeObjectURL(url);
+      }
+      this.worker.onmessage = ({ data: d }) => { clearTimeout(this.guard); this.busy = false; if (d.id === this.id && this.want) { this.took = performance.now() - this.asked; this.got = d.a; } };
+      this.worker.onerror = (e) => { e.preventDefault?.(); fail(); };
+      this.busy = true; this.asked = performance.now(); this.guard = setTimeout(fail, this.TIME + 4000);
+      this.worker.postMessage({ id, S: JSON.parse(JSON.stringify(S)), def: S.level === Rules.DESIGN ? Rules.def(S.level) : null, limit: this.LIMIT, time: this.TIME });
+    } catch { fail(); }
+  },
+  no(why) {
+    this.want = false; this.got = null;
+    if (why === 'move') this.say('Stand still, then ask again.', 5); else if (why === 'won') this.clear(); else this.say(this.sorry(why), 12);
+  },
+  sorry: (why) => (why === 'dead' ? 'No way out from here. ' : "I can't work this one out. ") + (Two.sid && !Two.own ? 'Ask your friend to restart the level.' : 'Tap Pause, then Restart level.'),
+  // every long thing it can say, to see that there is room for it
+  long() { const a = { p: 1, by: 0, path: [[0, 0]], laser: true }; return [{ what: 'cross', item: 1, again: true, by: 1, foe: 'chaser' }, { what: 'cross', item: 2, again: true, foe: 'chaser' }, { what: 'cross', item: 0, keep: true, foe: 'chaser' }, { what: 'cross', item: 3 }, { what: 'pull' }, { what: 'go', over: 'ring' }, { what: 'free' }].map((m) => this.words({ ...a, ...m })).concat(this.sorry('dead'), this.sorry('unsure')).flatMap((t) => (/Player/.test(t) ? [t, t.replaceAll('Player 2', 'Your friend').replaceAll('Player 1', 'You')] : [t])); },
+  // called on every frame: takes the answer, if it still fits, and sees when the players have moved on
+  look() {
+    if (view.state !== 'play' || S.won) { if (this.live) this.clear(); return; }
+    if (!this.want && !this.on) return;
+    const here = Hints.spot(S), still = Solver.atRest(Rules, S) && S.players.every((P) => !P.zap);
+    if (this.got) {
+      const a = this.got, k = a.spots ? a.spots.indexOf(here) : -1;
+      if (a.no && a.spot === undefined) { this.no(a.no); return; }
+      if (a.no ? a.spot === here : k >= 0 && (a.spots.length === 1 || k < a.spots.length - 1)) { if (a.no) { this.no(a.no); return; } this.got = null; this.want = false; this.on = a; this.at = k; this.until = now + 40; this.mark(); this.say(this.words(a)); return; }
+      if (!still && now - (this.since ??= now) < 3) return;   // something is still moving: see where it ends up
+      this.since = undefined; if (++this.tries > 6) this.no('move'); else this.ask(true); return;
+    }
+    const a = this.on; if (!a) return;
+    const caught = S.players.some((P) => P.caught), help = a.what === 'free' || a.what === 'stay';
+    if (now > this.until || caught !== help) { this.clear(); return; }
+    const k = a.spots.indexOf(here, this.at);
+    if (k > this.at) { this.at = k; if (k === a.spots.length - 1 && a.spots.length > 1) { if (!help) this.clear(); return; } this.mark(); return; }
+    if (k === this.at) return;
+    const to = JSON.parse(a.spots[this.at]), P = S.players[a.p], F = S.players[1 - a.p], alone = F.x === to[0][1 - a.p][0] && F.y === to[0][1 - a.p][1];
+    if (!alone) this.clear(); else if (still || (P.m > 0 && !P.how && !a.path.some(([x, y]) => x === P.x && y === P.y))) this.ask();        // the one who was named took another way: from there, then. (On an arrow switch the room is still to turn)
+  },
+  words(a) {
+    const two = Two.at === 'play', who = (p) => (two ? (p === Two.me ? 'You' : 'Your friend') : 'Player ' + (p + 1)), [x, y] = a.path[a.path.length - 1], L = Rules.level(S.level), i = y * L.w + x, t = L.tile[i], me = who(a.p) + ': ';
+    const foe = a.foe === 'chaser' ? 'the fluffy one' : 'the beetle', wait = a.laser ? ' Mind the laser!' : '';
+    if (a.what === 'stay') return a.both ? 'Wait a moment. You both go free.' : me + 'stay there to free your friend.';
+    if (a.what === 'free') return me + 'go to the ring to free your friend.';
+    if (a.what === 'off') return me + 'walk on to the ring, off this floor.';
+    if (a.what === 'cross') return a.item === 3 ? me + 'go to the ring. Your shield helps you.' : a.item ? `${who(a.by)}: ${a.item === 1 ? 'bubble ' + foe : 'freeze ' + foe}${a.again ? ', then get a new ' + (a.item === 1 ? 'blaster' : 'ball') : ''}. ${a.by === a.p ? 'Then' : who(a.p) + ':'} go to the ring.` : me + `go to the ring when ${foe} is away.${a.keep ? ' Keep what you hold for later!' : ''}`;
+    if (a.what === 'push') return me + 'push the block to the ring.' + wait;
+    if (a.what === 'pull') return me + 'hold GRAB and pull the block back.' + wait;
+    const end = { ice: 'slide on the ice to the ring.', spring: 'jump on the spring.', ring: 'step on the teleporter.', arrow: 'step on the gravity arrow.' }[a.over]; if (end) return me + end + wait;
+    if (L.keys.some((k) => k.i === i && !S.taken.includes(k.id))) return me + 'get the key.' + wait;
+    if (L.stands[i]) return me + `pick up the ${['', 'bubble blaster', 'freeze ball', 'shield'][L.stands[i]]}.`;
+    return me + (t === 'E' ? 'go to the way out.' : t >= 'a' && t <= 'd' ? 'stand on the button.' : t === '_' ? 'step on the platform.' : 'go to the ring.') + wait;
+  },
+  // dots along the rest of the way, a ring where it ends and one under the player who is to go. Always on top, so a wall can't hide them
+  mark() {
+    this.unmark(); const a = this.on, g = this.g = new THREE.Group(), col = colourOf(a.p), L = Rules.level(S.level), mesh = (geo, c) => { const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: c, transparent: true, depthTest: false, depthWrite: false })); m.renderOrder = 20; g.add(m); return m; };
+    const ring = (r, w, c) => { const m = mesh(new THREE.RingGeometry(r - w, r, 40), c); m.rotation.x = -Math.PI / 2; return m; }, put = (m, x, y, h) => m.position.set(x - (L.w - 1) / 2, h, y - (L.h - 1) / 2);
+    const way = a.path.slice(this.at), end = way[way.length - 1].slice(); if (a.what === 'push') { end[0] += Rules.DX[a.dir]; end[1] += Rules.DY[a.dir]; way.push(end); }
+    way.slice(1).forEach(([x, y], k) => { const [u, v] = way[k], far = Math.abs(x - u) + Math.abs(y - v), jump = x !== u && y !== v || L.twin[v * L.w + u] !== undefined; if (jump) return; for (let q = 0.5; q < far; q += 0.5) put(mesh(new THREE.CircleGeometry(0.1, 16).rotateX(-Math.PI / 2), '#ffffff'), u + (x - u) * q / far, v + (y - v) * q / far, 0.09); });
+    g.userData.ends = [ring(0.5, 0.17, '#ffffff'), ring(0.46, 0.09, col)]; for (const m of g.userData.ends) put(m, end[0], end[1], 0.1);
+    g.userData.me = [ring(0.56, 0.13, '#ffffff'), ring(0.53, 0.07, col)]; room.g.add(g);
+  },
+  draw(t) {
+    const g = this.g; if (!g || !this.on || !room) return; if (g.parent !== room.g) room.g.add(g);
+    const k = calm ? 1 : 1 + 0.09 * Math.sin(t * 5), b = room.buddies[this.on.p]; for (const m of g.userData.ends) m.scale.setScalar(k); for (const m of g.userData.me) m.position.set(b.position.x, 0.1 + b.position.y, b.position.z);
+  },
+  // for the tests: read only
+  status() { const a = this.on; return { live: this.live, want: this.want, took: Math.round(this.took), text: this.text, drawn: !!this.g?.parent, leg: a && JSON.parse(JSON.stringify(a)), at: this.at, workers: +!!this.worker }; },
+};
+
 function frame(t) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, last ? t / 1000 - last : 0); last = t / 1000; now += dt;
   if (!manual && view.state === 'play') { acc += dt; while (acc >= TICK) { acc -= TICK; tick(); } }
   // while one player is caught, the hint says how to free them (#432)
-  if (S?.foes && view.state === 'play' && !S.won && S.players[0].caught !== S.players[1].caught) {
+  if (S?.foes && !Hint.live && view.state === 'play' && !S.won && S.players[0].caught !== S.players[1].caught) {
     const how = Rules.level(S.level).bells.length ? 'Stuck! Stand beside your friend, or on a bell.' : 'Stuck! Stand beside your friend.';
-    if ($('hint').textContent !== how) $('hint').textContent = how; $('hint').classList.add('on'); hintUntil = now + 1;
+    if ($('hint').textContent !== how) topText(how); $('hint').classList.add('on'); hintUntil = now + 1;
   }
   if (hintUntil && now > hintUntil) { hintUntil = 0; $('hint').classList.remove('on'); }
   if (Two.follows()) Two.watch(dt);
+  Hint.look();
   if (view.state === 'edit') return;                          // the editor covers it all
-  draw(S, Two.follows() ? Two.ahead() : manual || view.state !== 'play' ? 0 : acc / TICK, dt, now); aim(now); renderer.render(scene, camera);
+  draw(S, Two.follows() ? Two.ahead() : manual || view.state !== 'play' ? 0 : acc / TICK, dt, now); Hint.draw(now); aim(now); renderer.render(scene, camera);
 }
 document.fonts?.ready.then(() => { if (view.state === 'title' || view.state === 'two') build(S); });      // the number on each head uses the page font
 title(); $('loading').remove(); requestAnimationFrame(frame);
 
 // for tests and tools: read the game, start a level, and run the clock by hand. Nothing here can move a player or win a level;
-// checkLimits only makes the designer's Check give up sooner.
+// checkLimits and hintLimits only make the designer's Check and the hints give up sooner.
 window.__cc = {
   Rules, start: startLevel, title, manual(on) { manual = on; acc = 0; }, step(n = 1) { for (let i = 0; i < n; i++) tick(); },
-  get state() { return JSON.parse(JSON.stringify(S)); }, get two() { return Two.status(); }, get screen() { return view.state; }, get make() { return Make.status(); }, checkLimits(positions, ms) { Make.LIMIT = positions; Make.TIME = ms; }, get pads() { return pads.state; }, get touch() { return view.touch; }, get swooping() { return now - view.swoop < 1.2; },
+  get state() { return JSON.parse(JSON.stringify(S)); }, get two() { return Two.status(); }, get screen() { return view.state; }, get make() { return Make.status(); }, checkLimits(positions, ms) { Make.LIMIT = positions; Make.TIME = ms; }, hintLimits(positions, ms) { Hint.stop(); Hint.LIMIT = positions; Hint.TIME = ms; }, get hint() { return Hint.status(); }, get hintTexts() { return Hint.long(); }, hintSay(text) { Hint.say(text, 1); }, get pads() { return pads.state; }, get touch() { return view.touch; }, get swooping() { return now - view.swoop < 1.2; },
   get floor() { aim(view.swoop + 9); const b = box(corners()); aim(now); return b; },   // where the floor and the way out are on screen, once the camera has flown in
 };
 </script>
