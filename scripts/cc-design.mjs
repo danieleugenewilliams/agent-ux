@@ -30,7 +30,7 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { useRulesOf, loadRules, planFor, clash, waiting, strayTips } from './cc-solver.mjs';
 import { ask } from './cc-hints.mjs';
-import { useDevices, sleep, checker, startRelay, lineTo, killAll, device, must, host, join, together, stand, begin, pick, play, byKeys } from './cc-device.mjs';
+import { useDevices, sleep, checker, startRelay, lineTo, killAll, device, must, host, join, together, stand, begin, pick, play, byKeys, CantJudge } from './cc-device.mjs';
 
 const RUN_TIMEOUT_MS = 40 * 60000, SAVE = 'cube-cooperation:v1', KEY = 'cube-cooperation-designs:v1';
 const args = process.argv.slice(2), runs = []; let target = null, shots = null;
@@ -369,6 +369,19 @@ async function runSaves(ok, A, B, R) {
 }
 
 // ---- check: what the screen says
+// The time limit, in the page's own Worker with the page's own sums (#436). The timing search comes after the search for a way out, which on a busy
+// computer can use up a short limit by itself, and then nothing was asked of the timing (#447). So this goes in at the end of the Worker's source: its
+// clock stands still until the timing search begins. It also counts the work, in the game's own steps, in the timing and after it, and sends that along
+// with the last answer. Two runs of the same search take the same steps, however busy the computer is; their times can be far apart
+const inWorker = () => {
+  const real = performance.now.bind(performance), post = self.postMessage.bind(self), search = Solver.schedule, seen = { began: false, over: false, ms: 0, timing: 0, after: 0 }; let from = 0;
+  performance.now = () => (seen.began ? real() - from : 0);
+  for (const f of ['step', 'move', 'beam', 'start']) { const own = Rules[f]; Rules[f] = (...a) => { if (seen.began) seen[seen.over ? 'after' : 'timing']++; return own(...a); }; }
+  const done = (x) => { if (!seen.over) { seen.ms = Math.round(performance.now()); seen.over = true; } return x; };
+  Solver.schedule = (...a) => { if (!seen.began) { from = real(); seen.began = true; } const x = search(...a); return x?.then ? x.then(done) : done(x); };      // (it answered at once before #436)
+  self.postMessage = (o) => post(o.done ? { ...o, seen } : o);
+};
+const WHOLE = 170000, SHORT = 100;                           // ms, from when the timing begins
 async function runCheck(ok, A, B, R) {
   await A.open(R.url); await A.tap('#makeBtn');
   const says = { open: [/can be finished/, /each player can get out without help/, /never get stuck/], 'walled off': [/no way out/], 'a door each way': [/can be finished/, /It needs both of you/, /never get stuck/], 'only player 1 is shut in': [/Player 1 can't get out without help/, /Player 2 can/], 'a spring into a pit': [/might get stuck/], 'a lock without a key': [/no way out/, /one-dot lock has no key/], 'a laser that is always on': [/no way out/] };
@@ -385,8 +398,11 @@ async function runCheck(ok, A, B, R) {
   await A.tap('#tools [data-a=check]'); await A.until('window.__cc.make.busy'); await A.tap('#popIn [data-a=stop]'); await A.tap('#popIn [data-a=close]'); await hold(A, 1); await drag(A, 11 > 0 ? L4.map.length : 0, [L4.map.join('').indexOf('.')]); ok('  after a change there is no old answer left', (await make(A)).verdict === null, await make(A));
   await A.ev('window.__cc.checkLimits(500, 90000), true'); ok('too many positions: couldn\'t tell', /Couldn't tell/.test(await ask()) && (await make(A)).verdict.can === 'unsure', await make(A)); await A.tap('#popIn [data-a=close]');
   await A.ev('window.__cc.checkLimits(2.5e6, 0), true'); ok('out of time: couldn\'t tell', /Couldn't tell/.test(await ask()) && (await make(A)).verdict.can === 'unsure', await make(A)); await A.tap('#popIn [data-a=close]');
-  await A.tap('#tools [data-a=home]'); await openCode(A, codeOf(SNAKE)); const lasts = async (ms) => { await A.ev(`window.__cc.checkLimits(2.5e6, ${ms}), true`); const t = Date.now(), text = await ask(), took = Date.now() - t, { can } = (await make(A)).verdict; await A.tap('#popIn [data-a=close]'); return { took, can, text }; };
-  { const whole = await lasts(170000), short = await lasts(250); ok('out of time in the middle of trying every timing: it stops there, in well under half the time that trying them all takes (#436)', /Couldn't tell/.test(short.text) && short.can === 'unsure' && short.took < whole.took / 2, [whole, short]); say(`${whole.took} ms for all of it, ${short.took} ms with a limit of 250`); }
+  await A.tap('#tools [data-a=home]'); await openCode(A, codeOf(SNAKE)); const lasts = async (ms) => { await A.ev(`window.__cc.checkLimits(2.5e6, ${ms}), true`); const text = await ask(), { can, seen } = (await make(A)).verdict; await A.tap('#popIn [data-a=close]'); return { can, text, ...seen }; };
+  { await A.ev(`(() => { const Own = window.ownBlob = window.Blob; window.Blob = function (parts, o) { return new Own([...parts, ${JSON.stringify(`\n;(${inWorker})();`)}], o); }; })(), true`);
+    const whole = await lasts(WHOLE), short = await lasts(SHORT); await A.ev('window.Blob = window.ownBlob, true'); say(`trying every timing: ${whole.timing} game steps in ${whole.ms} ms, and ${whole.after} after it; with a limit of ${SHORT} ms, ${short.timing} in ${short.ms} ms, and ${short.after} after it`);
+    const why = !whole.began || !short.began ? 'the timing search never began' : whole.ms >= WHOLE ? 'even the long limit ran out' : whole.ms < 2 * SHORT || short.ms < SHORT ? 'the timing search is over too soon for the short limit to run out in the middle of it' : ''; if (why) throw new CantJudge(`the time limit in the middle of trying every timing: ${why}, so this can't judge: ${JSON.stringify([whole, short])}`);
+    ok('out of time in the middle of trying every timing: it stops there, with less than half the work that trying them all takes, and doesn\'t go on with the rest of Check (#436)', /Couldn't tell/.test(short.text) && short.can === 'unsure' && short.timing < whole.timing / 2 && short.after <= whole.after / 2, [whole, short]); }
   await A.ev(`window.Worker = function () { const w = { postMessage() {}, terminate() {} }; setTimeout(() => w.onerror?.({ preventDefault() {} }), 300); return w; }, true`); ok('a Worker that dies half-way, out of memory say: couldn\'t tell, and it stops looking', /Couldn't tell/.test(await ask()) && !(await make(A)).busy, await A.text('#popIn')); await A.tap('#popIn [data-a=close]');
   await A.ev('window.Worker = function () { throw new Error("no"); }, true'); ok('a browser that won\'t start a Worker: couldn\'t tell', /Couldn't tell/.test(await ask()), await A.text('#popIn'));
 }
