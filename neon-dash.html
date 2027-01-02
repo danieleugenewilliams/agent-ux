@@ -760,8 +760,8 @@ function* searchGen(lv, start, untilStep = Infinity, cap = 500) {
         if (n.dead) continue;
         const child = { s: n, p: node, c };
         if (n.done || n.step >= untilStep) { const path = []; for (let q = child; q.p; q = q.p) path.push(q.c); return { ok: true, path: path.reverse(), nodes, far: n.x }; }
-        // (for the robot, keep the path with the fewest jumps: no needless hopping)
-        const k = simKey(n), had = next.get(k); if (!had || (n.mode === 4 && had.s.jumps > n.jumps)) next.set(k, child);
+        // (keep the path with the fewest jumps: a hop nobody needs can measure as a tight timing window, #411)
+        const k = simKey(n), had = next.get(k); if (!had || had.s.jumps > n.jumps) next.set(k, child);
       }
     }
     front = [...next.values()];
