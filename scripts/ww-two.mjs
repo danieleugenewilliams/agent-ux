@@ -65,6 +65,12 @@
 //       wait for (and, for a change, the wait for the page's next frame): a FAIL at once, never retried;
 //     - the machine, if not: that one is measured again, at most 5 times a check. A check that still hasn't enough good times is
 //       "not judged": not a pass and not a FAIL, and the script exits 2 (run it again on a quieter machine).
+//   The silent line (#431) has 12 s, and passes only if both pages are really seen to notice within it. It isn't judged by taking
+//   pauses off: the page waits by the clock, so a pause in the middle of the wait delays nothing. What counts is whether the page
+//   had its chance. Each page notes, frame by frame, if it has noticed. One that hasn't in time is
+//     - slow two-player code, if it ran a frame 12 s or more after the last message reached it (by the time the frame is given,
+//       which is what the page compares) and still hadn't noticed, or got a turn then with no frame asked for: a FAIL;
+//     - the machine, if not (the last message reached it late, or it got no frame): "not judged", as above, and not measured again.
 //
 // Usage:
 //   node scripts/ww-two.mjs                  # every run
@@ -234,14 +240,21 @@ async function connect(S, tag) {
 // between them are one: a single turn isn't enough for a page to get to everything that's waiting)
 const LIMIT = 200, MOVES = 30, AGAIN = 5, GIVE_UP = 1500;   // ms the friend's screen has; moves each way; how many may be measured again; ms to wait for one
 const NOTES = String.raw`(() => {
-  const now = () => performance.timeOrigin + performance.now(), T = window.__time = { js: [], sent: [], got: [], frames: [], w: null, now };
+  const now = () => performance.timeOrigin + performance.now(), T = window.__time = { js: [], sent: [], got: [], frames: [], w: null, now, asked: 0, line: null };
   const keep = (a, v) => { a.push(v); if (a.length > 3000) a.splice(0, 1500); };
   const note = (f) => typeof f !== 'function' ? f : function (...a) { const t = now(); try { return f.apply(this, a); } finally { queueMicrotask(() => keep(T.js, [t, now()])); } };
   const every = window.setInterval.bind(window), stop = window.clearInterval.bind(window), later = window.setTimeout.bind(window), raf = window.requestAnimationFrame.bind(window);
-  window.setInterval = (f, ...a) => every(note(f), ...a); window.setTimeout = (f, ...a) => later(note(f), ...a); window.requestAnimationFrame = (f) => { const g = note(f); return raf((t) => { keep(T.frames, now()); g(t); }); };
+  window.setInterval = (f, ...a) => every(note(f), ...a); window.setTimeout = (f, ...a) => later(note(f), ...a); window.requestAnimationFrame = (f) => { const g = note(f); T.asked++; return raf((t) => { T.asked--; keep(T.frames, now()); try { g(t); } finally { T.look(performance.timeOrigin + t); } }); };
   const d = Object.getOwnPropertyDescriptor(WebSocket.prototype, 'onmessage'), send = WebSocket.prototype.send;
-  Object.defineProperty(WebSocket.prototype, 'onmessage', { ...d, set(f) { const g = note(f); d.set.call(this, typeof f !== 'function' ? f : function (e) { keep(T.got, [now(), e.data]); return g.call(this, e); }); } });
+  Object.defineProperty(WebSocket.prototype, 'onmessage', { ...d, set(f) { const g = note(f); d.set.call(this, typeof f !== 'function' ? f : function (e) { const t = now(); keep(T.got, [t, e.data]); if (T.line) T.line.heard = t; return g.call(this, e); }); } });
   WebSocket.prototype.send = function (m) { keep(T.sent, [now(), m]); return send.call(this, m); };
+  // the silent line (#431): from listen() on, heard: when the last message got here; gone: when the page had noticed, with what it showed
+  // right then; missed: the last chance (a frame, or a turn with no frame asked for) at least limit ms after heard that it let go by
+  T.listen = (limit) => { const L = T.line = { heard: now(), gone: null, missed: null, limit }; L.timer = every(() => { if (!T.asked) T.look(now()); }, 50); };
+  T.look = (t) => { const L = T.line, W = window.__ww; if (!L || L.gone || !W) return;
+    if (W.net().state === 'dropped') { const on = document.getElementById('toast').classList.contains('on'); stop(L.timer);
+      Object.assign(L, { gone: now(), note: on ? document.getElementById('toastText').textContent : null, cancelled: !!W.game()?.result?.cancelled, alone: !W.peer() }); }
+    else if (t - L.heard >= L.limit) L.missed = t; };
   // see(): null, or { at: when it came } once it shows
   T.watch = (see) => { if (T.w) stop(T.w.timer); const w = T.w = { seen: null, came: null, gaps: [], last: now() };
     w.timer = every(() => { const t = now(); if (t - w.last > 12) { const g = w.gaps.at(-1); if (g && g[1] === w.last) g[1] = t; else w.gaps.push([w.last + 5, t]); } w.last = t; const v = see(w), u = now(); if (u - t > 1) keep(T.js, [t, u]); const g = w.gaps.at(-1); if (g && g[1] === t) g[1] = w.last = u; if (v) { w.seen = u; stop(w.timer); } }, 5); };   // looking is work of the page's own, never a pause
@@ -290,6 +303,21 @@ async function timeMany(need, one, again) {
     if (spoiled.length > AGAIN) return { pass: false, unjudged: true, good, spoiled, say: `the machine is too slow to judge: ${spoiled.length} times over ${LIMIT} ms were the machine's, ${good.length} of ${need} good; ${spoiled.map(tell).join(', ')}` };
     if (again) await again();
   }
+}
+// the silent line (#431): freeze() stops it; each of Cs has SILENT ms to notice. Gives each page's times in ms after that and its verdict, as above
+const SILENT = 12000, SILENT_GIVE_UP = 30000;   // ms to notice; ms to wait for a page the machine has held up
+async function timeSilence(Cs, freeze) {
+  for (const C of Cs) await C.ev(`window.__time.listen(${SILENT}); true`);
+  const t0 = Date.now(), late = (L) => L.missed != null && L.missed - t0 >= SILENT; freeze();
+  const pages = await Promise.all(Cs.map(async (C) => {
+    let L; do { await sleep(100); L = await C.ev('window.__time.line'); } while (!L.gone && !late(L) && Date.now() - t0 < SILENT_GIVE_UP);
+    const s = (v) => v == null ? null : +((v - t0) / 1000).toFixed(1), ms = L.gone && L.gone - t0;
+    const verdict = L.gone && ms < SILENT ? 'ok' : late(L) ? 'code' : 'machine';
+    return { verdict, gone: s(L.gone), heard: s(Math.max(L.heard, t0)), missed: s(L.missed), note: L.note, cancelled: L.cancelled, alone: L.alone };
+  }));
+  const say = pages.map((p, i) => `${i ? 'the joiner' : 'the host'} ${p.gone == null ? 'had not noticed' : `noticed after ${p.gone} s`} (last message there after ${p.heard} s${p.missed == null ? '' : `, still together in its turn at ${p.missed} s`})`).join(', ');
+  const code = pages.some((p) => p.verdict === 'code'), unjudged = !code && pages.some((p) => p.verdict === 'machine');
+  return { pass: !code && !unjudged, unjudged, pages, say: `${code ? 'slow two-player code: ' : unjudged ? 'the machine is too slow to judge: ' : ''}${say}` };
 }
 
 // ---- in the page
@@ -427,7 +455,7 @@ async function runTogether(CA, CB) {
   const out = [], ok = (name, pass, got) => { out.push({ name, pass: !!pass, got: pass ? undefined : got }); return !!pass; };
   const timed = (name, t, pass = true) => { out.push({ name, pass: !!(t.pass && pass), unjudged: !!(t.unjudged && pass), got: t.pass && pass ? undefined : t }); };
   // #422: a wait here for the other page to get somewhere ends as soon as it has; none of them says how fast it must be, so a busy machine
-  // gets 15 s (they were 1.5 to 14). What has a time limit is timed for itself: the 200 ms checks, and noticing a silent line (12 s)
+  // gets 15 s (they were 1.5 to 14). What has a time limit is timed for itself, in the page: the 200 ms checks, and noticing a silent line (12 s, #431)
   for (const C of [CA, CB]) { const until = C.until; C.until = (expr, ms, step) => until(expr, Math.max(ms ?? 0, 15000), step); }
   let R = await startRelay({ ttl: 30 });
   for (const C of [CA, CB]) await C.send('Page.addScriptToEvaluateOnNewDocument', { source: NOTES });
@@ -605,12 +633,13 @@ async function runTogether(CA, CB) {
   // iPad leaves the Wi-Fi), in the middle of a game of tag: both notice by themselves and keep playing alone, with everything
   await CA.ev('window.__ww.startGame("tag", 60)'); await CB.until('window.__ww.game() && window.__ww.game().kind === "tag" && !window.__ww.game().result', 2000);
   const before = { A: await CA.ev('window.__ww.progress()'), B: await CB.ev('window.__ww.progress()'), mA: (await CA.ev('window.__ww.state()')).met, mB: (await CB.ev('window.__ww.state()')).met };
-  const port = R.port; R.proc.kill('SIGSTOP'); const tStop = Date.now();
-  const dA = await CA.until('window.__ww.net().state === "dropped"', 14000, 100), dB = await CB.until('window.__ww.net().state === "dropped"', 3000, 100); const tDrop = Date.now() - tStop;
-  const noteA = await CA.ev('document.getElementById("toast").classList.contains("on") ? document.getElementById("toastText").textContent : null'), noteB = await CB.ev('document.getElementById("toast").classList.contains("on") ? document.getElementById("toastText").textContent : null');
-  const gEnd = [await CA.ev('window.__ww.game()'), await CB.ev('window.__ww.game()')];
-  ok(`the line goes silent (relay frozen, sockets still open): after ${(tDrop / 1000).toFixed(1)} s both notice by themselves (${dA}, ${dB}) with a calm notice ("${noteA}" / "${noteB}"), the game of tag ends on both (${gEnd.map((g) => g?.result?.cancelled).join(', ')}), and the friend is gone from the world`,
-    dA && dB && tDrop < 12000 && /stopped/.test(noteA || '') && /stopped/.test(noteB || '') && gEnd.every((g) => g && g.result && g.result.cancelled) && !(await CA.ev('window.__ww.peer()')) && !(await CB.ev('window.__ww.peer()')), { noteA, noteB, gEnd, tDrop });
+  await drawing(CA, false); await drawing(CB, false);   // #431: as in the other timings
+  const port = R.port, gone = await timeSilence([CA, CB], () => R.proc.kill('SIGSTOP')), [qA, qB] = gone.pages;
+  // what a page showed is read by the page itself as it notices (the notice is only up for 5 s); a page that hasn't has only its time to go by
+  const showed = (p) => p.gone == null ? 'nothing yet' : `"${p.note}", the game of tag ended: ${p.cancelled}, the friend gone from the world: ${p.alone}`;
+  timed(`the line goes silent (relay frozen, sockets still open): both notice by themselves within ${SILENT / 1000} s, with a calm notice: ${gone.say}; the host showed ${showed(qA)}; the joiner showed ${showed(qB)}`,
+    gone, gone.pages.every((p) => p.gone == null || (/stopped/.test(p.note || '') && p.cancelled && p.alone)));
+  await drawing(CA, true); await drawing(CB, true);
   await killRelayWait(R);   // SIGKILL ends a stopped process too
   await CA.shot('two-dropped');
   for (const [C, label, mine] of [[CA, 'host', before.mA], [CB, 'joiner', before.mB]]) {
