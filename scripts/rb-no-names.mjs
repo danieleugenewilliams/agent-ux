@@ -27,7 +27,8 @@
 //             old ladder ids); one made by this build (new ladder ids); each with every choice, the profiles, records,
 //             ladders, garages and settings coming back value for value.
 //   real    - with --backup FILE (repeatable): each real backup restores onto a fresh device completely, and each child
-//             loads from it on their ladder; only counts are printed, never a name or a value (skipped with no --backup).
+//             loads from it on their ladder; only counts are printed, never a name or a value. With no --backup it is
+//             skipped: reported as skipped, and no check counted for it (#449).
 //   ladder  - a new profile can pick either ladder (the hook, and the maker's buttons by touch, keys and pad), and the
 //             parent view switches a profile's ladder both ways, keeping every fact; the same ladder writes nothing.
 //   WxH     - the profile maker at that size: every control on screen, none overlapping another, the maker not scrolling;
@@ -41,7 +42,8 @@
 //   node scripts/rb-no-names.mjs path/to/robot-battle.html --json
 // Sizes: 360x740, 568x320, 740x360, 844x390, 667x375, 768x1024 and 820x1180.
 // Chrome: CHROME=/path, else Playwright's chrome-headless-shell, else Google Chrome / Chromium. Node 22+.
-// Exit 0 only if every check in every run passes with no page errors; 1 on a failed check; 2 if a run could not finish.
+// Exit 0 only if every check in every run passes with no page errors; 1 on a failed check; 2 if a run could not finish, or the
+// real run was asked for by itself with no --backup (nothing was checked).
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -481,7 +483,6 @@ async function runReal(C) {
       pl.every((q) => q.ok && q.ladder && q.track && q.mastered && q.step) && profLadders.every(Boolean), pl.map((q, j) => ({ child: '#' + j, ok: q.ok, ladder: q.ladder, track: q.track, mastered: q.mastered, step: q.step })));
     if (!json) console.log(`  ${label}: ${holds(await C.storage(), bk).records} records restored; counts above`);
   }
-  if (!backups.length) ok('(no --backup given: the real-backup check is skipped)', true);
   return out;
 }
 
@@ -639,8 +640,10 @@ async function runSize(C, size) {
 
 async function main() {
   await serve();
-  const all = [], unfinished = [];
+  const all = [], unfinished = [], skipped = [];
   for (const run of runs) {
+    // (no backup to check: not a check that passed, nor a page opened to count its errors, #449)
+    if (run === 'real' && !backups.length) { skipped.push('real: no --backup given, so no real backup was checked'); if (!json) console.log('real: SKIPPED, no --backup given: no real backup was checked'); continue; }
     const S = launch(); const t0 = Date.now(); let timer = null;
     try {
       const work = (async () => {
@@ -664,9 +667,9 @@ async function main() {
     } finally { clearTimeout(timer); await kill(S); }
   }
   const failed = all.filter((r) => !r.pass);
-  if (json) console.log(JSON.stringify({ page, runs, checks: all, failed: failed.length, unfinished }, null, 1));
-  else console.log(`${path.relative(repo, page) || page}\n${all.length - failed.length}/${all.length} checks pass${unfinished.length ? `, ${unfinished.length} run(s) did not finish` : ''}: ${failed.length || unfinished.length ? 'FAIL' : 'PASS'}`);
-  return unfinished.length ? 2 : failed.length ? 1 : 0;
+  if (json) console.log(JSON.stringify({ page, runs, checks: all, failed: failed.length, unfinished, skipped }, null, 1));
+  else console.log(`${path.relative(repo, page) || page}\n${all.length - failed.length}/${all.length} checks pass${unfinished.length ? `, ${unfinished.length} run(s) did not finish` : ''}${skipped.length ? ', the real-backup run skipped' : ''}: ${failed.length || unfinished.length ? 'FAIL' : all.length ? 'PASS' : 'NOTHING CHECKED'}`);
+  return unfinished.length || !all.length ? 2 : failed.length ? 1 : 0;
 }
 
 let code = 2;

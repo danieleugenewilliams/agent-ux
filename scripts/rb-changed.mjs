@@ -10,11 +10,11 @@
 // scripts/rb-split.json (rb-move-guard fails if it doesn't). A robot-battle.html whose only differences are the ?v=N of
 // split files that changed too counts as part of those files' change. Anything else in it runs everything.
 //
-// The long suites are split by their own --run / --size / --logic into one job a section, so the jobs share the time out. The
-// sections are read from the suite's own source: if its list can't be read, the suite runs whole. Each job has the
-// suite's own time limit, unchanged, for its section. rb-world-city has no way to run its touch part by itself, so it runs
-// whole. The second and later jobs start only while the 1-minute load is under BUSY (twice this machine's cores): on a
-// machine that is busy already, two suites at once make each other reach their time limits, so there it runs one at a time.
+// The long suites are split by their own --run / --size / --logic / --touch into one job a section, so the jobs share the time
+// out. The sections are read from the suite's own source: if its list can't be read, the suite runs whole. Each job has the
+// suite's own time limit, unchanged, for its section. The second and later jobs start only while the 1-minute load is under
+// BUSY (twice this machine's cores): on a machine that is busy already, two suites at once make each other reach their time
+// limits, so there it runs one at a time.
 // The two sections that compare frame times (centipede and razor, perf) run by themselves, after the rest.
 //
 // rb-no-names' real section is left out: it checks backups of real saves, which this script never reads.
@@ -132,16 +132,18 @@ const NOT_ROBOT_BATTLE = [
 // ---------------------------------------------------------------------------------------------------- the checks and jobs
 // every scripts/rb-*.mjs there is, but this one: read from the folder, so a new one is in "everything" at once
 const listChecks = (dir = path.join(repo, 'scripts')) => fs.readdirSync(dir).filter((f) => /^rb-.*\.mjs$/.test(f) && f !== ME + '.mjs').map((f) => f.slice(3, -4)).sort();
-const SPLIT = ['centipede', 'division', 'wiring-lock', 'modes', 'wave-picker', 'razor', 'no-names'];
+const SPLIT = ['centipede', 'division', 'wiring-lock', 'modes', 'wave-picker', 'razor', 'no-names', 'world-city'];
 const ALONE = ['centipede:perf', 'razor:perf'];   // they compare frame times with main's: another job at once would spoil them
-const FIRST = ['world-city', 'centipede:logic', 'razor:logic', 'division:logic', 'wiring-lock:logic', 'modes:logic', 'wave-picker:logic', 'world-checkpoints'];   // the longest
+const FIRST = ['world-city:logic', 'centipede:logic', 'razor:logic', 'division:logic', 'wiring-lock:logic', 'modes:logic', 'wave-picker:logic', 'world-checkpoints'];   // the longest
 
 // a split suite's sections, from its own source: [{ name, args }], or null when its list isn't written the way we know
 // (then it runs whole). The whole line that picks the runs must match, so a suite that changes how it picks them isn't guessed at
 function sectionsOf(src) {
   const list = (s) => (s && /^(?:'[^']+'(?:, )?)*$/.test(s.replace(/,\s*$/, '')) ? [...s.matchAll(/'([^']+)'/g)].map((m) => m[1]) : null);
-  const sizes = list(/^const SIZES = \[([^\]]*)\];/m.exec(src)?.[1]);
-  if (!sizes?.length || (src.match(/^const runs = /gm) || []).length !== 1) return null;
+  if ((src.match(/^const runs = /gm) || []).length !== 1) return null;
+  // (rb-world-city: two parts, no sizes)
+  if (/^const runs = logicOnly && !touchOnly \? \['logic'\] : touchOnly && !logicOnly \? \['touch'\] : \['logic', 'touch'\];/m.test(src)) return ['logic', 'touch'].map((name) => ({ name, args: ['--' + name] }));
+  const sizes = list(/^const SIZES = \[([^\]]*)\];/m.exec(src)?.[1]); if (!sizes?.length) return null;
   let m, runs, arg;
   if ((m = /^const runs = logicOnly \? \['logic'\] : sizes\.length \? sizes : \['logic', \.\.\.SIZES\];/m.exec(src))) { runs = ['logic', ...sizes]; arg = (r) => (r === 'logic' ? ['--logic'] : ['--size', r]); }
   else if ((m = /^const runs = picked\.length \? picked : \[((?:'[^']+', )*)\.\.\.SIZES\];/m.exec(src))) { runs = [...list(m[1].trim()), ...sizes]; arg = (r) => ['--run', r]; }
@@ -151,7 +153,7 @@ function sectionsOf(src) {
   } else return null;
   return new Set(runs).size === runs.length ? runs.map((name) => ({ name, args: arg(name) })) : null;
 }
-// sections never run, and why. rb-no-names counts its own "skipped" line here as a check that passed
+// sections never run, and why (with no backup rb-no-names would only say it skipped this one, with no check counted)
 const LEFT_SECTIONS = { 'no-names:real': 'it checks backups of real saves, which this script never reads' };
 const leftSections = (checks) => Object.entries(LEFT_SECTIONS).filter(([s]) => checks.includes(s.split(':')[0])).map(([s, why]) => ({ check: 'rb-' + s, why: 'left out: ' + why }));
 const readCheck = (c) => { try { return fs.readFileSync(path.join(repo, `scripts/rb-${c}.mjs`), 'utf8'); } catch { return ''; } };
@@ -168,7 +170,7 @@ function jobsFor(checks, base) {
     else if (SPLIT.includes(suite)) {
       const S = sectionsOf(readCheck(suite)), pick = S?.filter((s) => (!only || s.name === only) && !LEFT_SECTIONS[`${suite}:${s.name}`]);
       if (pick?.length) for (const s of pick) add(`${suite}:${s.name}`, [file, ...s.args]);
-      else { notes.push(`rb-${suite}: its sections can't be read from its source any more, so it runs whole${leftSections([suite]).map((s) => ` (${s.check} as well, which is no check without a backup: don't count it)`).join('')}`); add(suite, [file]); }
+      else { notes.push(`rb-${suite}: its sections can't be read from its source any more, so it runs whole${leftSections([suite]).map((s) => ` (but not ${s.check}, which it skips without a backup)`).join('')}`); add(suite, [file]); }
     } else add(suite, [file]);
   }
   // a suite that runs whole covers its sections
@@ -382,10 +384,22 @@ async function selfCheck() {
   // the sections
   for (const s of SPLIT) { const S = sectionsOf(readCheck(s)); ok(`rb-${s}'s sections are read from its source (${S?.length ?? 0})`, S?.length > 1, S); }
   ok('a suite that picks its runs another way isn\'t split', sectionsOf(readCheck('modes').replace('const runs = logicOnly', 'const runs = extra.length ? extra : logicOnly')) === null && sectionsOf(readCheck('division').replace("'logic', ...SIZES", "'logic', ...MORE, ...SIZES")) === null);
-  const J = jobsFor(every, 'origin/main'); ok(`everything is ${J.jobs.length} jobs, every check in it, the frame-time sections alone and last`, every.every((c) => J.jobs.some((j) => j.name.split(':')[0] === c)) && J.jobs.slice(-2).every((j) => j.alone) && J.notes.length === 0, J.notes);
+  const city = readCheck('world-city'), cityJobs = jobsFor(['world-city'], 'origin/main').jobs;
+  ok('rb-world-city is two jobs, logic (--logic) and touch (--touch), and not whole as well', cityJobs.map((j) => [j.name, ...j.args.slice(1)].join(' ')).join() === 'world-city:logic --logic,world-city:touch --touch', cityJobs);
+  ok('... and with a third part in its list it isn\'t split', sectionsOf(city) !== null && sectionsOf(city.replace(": ['logic', 'touch'];", ": ['logic', 'touch', 'more'];")) === null);
+  const J = jobsFor(every, 'origin/main'), noJob = FIRST.concat(ALONE).filter((n) => !J.jobs.some((j) => j.name === n)); ok('every job named as one of the longest, or as run alone, is a job', noJob.length === 0, noJob);
+  ok(`everything is ${J.jobs.length} jobs, every check in it, the frame-time sections alone and last`, every.every((c) => J.jobs.some((j) => j.name.split(':')[0] === c)) && J.jobs.slice(-2).every((j) => j.alone) && J.notes.length === 0, J.notes);
   ok('no job is given a backup, or a folder of them', !J.jobs.some((j) => j.args.some((a) => /^--backups?\b/.test(a))));
   ok('rb-no-names\' real section is there but never a job (not even by name), and is named as left out', sectionsOf(readCheck('no-names')).some((s) => s.name === 'real') && !J.jobs.some((j) => j.name === 'no-names' || j.name === 'no-names:real') && !P([G + 'saves.js']).checks.includes('no-names:real')
     && P([G + 'saves.js']).skipped.some((s) => s.check === 'rb-no-names:real' && /left out/.test(s.why)) && /left out/.test(spawnSync(process.execPath, [self, '--checks', 'no-names:real', '--dry-run'], { encoding: 'utf8' }).stderr));
+  // a suite run by hand: nothing checked is no pass (#449). No browser: each stops before it, and CHROME is a program that only fails
+  const ask = (c, ...a) => { const r = spawnSync(process.execPath, [path.join(repo, `scripts/rb-${c}.mjs`), ...a], { encoding: 'utf8', timeout: 60000, env: { ...process.env, CHROME: '/usr/bin/false' } }); return { code: r.status, out: r.stdout, err: r.stderr }; };
+  const named = checks.filter((c) => readCheck(c).includes("'--only'")); ok(`there are suites that take --only (${named.join(', ')})`, named.length > 0);
+  for (const c of named) {
+    const first = /^const RUNS = \{\n(?:\s*\/\/[^\n]*\n)*\s*(?:async )?(\w+)/m.exec(readCheck(c))?.[1], tries = ['no-such-run', `${first},no-such-run`, 'constructor', ''].map((n) => [n, ask(c, '--only', n)]);
+    ok(`rb-${c} --only: an unknown name, one beside a good one (${first}), 'constructor' and an empty one: exit 2, saying so and naming the runs`, first && tries.every(([n, r]) => r.code === 2 && r.err.includes(`no such run: ${JSON.stringify(n.split(',').at(-1))}.`) && r.err.includes(`The runs are: ${first}, `) && !/PASS/.test(r.out)), tries);
+  }
+  const skip = ask('no-names', '--run', 'real'); ok('rb-no-names --run real with no backup: skipped, nothing counted, exit 2', skip.code === 2 && /^real: SKIPPED/m.test(skip.out) && /^0\/0 .*NOTHING CHECKED$/m.test(skip.out), skip);
   // the runner, on made-up jobs
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-changed-self-'));
   try {

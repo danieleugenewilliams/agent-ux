@@ -28,7 +28,7 @@
 // Usage:  node scripts/rb-world-battle.mjs [path/to/robot-battle.html] [--json] [--only battle,reach,relay,touch] [--shots dir]
 // (the relay run serves robot-battle.html from the directory the page is in, as the relay serves its repo)
 // Chrome: CHROME=/path, else Playwright's chrome-headless-shell, else Google Chrome / Chromium. Node 22+.
-// Exit 0 only if every check in every run passes with no page errors; 1 on a failed check; 2 if a run could not finish.
+// Exit 0 only if every check in every run passes with no page errors; 1 on a failed check; 2 if a run could not finish, or --only names a run there isn't.
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -38,7 +38,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 
 const args = process.argv.slice(2);
 let target = null, json = false, only = null, shots = null;
-for (let i = 0; i < args.length; i++) { if (args[i] === '--json') json = true; else if (args[i] === '--only') only = args[++i].split(','); else if (args[i] === '--shots') shots = args[++i]; else target = args[i]; }
+for (let i = 0; i < args.length; i++) { if (args[i] === '--json') json = true; else if (args[i] === '--only') only = (args[++i] ?? '').split(','); else if (args[i] === '--shots') shots = args[++i]; else target = args[i]; }
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 target = path.resolve(target || path.join(repo, 'robot-battle.html'));
 const fileUrl = pathToFileURL(target).href, HOST = 'http://rb.test', url = HOST + '/robot-battle.html';
@@ -622,6 +622,9 @@ const RUNS = {
 };
 
 async function main() {
+  // (#449: a name that isn't a run would match nothing, and nothing failed would read as a pass)
+  const wrong = (only || []).filter((n) => !Object.hasOwn(RUNS, n));
+  if (wrong.length) { console.error(`--only: no such run: ${wrong.map((n) => JSON.stringify(n)).join(', ')}. The runs are: ${Object.keys(RUNS).join(', ')}. Nothing was run.`); return 2; }
   const all = [], unfinished = [];
   const names = Object.keys(RUNS).filter((n) => !only || only.includes(n));
   const S1 = launch(), S2 = launch(); A = await connect(S1); B = await connect(S2);
