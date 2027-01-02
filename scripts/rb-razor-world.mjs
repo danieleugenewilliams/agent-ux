@@ -27,7 +27,7 @@
 // Usage:
 //   node scripts/rb-razor-world.mjs [path.html] [--only one,two] [--json]
 // Chrome: CHROME=/path, else Playwright's chrome-headless-shell, else Google Chrome / Chromium. Node 22+.
-// Exit 0 only if every check passes with no page errors; 1 on a failed check; 2 if a run could not finish.
+// Exit 0 only if every check passes with no page errors; 1 on a failed check; 2 if a run could not finish, or --only names a run there isn't.
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -39,7 +39,7 @@ import { fileURLToPath } from 'node:url';
 const args = process.argv.slice(2);
 let target = null, json = false, only = null, shots = null;
 for (let i = 0; i < args.length; i++) {
-  if (args[i] === '--json') json = true; else if (args[i] === '--only') only = args[++i].split(','); else if (args[i] === '--shots') shots = path.resolve(args[++i]);
+  if (args[i] === '--json') json = true; else if (args[i] === '--only') only = (args[++i] ?? '').split(','); else if (args[i] === '--shots') shots = path.resolve(args[++i]);
   else if (args[i] === '-h' || args[i] === '--help') { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\nimport ')[0]); process.exit(0); }
   else target = args[i];
 }
@@ -344,6 +344,9 @@ const RUNS = {
 };
 
 async function main() {
+  // (#449: a name that isn't a run would match nothing, and nothing failed would read as a pass)
+  const wrong = (only || []).filter((n) => !Object.hasOwn(RUNS, n));
+  if (wrong.length) { console.error(`--only: no such run: ${wrong.map((n) => JSON.stringify(n)).join(', ')}. The runs are: ${Object.keys(RUNS).join(', ')}. Nothing was run.`); return 2; }
   const all = [], unfinished = [], names = Object.keys(RUNS).filter((n) => !only || only.includes(n));
   for (const n of names) {
     const t0 = Date.now(), res = []; const ok = (name, pass, got) => { res.push({ name: n + ': ' + name, pass: !!pass, got: pass && !json ? undefined : got }); return !!pass; };

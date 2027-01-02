@@ -29,13 +29,13 @@
 // with the keys its wave chip meets the chips' row or the boss bar, and at 300 tall the ★ box meets the pilot, on main as well
 //
 // Usage:
-//   node scripts/rb-boss-bar-layout.mjs [path.html] [--only waves,world,two] [--shots DIR] [--json]
+//   node scripts/rb-boss-bar-layout.mjs [path.html] [--only waves,world,two,calm] [--shots DIR] [--json]
 // Sizes: 360x740, 740x360, 390x844, 844x390, 568x320, 533x320, 540x360, 540x400, 580x420, 480x320, 768x1024,
 // 1024x768, 800x1280, 1280x800, and #373's small windows on their side: 568x300, 540x300, 499x300, 480x305, 480x300,
 // 460x300, 459x320, 430x300, 400x300, and under the floor 399x300 and 400x299 (or SIZES=WxH,WxH; WxHt for touch only).
 // The world's last boss is judged again with the ★ box off.
 // Chrome: CHROME=/path, else Playwright's chrome-headless-shell, else Google Chrome / Chromium. Node 22+.
-// Exit 0 only if every check passes with no page errors; 1 on a failed check; 2 if a run could not finish.
+// Exit 0 only if every check passes with no page errors; 1 on a failed check; 2 if a run could not finish, or --only names a run there isn't.
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -58,7 +58,7 @@ const BOSSES = [['knight', 5], ['centipede', 10], ['razor', 15]];
 const args = process.argv.slice(2);
 let target = null, json = false, only = null, shots = null;
 for (let i = 0; i < args.length; i++) {
-  if (args[i] === '--json') json = true; else if (args[i] === '--only') only = args[++i].split(','); else if (args[i] === '--shots') shots = path.resolve(args[++i]);
+  if (args[i] === '--json') json = true; else if (args[i] === '--only') only = (args[++i] ?? '').split(','); else if (args[i] === '--shots') shots = path.resolve(args[++i]);
   else if (args[i] === '-h' || args[i] === '--help') { console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\nimport ')[0]); process.exit(0); }
   else target = args[i];
 }
@@ -423,6 +423,9 @@ const RUNS = {
 };
 
 async function main() {
+  // (#449: a name that isn't a run would match nothing, and nothing failed would read as a pass)
+  const wrong = (only || []).filter((n) => !Object.hasOwn(RUNS, n));
+  if (wrong.length) { console.error(`--only: no such run: ${wrong.map((n) => JSON.stringify(n)).join(', ')}. The runs are: ${Object.keys(RUNS).join(', ')}. Nothing was run.`); return 2; }
   const all = [], unfinished = [], names = Object.keys(RUNS).filter((n) => !only || only.includes(n));
   // #373: viewport-fit=cover stays off (so env(safe-area-inset-*) is 0 on a real phone: the narrow touch row is never notched)
   { const vp = /<meta\s+name=["']viewport["']\s+content=["']([^"']*)["']/i.exec(fs.readFileSync(target, 'utf8'));

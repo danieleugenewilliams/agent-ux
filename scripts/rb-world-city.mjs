@@ -129,6 +129,7 @@
 // Usage:
 //   node scripts/rb-world-city.mjs                     # ./robot-battle.html: logic, then touch
 //   node scripts/rb-world-city.mjs --logic             # the logic run only
+//   node scripts/rb-world-city.mjs --touch             # the touch run only
 //   node scripts/rb-world-city.mjs path/or/url.html --json
 // Chrome: CHROME=/path, else Playwright's chrome-headless-shell, else Google Chrome / Chromium. Node 22+.
 // Exit 0 only if every check in every run passes with no page errors; 1 on a failed check; 2 if a run could not finish.
@@ -139,13 +140,15 @@ import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 
 const args = process.argv.slice(2);
-let target = null, json = false, logicOnly = false;
+let target = null, json = false, logicOnly = false, touchOnly = false;
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--json') json = true;
   else if (args[i] === '--logic') logicOnly = true;
+  else if (args[i] === '--touch') touchOnly = true;
   else target = args[i];
 }
-const runs = logicOnly ? ['logic'] : ['logic', 'touch'];
+// (both asked for: both run. rb-changed.mjs reads this line to run each part as its own job)
+const runs = logicOnly && !touchOnly ? ['logic'] : touchOnly && !logicOnly ? ['touch'] : ['logic', 'touch'];
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 target ||= path.join(repo, 'robot-battle.html');
 const url = /^(https?|file):/.test(target) ? target : pathToFileURL(path.resolve(target)).href;
