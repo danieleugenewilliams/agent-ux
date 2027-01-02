@@ -13,7 +13,7 @@
 //  - somebody caught: the friend can always come and free them, and both get off; or the friend is caught too, and both are sent back
 // Everything enemies and items do happens on the beat, and a player is in each square they enter for exactly one beat however they time it, so
 // what is found beat by beat holds for any timing.
-import { explore, atRest } from './cc-solver.mjs';
+import { Solver, Hints, pause, atRest } from './cc-solver.mjs';
 
 const DIRS = [0, 1, 2, 3], cell = (L, o) => o.y * L.w + o.x, copy = (o) => JSON.parse(JSON.stringify(o));
 
@@ -37,100 +37,9 @@ export function lintFoes(Rules, n) {
   return out;
 }
 
-// every state enemy k can be in while it is up and about: the ordinary round, and whatever it can be left in by being stopped anywhere
-export function foeStates(Rules, L, k) {
-  const D = L.foes[k], out = new Map(), add = (F) => out.set(JSON.stringify(F), F), base = { how: 0, left: 0 };
-  if (D.chase) for (const i of D.cells) { add({ i, to: i, k: 0, back: false, w: 0, ...base }); add({ i, to: i, k: 0, back: false, w: Rules.PACE[1] - 1, ...base });
-    for (const d of DIRS) { const j = i + Rules.DX[d] + Rules.DY[d] * L.w; if (D.cells.includes(j) && Math.abs(i % L.w - j % L.w) <= 1) for (let w = 1; w < Rules.PACE[1] - 1; w++) add({ i, to: j, k: 0, back: false, w, ...base }); } }
-  else {
-    const far = Rules.start(L.n); far.foes = [null]; const todo = [{ i: D.cells[0], to: D.cells[0], k: 0, back: false, w: 0, ...base }];
-    const one = (F) => { const S = Rules.start(L.n); S.foes[k] = { ...F }; Rules.beat(S); return S.foes[k]; };
-    while (todo.length) { const F = todo.pop(), s = JSON.stringify(F); if (out.has(s)) continue; out.set(s, F); todo.push(one(F), { ...F, to: F.i, w: 0 }); }
-  }
-  return [...out.values()];
-}
-
 export async function prove(Rules, n, { log = null } = {}) {
   const L = Rules.level(n), N = L.w * L.h, problems = lintFoes(Rules, n); if (problems.length) return { problems };
-  const X = await explore(Rules, n, [0, 1], 'real'), m = X.size, owner = new Int8Array(N).fill(-1); L.foes.forEach((F, k) => F.cells.forEach((i) => { owner[i] = k; }));
-  log?.(`${m} positions, ${X.rest} at rest`);
-  const at = [new Int16Array(m).fill(-1), new Int16Array(m).fill(-1)], hurt = new Uint8Array(m);
-  for (let i = 0; i < m; i++) if (X.isRest(i)) { const S = X.state(i); S.players.forEach((P, p) => { at[p][i] = cell(L, P); }); if (L.danger.size && S.players.some((P) => L.danger.has(cell(L, P)) && L.lasers.some((z) => Rules.beam(S, z).includes(cell(L, P))))) hurt[i] = 1; }
-  const on = (p, i) => (at[p][i] >= 0 ? owner[at[p][i]] : -1);            // whose ground player p is on
-  // the steps, by where they start and by where they end
-  let E = 0; X.sure(() => E++); const A = new Int32Array(E), B = new Int32Array(E); { let e = 0; X.sure((i, j) => { A[e] = i; B[e++] = j; }); }
-  const chain = (key) => { const head = new Int32Array(m).fill(-1), next = new Int32Array(E); for (let e = 0; e < E; e++) { next[e] = head[key[e]]; head[key[e]] = e; } return (i, f) => { for (let e = head[i]; e >= 0; e = next[e]) f(e); }; };
-  const out = chain(A), into = chain(B);
-
-  // ---- crossings
-  const items = [0, ...new Set(Object.values(L.stands))], memo = new Map(), states = L.foes.map((_, k) => foeStates(Rules, L, k));
-  const line = (a, b) => { const x = a % L.w, y = Math.floor(a / L.w), u = b % L.w, v = Math.floor(b / L.w), r = []; if ((x !== u && y !== v) || a === b) return r; const dx = Math.sign(u - x), dy = Math.sign(v - y); for (let i = x + dx, j = y + dy; i !== u || j !== v; i += dx, j += dy) r.push(j * L.w + i); return r; };
-  // on S (player p at the edge, the friend standing still off all enemy ground, holding `items`): play it on, beat by beat. Actions: 0-3 a step on
-  // enemy ground, 4 wait, 5 use, 6 the friend uses. f0: the enemy's states to begin with. Gives back all that can come of it
-  function local(S0, p, k, held, f0) {
-    const S = copy(S0), P = S.players[p], Q = S.players[1 - p], e = cell(L, P), F0 = L.foes[k], nodes = [], index = new Map();
-    const put = (c, a, b, F, from, act) => { const id = c + ',' + a + ',' + b + ',' + F.i + ',' + F.to + ',' + F.k + ',' + +F.back + ',' + F.w + ',' + F.how + ',' + F.left; let j = index.get(id); if (j === undefined) { j = nodes.length; index.set(id, j); nodes.push({ c, a, b, F, from, act, to: [], off: false, kept: false }); } return j; };
-    const set = (N) => { P.x = P.px = N.c % L.w; P.y = P.py = Math.floor(N.c / L.w); P.m = 0; P.item = N.a; Q.item = N.b; for (const O of S.players) { O.caught = false; O.help = O.grace = 0; O.use = false; } S.foes.forEach((G, q) => { if (q !== k) { G.how = 1; G.left = 9; } }); S.foes[k] = { ...N.F }; S.oops = 0; S.events = []; };
-    const first = f0.map((F) => put(e, held[p], held[1 - p], F, -1, -1));
-    for (let i = 0; i < nodes.length; i++) {
-      const N = nodes[i];
-      for (const act of [4, 0, 1, 2, 3, 5, 6]) {
-        const use = act === 5 ? N.a : act === 6 ? N.b : 0; if (act > 4 && use !== Rules.BUBBLE && use !== Rules.ICE) continue;
-        let c = N.c; if (act < 4) { const x = c % L.w + Rules.DX[act], y = Math.floor(c / L.w) + Rules.DY[act]; c = y * L.w + x; if (x < 0 || y < 0 || x >= L.w || y >= L.h || !F0.cells.includes(c)) continue; }
-        set(N); if (act === 5) P.use = true; if (act === 6) Q.use = true;
-        Rules.beat(S); if (P.caught) continue; if (act === 4) { N.off = true; N.kept = P.item === N.a && Q.item === N.b; }     // still free after the beat: from here a step off this ground goes through (kept: and that very beat didn't cost them anything)
-        N.to.push(put(c, P.item, Q.item, { ...S.foes[k] }, i, act));
-      }
-    }
-    return { nodes, first };
-  }
-  // which squares of enemy k's ground can player p be sure to step off from, starting at S? A map: square -> { any, keep } (keep: and still hold the same things)
-  function cross(S, p, k, kp, kq) {
-    const e = cell(L, S.players[p]), s = cell(L, S.players[1 - p]), G = L.foes[k].cells, shoots = kq === Rules.BUBBLE || kq === Rules.ICE;
-    const sight = new Set(G.flatMap((g) => [...line(e, g), ...(shoots ? line(s, g) : []), ...G.flatMap((h) => line(h, g))]));
-    const sig = [p, k, e, shoots ? s : '', kp, shoots ? kq : 0, [...sight].filter((c) => !L.ground.has(c) && (Rules.blockAt(S, c % L.w, Math.floor(c / L.w)) || !(L.tile[c] === '_' || Rules.isOpen(S, c % L.w, Math.floor(c / L.w)))))].join();
-    if (memo.has(sig)) return memo.get(sig);
-    const held = []; held[p] = kp; held[1 - p] = shoots ? kq : 0; const { nodes, first } = local(S, p, k, held, states[k]), res = new Map();
-    const back = nodes.map(() => []); nodes.forEach((N, i) => N.to.forEach((j) => back[j].push(i)));
-    for (const g of G) for (const kind of ['keep', 'any']) {
-      const good = new Uint8Array(nodes.length), todo = []; nodes.forEach((N, i) => { if (N.c === g && N.off && (kind === 'any' || (N.kept && N.a === held[p] && N.b === held[1 - p]))) { good[i] = 1; todo.push(i); } });
-      while (todo.length) for (const j of back[todo.pop()]) if (!good[j]) { good[j] = 1; todo.push(j); }
-      if (first.every((i) => good[i])) res.set(g, { ...res.get(g), [kind]: true });
-    }
-    memo.set(sig, res); return res;
-  }
-
-  // ---- from every quiet position: K is what each player is known to hold, 0 when nothing is known
-  const calm = (i) => X.isRest(i) && !hurt[i] && on(0, i) < 0 && on(1, i) < 0, K = (a, b) => a * 4 + b, stand = (p, i) => L.stands[at[p][i]] || 0;
-  const good = new Uint8Array(m * 16), via = new Map(), todo = [];                   // via: the next thing to do, for a player who wants to win; a, b: what they are then sure to hold; far: smaller is nearer to the win
-  const norm = (i, a, b) => K(stand(0, i) || a, stand(1, i) || b);
-  const mark = (i, a, b, what) => { const id = i * 16 + K(a, b); if (good[id]) return; good[id] = 1; if (what) via.set(id, what); todo.push(id); };
-  const values = [0, 1, 2, 3].filter((v) => !v || items.includes(v));
-  for (const w of X.wins) for (const a of values) for (const b of values) mark(w, a, b, null);
-  // crossings by where they end: walk back over the ground to the edge they started from. Only one player moves meanwhile
-  const starts = (p, v, f) => { const seen = new Set([v]), q = [v]; for (const x of q) into(x, (e) => { const u = A[e]; if (seen.has(u) || at[1 - p][u] !== at[1 - p][x]) return; if (on(p, u) >= 0 && on(p, u) === on(p, v)) { seen.add(u); q.push(u); } else if (calm(u)) { seen.add(u); f(u); } }); };
-  const crossed = new Map(); let count = 0;
-  for (let q = 0; q < todo.length;) {                   // in the order they were found, so that `via` takes the short way
-    const id = todo[q++], w = Math.floor(id / 16), kb = id % 4, ka = (id % 16 - kb) / 4; if (++count % 200000 === 0) { log?.(`${count} looked at`); await new Promise(setImmediate); }
-    const back = (u, need, what) => {                    // need(a, b): what is known afterwards, or null when it isn't sure to work
-      for (const a of values) for (const b of values) { if (good[u * 16 + K(a, b)] || norm(u, a, b) !== K(a, b)) continue; for (const r of need(a, b)) if (norm(w, r[0], r[1]) === K(ka, kb)) { mark(u, a, b, { ...what, a: ka, b: kb, far: q }); break; } }
-    };
-    if (norm(w, ka, kb) !== K(ka, kb)) continue;
-    into(w, (e) => {
-      const u = A[e]; if (calm(u)) { back(u, (a, b) => [[a, b]], { to: w }); return; }
-      const p = on(0, u) >= 0 ? 0 : 1; if (!X.isRest(u) || hurt[u] || on(p, u) < 0 || on(1 - p, u) >= 0) return;
-      let from = crossed.get(u * 2 + p); if (!from) { from = []; starts(p, u, (s) => from.push(s)); crossed.set(u * 2 + p, from); }
-      for (const s of from) { let S = null; const k = on(p, u), g = at[p][u];
-        back(s, (a, b) => {
-          S ??= X.state(s); const kp = p ? b : a, kq = p ? a : b, two = (x, y) => (p ? [y, x] : [x, y]);
-          const each = (v) => cross(S, p, k, v, 0).get(g), all = kp ? [each(kp)] : items.map(each), r = [];
-          if (all.every((t) => t?.keep)) r.push(two(kp, kq)); if (all.every((t) => t?.any)) r.push(two(0, kq));
-          if (!r.length && (kq === Rules.BUBBLE || kq === Rules.ICE) && (kp ? [kp] : items).every((v) => cross(S, p, k, v, kq).get(g)?.any)) r.push(two(0, 0));
-          return r;
-        }, { to: w, p, k, g });
-      }
-    });
-  }
+  const { X, m, owner, at, hurt, on, A, B, out, into, items, memo, states, local, calm, good, via, norm } = await Hints.chart(Rules, Solver, n, { log, pause });
   let quiet = 0; const lost = []; for (let i = 0; i < m; i++) if (calm(i)) { quiet++; if (!good[i * 16 + norm(i, 0, 0)]) lost.push(i); }
   if (lost.length) problems.push(`${lost.length} of ${quiet} quiet positions have no sure way out, such as ${X.show(lost[0])}`);
 
